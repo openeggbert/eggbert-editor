@@ -118,7 +118,7 @@ endif()
 if(MINGW)
     # Linked into the program as well; MSYS2 keeps the texts by package.
     get_filename_component(toolchain "${CMAKE_CXX_COMPILER}" DIRECTORY)
-    foreach(package IN ITEMS crt winpthreads gcc-libs zlib)
+    foreach(package IN ITEMS crt winpthreads libgcc libstdc++ zlib)
         file(GLOB texts "${toolchain}/../share/licenses/${package}/*")
         if(NOT texts)
             message(WARNING "The licence text of ${package} was not found in "
