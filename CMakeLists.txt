@@ -96,6 +96,7 @@ add_library(eggbert_base STATIC
     src/base/process.hpp
     src/base/resources.hpp
     src/base/settings.cpp
+    src/base/signal.hpp
     src/base/settings.hpp
     src/base/text.cpp
     src/base/text.hpp
@@ -120,6 +121,14 @@ eggbert_embed_files(eggbert_base docs/user-guide.md docs/user-guide.cs.md docs/f
 add_library(eggbert_app STATIC
     src/app/appearance.cpp
     src/app/appearance.hpp
+    src/app/colour.cpp
+    src/app/colour.hpp
+    src/app/drawing.cpp
+    src/app/drawing.hpp
+    src/app/geometry.hpp
+    src/app/picture.cpp
+    src/app/picture.hpp
+    src/app/timer.hpp
     src/app/diagnostics_panel.cpp
     src/app/diagnostics_panel.hpp
     src/app/cli.cpp

@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 
-#include "app/game_assets.hpp"
-
 #include <map>
+#include <memory>
+#include <string>
+
+#include "app/game_assets.hpp"
 
 namespace eggbert {
 

@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 
-
 #include <memory>
 #include <optional>
+#include <string>
 
-class QTemporaryFile;
-class QTimer;
+#include "app/timer.hpp"
+#include "base/files.hpp"
+#include "base/process.hpp"
+#include "base/signal.hpp"
+#include "base/text.hpp"
 
 namespace eggbert {
 
@@ -17,9 +20,7 @@ namespace eggbert {
 // the editor's own small synthesizer (midi_synth.hpp), whose sound only
 // needs a program that sends a WAV file to the speakers, which every desktop
 // has. The game's file is never touched; a temporary copy is played.
-class MusicPlayer final : public QObject {
-    Q_OBJECT
-
+class MusicPlayer final {
 public:
     // A command able to play a MIDI file; "%f" in the arguments stands for
     // the file.
@@ -37,8 +38,10 @@ public:
         friend bool operator==(const Backend &, const Backend &) = default;
     };
 
-    explicit MusicPlayer(QObject *parent = nullptr);
-    ~MusicPlayer() override;
+    MusicPlayer();
+    ~MusicPlayer();
+    MusicPlayer(const MusicPlayer &) = delete;
+    MusicPlayer &operator=(const MusicPlayer &) = delete;
 
     // Looks for a usable player: the command stored in the settings key
     // "music/command" (program and arguments, "%f" for the file), Windows'
@@ -72,21 +75,22 @@ public:
     // number and, when its file can be read, how long it plays.
     [[nodiscard]] static std::string trackLabel(int number, const std::string &musicFile);
 
-signals:
-    void stateChanged();
+    // Something began or stopped playing, or could not.
+    Signal<> stateChanged;
 
 private:
+    bool fail(std::string reason);
+    // Asks what plays whether it still does: neither a program nor Windows
+    // tells by itself.
+    void look();
+
     std::optional<Backend> backend_;
-    QProcess process_;
-    std::unique_ptr<QTemporaryFile> copy_;
+    ChildProcess process_;
+    std::unique_ptr<TemporaryFile> copy_;
     int number_ = 0;
     std::string lastError_;
-    bool stopping_ = false;
-    // Windows' own playback has no process to watch: it is asked now and
-    // then whether it still plays.
-    bool nativePlaying_ = false;
-    QTimer *nativeTimer_ = nullptr;
-    void stopNative();
+    bool playing_ = false;
+    Timer clock_;
 };
 
 } // namespace eggbert

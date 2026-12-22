@@ -25,6 +25,13 @@ struct ProfileDetection {
 // directory listings only.
 [[nodiscard]] ProfileDetection detectGameProfile(const std::string &directory);
 
+// The DATA directory of a game directory, whatever its letter case; empty
+// when there is none.
+[[nodiscard]] std::string findDataDirectory(const std::string &gameDirectory);
+// The `worlds` folder of Mobile Eggbert, next to its Content folder (or
+// inside the given folder); empty when there is none.
+[[nodiscard]] std::string findPortWorldsDirectory(const std::string &contentDirectory);
+
 enum class SpriteSheet { tiles, elements, bigDecor, player1, player2, player3, player4 };
 inline constexpr std::size_t spriteSheetCount = 7;
 

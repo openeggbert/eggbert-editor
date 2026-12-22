@@ -82,6 +82,23 @@ Picture withBlueTransparent(const Picture &picture) {
 
 } // namespace
 
+std::string findDataDirectory(const std::string &gameDirectory) {
+    return findEntry(gameDirectory, "data", files::Kind::directories);
+}
+
+std::string findPortWorldsDirectory(const std::string &contentDirectory) {
+    if (contentDirectory.empty()) {
+        return {};
+    }
+    for (const char *place : {"../worlds", "worlds"}) {
+        if (const auto candidate = files::join(contentDirectory, place);
+            files::isDirectory(candidate)) {
+            return files::absolute(candidate);
+        }
+    }
+    return {};
+}
+
 std::string GameAssets::mobileContentDirectory(const std::string &directory) {
     for (const auto &candidate :
          {directory, findEntry(directory, "Content", files::Kind::directories)}) {
