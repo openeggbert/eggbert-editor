@@ -20,7 +20,7 @@ using namespace eggbert::test;
 namespace {
 
 void writeAll(const std::string &path, const Bytes &bytes) {
-    CHECK(files::write(path, reinterpret_cast<const char *>(bytes.data()), static_cast<std::int64_t>(bytes.size())));
+    CHECK(files::write(path, stringOf(bytes)));
 }
 
 int rowOf(EncyclopediaDialog *dialog, EntryKind kind) {
@@ -69,18 +69,18 @@ int main() {
     CHECK(dialog->selectButton()->isEnabled());
     // Every row has a picture (a numbered placeholder without game data).
     for (int row = 0; row < dialog->list()->count(); ++row) {
-        CHECK(!dialog->list()->item(row)->icon().empty());
+        CHECK(!dialog->list()->item(row)->picture().empty());
     }
 
     // The details name the element, what is stored and the evidence.
     const auto objectRow = rowOf(dialog, EntryKind::object);
     CHECK(objectRow >= 0);
     const auto object = *dialog->currentEntry();
-    CHECK(dialog->details()->text().contains(object.title.toHtmlEscaped()));
-    CHECK(dialog->details()->text().contains("Object type"));
-    CHECK(dialog->details()->text().contains("Evidence"));
-    CHECK(dialog->details()->text().contains(
-        object.provenance.toHtmlEscaped()));
+    CHECK(dialog->details()->toPlainText().contains(object.title));
+    CHECK(dialog->details()->toPlainText().contains("Object type"));
+    CHECK(dialog->details()->toPlainText().contains("Evidence"));
+    CHECK(dialog->details()->toPlainText().contains(
+        object.provenance));
 
     // Select in Editor: an object chooses its preset and the Place tool.
     dialog->selectButton()->click();
@@ -130,7 +130,7 @@ int main() {
     dialog->searchBox()->setText("no such element anywhere");
     CHECK_EQ(dialog->list()->count(), 0);
     CHECK(!dialog->selectButton()->isEnabled());
-    CHECK(dialog->details()->text().empty());
+    CHECK(dialog->details()->toPlainText().empty());
     dialog->searchBox()->clear();
     CHECK_EQ(dialog->list()->count(), all);
 

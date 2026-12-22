@@ -7,6 +7,7 @@
 
 #include "check.hpp"
 #include "desk.hpp"
+#include "ui/theme.hpp"
 #include "fixture.hpp"
 
 using namespace eggbert;
@@ -37,24 +38,21 @@ int main() {
     desk.resize(1300, 950);
     window.show();
     desk.settle();
-    CHECK(!window.windowIcon().empty());
-    CHECK(!applicationIcon().pixmap(64, 64).empty());
+    CHECK_EQ(applicationIcon(64).width(), 64);
 
     // Every command has a unique shortcut: an ambiguous one would disable both.
     {
-        QMap<std::string, std::string> seen;
-        for (const auto *item : all<ui::Action>(window)) {
-            if (item->shortcut().empty()) {
-                continue;
+        std::map<std::string, std::string> seen;
+        for (const auto &[name, item] : window.commands()) {
+            for (const auto &shortcut : item->shortcuts()) {
+                const auto key = shortcut.getDisplayText();
+                const auto [place, added] = seen.emplace(key, name);
+                if (!added) {
+                    std::cerr << "shortcut " << key << " is used by " << place->second << " and "
+                              << name << '\n';
+                }
+                CHECK(added);
             }
-            const auto key = item->shortcut().toString();
-            if (seen.contains(key)) {
-                std::cerr << "shortcut " << key << " is used by "
-                          << seen.value(key) << " and "
-                          << item->objectName() << '\n';
-            }
-            CHECK(!seen.contains(key));
-            seen.insert(key, item->objectName());
         }
         CHECK(seen.size() > 30);
     }
@@ -71,7 +69,7 @@ int main() {
     CHECK(shownText.contains("layer start + 2 × (100 × x + y)"));
     window.action("helpLicense")->trigger();
     CHECK(shownText.contains("GNU GENERAL PUBLIC LICENSE"));
-    CHECK(shownText.contains("Qt 6"));
+    CHECK(shownText.contains("cna-ui"));
     CHECK(!shownMarkdown);
     window.action("helpAbout")->trigger();
     CHECK(shownText.contains(Phrase("Eggbert Editor %1").arg(EGGBERT_EDITOR_VERSION)));
@@ -79,7 +77,7 @@ int main() {
     window.action("helpShortcuts")->trigger();
     CHECK(shownText.contains("Save"));
     // As the platform writes the key (Ctrl+S, or the command sign on a Mac).
-    CHECK(shownText.contains(QKeySequence(QKeySequence::Save).toString(QKeySequence::NativeText)));
+    CHECK(shownText.contains(ui::shortcut("Ctrl+S").getDisplayText()));
     CHECK(shownText.contains("Validate (World Doctor)"));
 
     // The guide only names commands that exist: each of these is an action
@@ -132,26 +130,25 @@ int main() {
     }
 
     // Themes: applied, checked in the menu and remembered.
-    const auto systemWindow = QApplication::palette().color(QPalette::Window);
+    const auto systemWindow = palette().window;
     window.action("viewThemeDark")->trigger();
     CHECK(currentTheme() == Theme::dark);
-    CHECK(QApplication::palette().color(QPalette::Window).lightness() < 100);
+    CHECK(palette().window.lightness() < 100);
     CHECK(window.action("viewThemeDark")->isChecked());
     CHECK_EQ(settings::text("appearance/theme"), std::string("dark"));
     window.action("viewThemeLight")->trigger();
-    CHECK(QApplication::palette().color(QPalette::Window).lightness() > 200);
+    CHECK(palette().window.lightness() > 200);
     window.action("viewThemeSystem")->trigger();
     CHECK(currentTheme() == Theme::system);
-    CHECK(QApplication::palette().color(QPalette::Window) == systemWindow);
+    CHECK(palette().window == systemWindow);
     CHECK(themeFromKey("nonsense") == Theme::system);
 
     // Preferences: stored values are applied to the inspector and new tabs.
     window.prompts.editPreferences = [] {
-        QSettings settings;
-        settings.setValue("appearance/theme", "dark");
-        settings.setValue("view/grid", true);
-        settings.setValue("view/labels", false);
-        settings.setValue("inspector/bytesPerRow", 32);
+        settings::setText("appearance/theme", "dark");
+        settings::setFlag("view/grid", true);
+        settings::setFlag("view/labels", false);
+        settings::setNumber("inspector/bytesPerRow", 32);
         return true;
     };
     window.action("editPreferences")->trigger();
@@ -198,7 +195,8 @@ int main() {
     window.action("viewFitSelection")->trigger();
     {
         const auto shown = tab->canvas()->visibleWorldRect();
-        CHECK(shown.contains(Area(3 * 64, 70 * 64, 4 * 64, 3 * 64)));
+        CHECK(shown.x <= 3 * 64 && shown.y <= 70 * 64 && shown.right() >= 7 * 64 &&
+              shown.bottom() >= 73 * 64);
         CHECK(tab->canvas()->zoom() > 1.0); // a small selection fills the view
     }
 
@@ -210,7 +208,7 @@ int main() {
     {
         const auto bundle = MainWindow::diagnosticsBundleText(tab);
         CHECK(bundle.contains(Phrase("Editor version: %1").arg(EGGBERT_EDITOR_VERSION)));
-        CHECK(bundle.contains("Qt: built with"));
+        CHECK(bundle.contains("Interface: cna-ui"));
         CHECK(bundle.contains("Revision field: 1.3"));
         CHECK(bundle.contains("HDR-REGION-RANGE"));
         CHECK(bundle.contains("foreground[3][70]"));

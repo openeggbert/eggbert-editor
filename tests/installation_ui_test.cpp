@@ -50,7 +50,7 @@ int main() {
     const TemporaryDirectory dir;
 
     const auto game = makeGame(dir.filePath("game"));
-    const QDir data(game.root + "/DATA");
+    const Folder data(game.root + "/DATA");
     auto titled = blankWorld(fxRevision13);
     putText(titled, 376, "First steps");
     const auto hub = raw(patternedWorld(fxRevision12));
@@ -96,7 +96,7 @@ int main() {
     // With it: the worlds, sorted, with roles and titles.
     CHECK(window.loadArtwork(game.root, GameProfile::speedyBlupi1));
     desk.settle();
-    CHECK(panel->dataDirectory() == data.absolutePath());
+    CHECK(panel->dataDirectory() == data.path());
     CHECK_EQ(panel->list()->count(), 6);
     CHECK_EQ(panel->entries().size(), std::size_t{6});
     CHECK(panel->list()->item(0)->text().starts_with("WORLD001.BLP - first world"));
@@ -107,7 +107,7 @@ int main() {
     CHECK(panel->list()->item(4)->text().starts_with("u001-001.blp - player 1, world 1"));
     CHECK(panel->list()->item(5)->text().contains("play-test copy"));
     CHECK(panel->entries()[0].complete && !panel->entries()[3].complete);
-    CHECK(!panel->list()->item(0)->icon().empty());
+    CHECK(!panel->list()->item(0)->picture().empty());
     CHECK(panel->summary()->text().contains("4 official world(s), 2 user world(s), 1 saved "
                                             "game(s), 1 player file(s), 1 recording(s)"));
     CHECK(panel->deployButton()->isEnabled());
@@ -162,7 +162,7 @@ int main() {
     }
     panel->deployButton()->click();
     CHECK(offered == (WorldSlot{true, 1, 2}));
-    CHECK(offeredDirectory == data.absolutePath());
+    CHECK(offeredDirectory == data.path());
     CHECK(errors.empty());
     CHECK(readAll(data.filePath("u001-002.blp")) == current(tab));
     CHECK(readAll(minePath) == raw(mine));  // the tab's own file is not saved by a deploy
@@ -201,8 +201,10 @@ int main() {
     CHECK(readAll(data.filePath("WORLD010.BLP")) == current(tab));
     // No second file under another spelling (on a file system that ignores
     // case the one file answers to both names).
-    CHECK_EQ(data.entryList({"world010.blp"}, QDir::Files).size(), std::size_t{1});
-    CHECK(data.entryList({"world010.blp"}, QDir::Files).contains("WORLD010.BLP"));
+    CHECK_EQ(std::ranges::count_if(data.entries(), [](const std::string &name) {
+                 return text::equalsIgnoringCase(name, "world010.blp");
+             }), 1);
+    CHECK(data.entries().contains("WORLD010.BLP"));
     CHECK(window.rollBackLastDeploy());
     CHECK(readAll(data.filePath("WORLD010.BLP")) == hub);
     CHECK(directoryDigest(game.root) == untouched);
@@ -220,7 +222,7 @@ int main() {
     auto *official = window.currentTab();
     CHECK(official->file().path() == data.filePath("WORLD011.BLP"));
     // Its own slot is the one offered for it.
-    CHECK(window.suggestedSlot(official, data.absolutePath()) == (WorldSlot{false, 1, 11}));
+    CHECK(window.suggestedSlot(official, data.path()) == (WorldSlot{false, 1, 11}));
     window.prompts.deploySlot = [](DocumentTab *, WorldSlot, const std::string &) {
         return std::optional(WorldSlot{false, 1, 11});
     };
@@ -317,10 +319,9 @@ int main() {
             CHECK(outcome->text().contains("game's own world numbers"));
             dialog->accept();
         });
-        const auto slot = dialogPrompt(tab, WorldSlot{true, 1, 2}, data.absolutePath());
+        const auto slot = dialogPrompt(tab, WorldSlot{true, 1, 2}, data.path());
         CHECK(seen);
         CHECK(slot == (WorldSlot{false, 1, 10}));
     }
-    QSettings().clear();
     return test::finish("installation_ui");
 }

@@ -8,7 +8,7 @@ namespace eggbert {
 namespace {
 
 Phrase tr(std::string_view text) {
-    return translate("ProbeReport", text);
+    return translate("eggbert", text);
 }
 
 std::string count(std::size_t value) {

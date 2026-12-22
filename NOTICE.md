@@ -12,9 +12,17 @@ The editor executable contains no artwork, sound, world file, executable code or
 
 | Component | Use | License |
 | --- | --- | --- |
-| Qt 6 (Core, Gui, Widgets) | application framework, dynamically linked | GNU LGPL version 3 (also available under GPL and commercial licenses), <https://www.qt.io/licensing> |
-| Qt 6 Test | automated tests only, not part of the installed program | GNU LGPL version 3 / GPL |
+| cna-ui | windows and controls, linked into the program | MIT, copyright 2026 Robert Vokac, <https://github.com/libcna/cna-ui> |
+| DejaVu Sans, DejaVu Sans Bold | the default font, inside cna-ui | Bitstream Vera and Arev licenses, <https://dejavu-fonts.github.io/License.html> |
+| stb_image | reads pictures, inside cna-ui | MIT or public domain |
+| HarfBuzz | arranges letters, linked into the program | Old MIT license, <https://github.com/harfbuzz/harfbuzz/blob/main/COPYING> |
+| FreeType | draws letters, the system's shared library | FreeType License |
+| zlib | compresses PNG files, the system's shared library | zlib license |
+| CNA (`libcna`) with sharp-runtime | native window, input, sound and graphics; shared library inside the packages | Microsoft Public License; portions derived from FNA, copyright 2009-2021 Ethan Lee and the MonoGame Team; further notices in its `THIRD_PARTY_NOTICES.md`, <https://github.com/libcna/cna> |
+| SDL 3, SDL_mixer 3 | access to the desktop, for CNA; shared libraries inside the packages | zlib license, <https://www.libsdl.org> |
 
-Qt is used unmodified through the system's shared libraries; the packages produced by this project's build do not bundle Qt, its plugins or any fonts and depend on the distribution's Qt packages instead. If you redistribute a build that does bundle Qt, include Qt's license texts and attribution notices and keep the libraries replaceable as the LGPL requires.
+Portions of this software are copyright The FreeType Project (<https://www.freetype.org>). All rights reserved.
+
+The packages produced by this project's build contain the shared libraries of CNA and SDL in `lib/eggbert-editor`, unmodified except that the debugging names are removed and CNA finds SDL beside itself. Everything else comes from the distribution.
 
 The example screenshots and their artwork credits are documented above.

@@ -63,8 +63,13 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang" AND NOT APPLE)
 endif()
 target_link_libraries(cnaui::cnaui INTERFACE ${libraries})
 
-# Shared libraries the program needs beside CNA, for installing.
-set(EGGBERT_CNA_LIBRARY "${cna}")
-file(GLOB EGGBERT_SDL_LIBRARIES "${EGGBERT_CNAUI_BUILD}/cna-sdl-prebuilt/install/lib/libSDL3*.so.*"
-    "${EGGBERT_CNAUI_BUILD}/cna-sdl-prebuilt/install/lib/libSDL3*.dylib"
+# Shared libraries the program needs beside the system's, for installing.
+set(EGGBERT_CNA_RUNTIME "${cna}")
+if(WIN32)
+    file(GLOB EGGBERT_CNA_RUNTIME "${EGGBERT_CNAUI_BUILD}/CNA/*cna.dll"
+        "${EGGBERT_CNAUI_BUILD}/CNA/Release/*cna.dll" "${EGGBERT_CNAUI_BUILD}/bin/*cna.dll")
+endif()
+set(EGGBERT_SDL_DIRECTORY "${EGGBERT_CNAUI_BUILD}/cna-sdl-prebuilt/install/lib")
+file(GLOB EGGBERT_SDL_LIBRARIES "${EGGBERT_SDL_DIRECTORY}/libSDL3*.so.*"
+    "${EGGBERT_SDL_DIRECTORY}/libSDL3*.dylib"
     "${EGGBERT_CNAUI_BUILD}/cna-sdl-prebuilt/install/bin/SDL3*.dll")

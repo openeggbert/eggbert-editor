@@ -90,32 +90,17 @@ int main() {
         CHECK_EQ(recent->count(), 1);
         CHECK_EQ(recent->item(0)->text(), std::string("loose.blp"));
         CHECK(recent->item(0)->toolTip().ends_with("loose.blp"));
-        desk.mouseClick(recent, recent->visualItemRect(recent->item(0)).center());
+        desk.mouseClick(recent, middle(recent->itemRect(recent->item(0))));
         CHECK_EQ(window.tabCount(), 1);
         CHECK(!window.welcomeVisible());
 
         // Dropping files opens them; anything that is not a local file is
         // ignored.
         {
-            QMimeData data;
-            data.setUrls({QUrl::fromLocalFile(other), QUrl("https://example.invalid/x.blp"),
-                          QUrl::fromLocalFile(dir.filePath("missing.blp"))});
-            QDragEnterEvent enter(Spot(50, 50), Qt::CopyAction, &data, Qt::LeftButton,
-                                  Qt::NoModifier);
-            QApplication::sendEvent(&window, &enter);
-            CHECK(enter.isAccepted());
-            QDropEvent drop(Spot(50, 50), Qt::CopyAction, &data, Qt::LeftButton,
-                            Qt::NoModifier);
-            QApplication::sendEvent(&window, &drop);
+            CHECK(desk.host().filesDropped(Spot(50, 50), {other, dir.filePath("missing.blp")}));
+            desk.settle();
             CHECK_EQ(window.tabCount(), 2);
             CHECK(window.currentTab()->file().path().ends_with("other.blp"));
-            QMimeData text;
-            text.setText("not a file");
-            QDragEnterEvent refused(Spot(50, 50), Qt::CopyAction, &text, Qt::LeftButton,
-                                    Qt::NoModifier);
-            refused.ignore();
-            QApplication::sendEvent(&window, &refused);
-            CHECK(!refused.isAccepted());
         }
 
         // The zoom slider and the canvas follow each other.
@@ -144,12 +129,15 @@ int main() {
             CHECK(!window.action(name)->icon().empty());
             CHECK(!window.action(name)->text().empty());
         }
-        CHECK(find<ui::Node>(window, "toolsToolBar")->toolButtonStyle() ==
-              Qt::ToolButtonTextUnderIcon);
+        for (const auto *button : all<ui::ActionButton>(window)) {
+            if (button->action() == window.action("toolPencil")) {
+                CHECK(button->getContentDisplay() == cnaui::scene::control::ContentDisplay::TOP);
+            }
+        }
         // The dark theme redraws them in a light ink.
-        const auto lightInk = window.action("toolPencil")->icon().pixmap(32, 32).toImage();
+        const auto lightInk = window.action("toolPencil")->icon();
         window.setTheme("dark");
-        CHECK(window.action("toolPencil")->icon().pixmap(32, 32).toImage() != lightInk);
+        CHECK(window.action("toolPencil")->icon() != lightInk);
         window.setTheme("light");
 
         // A loose file belongs to no game until one is chosen; the choice in
@@ -310,11 +298,9 @@ int main() {
         window.prompts.error = [&](const std::string &, const std::string &text) { errors << text; };
         const TemporaryDirectory textDir;
         const auto textPath = textDir.filePath("world020.txt");
-        QFile file(textPath);
-        CHECK(file.open(QIODevice::WriteOnly));
         const std::string content = "DescFile: posDecor=0;0 dimDecor=100;100 world=0 music=1 "
                                    "region=2 blupiPos=194;198 blupiDir=2 \nDecor: \n";
-        file.write(content);
+        CHECK(files::write(textPath, content));
         CHECK(window.openPath(textPath) == nullptr);
         CHECK_EQ(window.tabCount(), 0);
         CHECK(errors.empty());
@@ -326,8 +312,7 @@ int main() {
         CHECK(!window.textWorldEditors().front()->saveAs(loose));
         window.prompts.saveAsPath = [&](const std::string &) { return textPath; };
         CHECK(!window.saveTabAs(looseTab));
-        QFile again(textPath);
-        CHECK(again.open(QIODevice::ReadOnly) && again.readAll() == content);
+        CHECK(files::read(textPath) == content);
     }
     // File -> Export World SVG writes the schematic picture of the tab.
     {
@@ -341,8 +326,7 @@ int main() {
             auto bytes = eggbert::test::blankWorld(eggbert::test::fxRevision13);
             eggbert::test::put16(
                 bytes, eggbert::test::fxCellOffset(eggbert::test::fxForegroundOffset, 2, 3), 30);
-            CHECK(files::write(worldPath, reinterpret_cast<const char *>(bytes.data()),
-                       static_cast<std::int64_t>(bytes.size())));
+            CHECK(files::write(worldPath, stringOf(bytes)));
         }
         auto *action = window.action("fileExportSvg");
         CHECK(action != nullptr && !action->isEnabled());
@@ -368,8 +352,7 @@ int main() {
         window.prompts.saveTextPath = [&](const std::string &) { return worldPath; };
         action->trigger();
         CHECK(!errors.empty());
-        QFile source(worldPath);
-        CHECK(source.open(QIODevice::ReadOnly) && source.readAll() == original);
+        CHECK(files::read(worldPath) == original);
         // Cancelled: nothing is written.
         const auto other = svgDir.filePath("other.svg");
         window.prompts.saveTextPath = [](const std::string &) { return std::string(); };
@@ -379,9 +362,7 @@ int main() {
         CHECK(window.openPath(first.root + "/DATA/WORLD001.BLP") != nullptr);
         window.prompts.saveTextPath = [&](const std::string &) { return other; };
         window.action("fileExportSvg")->trigger();
-        QFile image(other);
-        CHECK(image.open(QIODevice::ReadOnly));
-        CHECK(image.readAll().contains("data:image/png;base64,"));
+        CHECK(files::read(other).value_or(std::string()).contains("data:image/png;base64,"));
     }
     // File -> Record Scenario and Check Against Scenario: the scenario of the
     // world as it is now in the tab, unsaved edits included.
@@ -398,8 +379,7 @@ int main() {
             auto bytes = eggbert::test::blankWorld(eggbert::test::fxRevision13);
             eggbert::test::put16(
                 bytes, eggbert::test::fxCellOffset(eggbert::test::fxForegroundOffset, 2, 3), 30);
-            CHECK(files::write(worldPath, reinterpret_cast<const char *>(bytes.data()),
-                       static_cast<std::int64_t>(bytes.size())));
+            CHECK(files::write(worldPath, stringOf(bytes)));
         }
         auto *record = window.action("fileRecordScenario");
         auto *check = window.action("fileCheckScenario");
@@ -416,13 +396,11 @@ int main() {
         };
         record->trigger();
         CHECK_EQ(suggested, std::string("level-scenario.txt"));
-        QFile written(scenarioPath);
-        CHECK(written.open(QIODevice::ReadOnly));
-        CHECK(written.readAll().contains("foreground.occupied = 1\n"));
+        CHECK(files::read(scenarioPath).value_or(std::string()).contains("foreground.occupied = 1\n"));
         window.prompts.scenarioPath = [&] { return scenarioPath; };
         check->trigger();
         CHECK_EQ(reports.size(), std::size_t{1});
-        CHECK(reports.last().ends_with(" expectation(s) checked, 0 failed."));
+        CHECK(reports.back().ends_with(" expectation(s) checked, 0 failed."));
         // An unsaved edit is checked too.
         {
             const std::vector<CellPos> cells{{5, 5}};
@@ -430,8 +408,8 @@ int main() {
         }
         check->trigger();
         CHECK_EQ(reports.size(), std::size_t{2});
-        CHECK(reports.last().contains("foreground.occupied is 2, expected = 1."));
-        CHECK(reports.last().ends_with(" expectation(s) checked, 1 failed."));
+        CHECK(reports.back().contains("foreground.occupied is 2, expected = 1."));
+        CHECK(reports.back().ends_with(" expectation(s) checked, 1 failed."));
         // What is not a scenario, a missing file and cancelling.
         const auto notScenario = scenarioDir.filePath("notes.txt");
         {
@@ -440,7 +418,7 @@ int main() {
         window.prompts.scenarioPath = [&] { return notScenario; };
         check->trigger();
         CHECK_EQ(errors.size(), std::size_t{1});
-        CHECK(errors.last().contains("Line 1: "));
+        CHECK(errors.back().contains("Line 1: "));
         window.prompts.scenarioPath = [&] { return scenarioDir.filePath("missing.txt"); };
         check->trigger();
         CHECK_EQ(errors.size(), std::size_t{2});

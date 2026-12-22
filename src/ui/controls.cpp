@@ -402,8 +402,8 @@ SpinBox::SpinBox()
         // As with other fields, Enter also presses the window's default button.
         if (const auto *scene = getScene()) {
             auto &keys = const_cast<cnaui::scene::Scene *>(scene)->getAccelerators();
-            if (const auto found = keys.find(KeyCombination(KeyCode::ENTER)); found != keys.end()) {
-                const auto run = found->second;
+            if (const auto *found = keys.get(KeyCombination(KeyCode::ENTER))) {
+                const auto run = *found; // it may close the window
                 run();
             }
         }

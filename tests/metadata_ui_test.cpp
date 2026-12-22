@@ -60,7 +60,7 @@ int main() {
         auto *name = find<ui::LineEdit>(dialog, "nameEdit");
         auto *music = find<ui::SpinBox>(dialog, "musicSpin");
         auto *region = find<ui::SpinBox>(dialog, "regionSpin");
-        CHECK_EQ(name->text(), QString::fromUtf8("Café"));
+        CHECK_EQ(name->text(), std::string("Café"));
         CHECK_EQ(music->value(), 3);
         CHECK_EQ(region->value(), 40);
         // Unchanged values, including the out-of-range stored region, are valid
@@ -88,7 +88,7 @@ int main() {
         CHECK(dialog.isValid());
 
         // Title rules.
-        name->setText(QString::fromUtf8("Čaj")); // not in Windows-1252
+        name->setText(std::string("Čaj")); // not in Windows-1252
         CHECK(!dialog.isValid());
         CHECK(dialog.messages().contains("cannot be stored"));
         name->setText(std::string(100, 'x'));
@@ -96,7 +96,7 @@ int main() {
         name->setText(std::string(60, 'x'));
         CHECK(dialog.isValid());
         CHECK(dialog.messages().contains("at most 40 characters"));
-        name->setText(QString::fromUtf8("€ 5"));
+        name->setText(std::string("€ 5"));
         CHECK(dialog.isValid());
         CHECK((dialog.metadata()->name ==
                Bytes{std::byte{0x80}, std::byte{' '}, std::byte{'5'}}));
@@ -301,7 +301,7 @@ int main() {
         CHECK_EQ(dialog.musicList()->item(2)->text(), std::string("Music 2 - 0:01"));
         CHECK_EQ(dialog.musicList()->item(3)->text(), std::string("Music 3"));
         // The picture of region 1 is the game's backdrop, scaled.
-        const auto picture = dialog.backgroundList()->item(1)->icon().pixmap(96, 72).toImage();
+        const auto picture = dialog.backgroundList()->item(1)->picture();
         CHECK(picture.pixel(10, 36) == backdropColor(1, false));
         CHECK(picture.pixel(86, 36) == backdropColor(1, true));
         // The lists show the stored numbers and set them.
@@ -342,6 +342,7 @@ int main() {
         play->click();
         CHECK_EQ(played.size(), std::size_t{1});
         CHECK_EQ(stopped, 2);
+        dialog.show();
         dialog.reject();
         CHECK_EQ(stopped, 3);
         // Without a game profile there is nothing to choose from.

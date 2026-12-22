@@ -246,13 +246,36 @@ set_target_properties(eggbert-editor PROPERTIES
     MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
 )
 
-# Installation: the program, desktop integration and documents. Qt comes from
-# the system; nothing proprietary is installed.
+# Installation: the program, the libraries it was built with that no system
+# has (CNA and its SDL), desktop integration and documents.
 include(GNUInstallDirs)
 set(CMAKE_INSTALL_DOCDIR "${CMAKE_INSTALL_DATAROOTDIR}/doc/eggbert-editor")
 install(TARGETS eggbert-editor
     RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}"
     BUNDLE DESTINATION .)
+if(WIN32)
+    install(FILES ${EGGBERT_CNA_RUNTIME} ${EGGBERT_SDL_LIBRARIES}
+        DESTINATION "${CMAKE_INSTALL_BINDIR}")
+elseif(APPLE)
+    set(eggbert_library_dir "eggbert-editor.app/Contents/Frameworks")
+    set_target_properties(eggbert-editor PROPERTIES INSTALL_RPATH "@executable_path/../Frameworks")
+    install(FILES ${EGGBERT_CNA_RUNTIME} ${EGGBERT_SDL_LIBRARIES}
+        DESTINATION "${eggbert_library_dir}")
+else()
+    # In a directory of their own, so that they are nobody else's libraries.
+    set(eggbert_library_dir "${CMAKE_INSTALL_LIBDIR}/eggbert-editor")
+    file(RELATIVE_PATH to_libraries "/${CMAKE_INSTALL_BINDIR}" "/${eggbert_library_dir}")
+    set_target_properties(eggbert-editor PROPERTIES INSTALL_RPATH "$ORIGIN/${to_libraries}")
+    install(PROGRAMS ${EGGBERT_CNA_RUNTIME} ${EGGBERT_SDL_LIBRARIES}
+        DESTINATION "${eggbert_library_dir}")
+    # CNA looks for SDL where it was built; from now on, beside itself. Its
+    # names for a debugger are left out: they are most of the file.
+    get_filename_component(cna_name "${EGGBERT_CNA_RUNTIME}" NAME)
+    install(CODE "
+        set(cna \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${eggbert_library_dir}/${cna_name}\")
+        file(RPATH_SET FILE \"\${cna}\" NEW_RPATH \"\\$ORIGIN\")
+        execute_process(COMMAND \"${CMAKE_STRIP}\" --strip-unneeded \"\${cna}\")")
+endif()
 install(FILES resources/eggbert-editor.desktop
     DESTINATION "${CMAKE_INSTALL_DATAROOTDIR}/applications")
 install(FILES resources/eggbert-editor.svg
@@ -270,20 +293,8 @@ set(CPACK_PACKAGE_DESCRIPTION_SUMMARY
 set(CPACK_PACKAGE_VERSION "${PROJECT_VERSION}")
 set(CPACK_RESOURCE_FILE_LICENSE "${CMAKE_CURRENT_SOURCE_DIR}/COPYING")
 if(WIN32 OR APPLE)
-    # A ZIP (Windows) or a disk image (macOS) that carries Qt along, gathered
-    # by Qt's own deployment script at install time. Exercised by the CI's
-    # Windows and macOS jobs; nobody has yet run the resulting packages by
-    # hand on those systems.
-    if(COMMAND qt_generate_deploy_app_script)
-        if(Qt6_VERSION VERSION_LESS 6.5)
-            qt_generate_deploy_app_script(TARGET eggbert-editor
-                FILENAME_VARIABLE eggbert_deploy_script NO_UNSUPPORTED_PLATFORM_ERROR)
-        else()
-            qt_generate_deploy_app_script(TARGET eggbert-editor
-                OUTPUT_SCRIPT eggbert_deploy_script NO_UNSUPPORTED_PLATFORM_ERROR)
-        endif()
-        install(SCRIPT "${eggbert_deploy_script}")
-    endif()
+    # A ZIP (Windows) or a disk image (macOS) with the libraries inside.
+    # Not verified with cna-ui on these systems yet.
     if(WIN32)
         set(CPACK_GENERATOR "ZIP")
     else()
@@ -298,12 +309,18 @@ set(CPACK_DEBIAN_PACKAGE_SECTION "games")
 set(CPACK_DEBIAN_PACKAGE_HOMEPAGE "https://github.com/openeggbert/eggbert-editor")
 set(CPACK_DEBIAN_FILE_NAME DEB-DEFAULT)
 # Listening to a game's music uses an installed MIDI player; none is required.
+# SDL looks for the desktop's libraries when it starts and names none of them.
+set(CPACK_DEBIAN_PACKAGE_RECOMMENDS "libx11-6, libxext6, libxcursor1, libxi6, libxrandr2, libxkbcommon0, libgl1, libasound2t64 | libasound2")
 set(CPACK_DEBIAN_PACKAGE_SUGGESTS "fluidsynth | timidity | wildmidi")
 find_program(EGGBERT_DPKG_SHLIBDEPS dpkg-shlibdeps)
 if(EGGBERT_DPKG_SHLIBDEPS)
     set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
+    # The libraries inside the package are not another package's.
+    get_filename_component(eggbert_cna_directory "${EGGBERT_CNA_RUNTIME}" DIRECTORY)
+    set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS_PRIVATE_DIRS "${eggbert_cna_directory}"
+        "${EGGBERT_SDL_DIRECTORY}")
 else()
-    set(CPACK_DEBIAN_PACKAGE_DEPENDS "libqt6widgets6 (>= 6.2)")
+    set(CPACK_DEBIAN_PACKAGE_DEPENDS "libstdc++6, libfreetype6, zlib1g, libzstd1")
 endif()
 include(CPack)
 
@@ -318,7 +335,7 @@ if(BUILD_TESTING)
 
     # Tests of the application need no display: windows are only worked in
     # memory (src/ui/headless.hpp).
-    foreach(name midi_synth probe_report document_file recovery_store deploy_store inflate campaign_pack cli world_renderer png_export game_assets main_window docks tools metadata_ui objects_ui inspector doctor_ui adaptive_ui workspace artwork_ui palette music_player animation_ui interface_ui recovery_ui convert_ui new_world_ui encyclopedia_ui experimental_ui convert_game_ui installation_ui campaign_ui stamps_ui merge_ui text_world_editor demo_viewer mobile_world_ui campaign_builder_ui translation)
+    foreach(name base file_dialog midi_synth probe_report document_file recovery_store deploy_store inflate campaign_pack cli world_renderer png_export game_assets main_window docks tools metadata_ui objects_ui inspector doctor_ui adaptive_ui workspace artwork_ui palette music_player animation_ui interface_ui recovery_ui convert_ui new_world_ui encyclopedia_ui experimental_ui convert_game_ui installation_ui campaign_ui stamps_ui merge_ui text_world_editor demo_viewer mobile_world_ui campaign_builder_ui translation)
         add_executable(${name}-test tests/${name}_test.cpp)
         target_link_libraries(${name}-test PRIVATE eggbert_app)
         add_test(NAME ${name} COMMAND ${name}-test)
@@ -354,6 +371,13 @@ if(BUILD_TESTING)
                 -DPREFIX=${CMAKE_BINARY_DIR}/install-smoke
                 -DPROGRAM=${eggbert_installed_program} -DCONFIG=$<CONFIG> -P
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/install_smoke.cmake")
+
+    find_package(Python3 COMPONENTS Interpreter QUIET)
+    if(Python3_FOUND)
+        add_test(NAME translation_catalogue
+            COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/tools/check_translations.py"
+            WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+    endif()
 
     # A test that waits for input (for example a dialog nobody answers) must
     # fail instead of blocking the run.

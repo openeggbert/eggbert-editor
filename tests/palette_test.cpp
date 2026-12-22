@@ -27,9 +27,9 @@ using namespace eggbert::test;
 
 namespace {
 
-ui::ListItem *itemWith(ui::ListBox *list, const QVariant &data) {
+ui::ListItem *itemWith(ui::ListBox *list, const ui::Data &data) {
     for (int row = 0; row < list->count(); ++row) {
-        if (list->item(row)->data(Qt::UserRole) == data) {
+        if (list->item(row)->data() == data) {
             return list->item(row);
         }
     }
@@ -37,13 +37,13 @@ ui::ListItem *itemWith(ui::ListBox *list, const QVariant &data) {
 }
 
 Colour iconPixel(const ui::ListItem *item, int size, int x, int y) {
-    return item->icon().pixmap(size, size).toImage().pixel(x, y);
+    return item->picture().pixel(x, y);
 }
 
 void click(ui::ListBox *list, ui::ListItem *item) {
     list->scrollToItem(item);
     Desk::current().settle();
-    Desk::current().mouseClick(list, list->visualItemRect(item).center());
+    Desk::current().mouseClick(list, middle(list->itemRect(item)));
     Desk::current().settle();
 }
 
@@ -59,9 +59,8 @@ int main() {
     auto game = makeGame(dir.filePath("game"));
     // Make one tile's picture blank, as unused entries of real sheets are.
     {
-        QPainter painter(&game.tiles.image);
         const auto &blankSprite = game.tiles.sprites[30];
-        painter.fillRect(blankSprite.srcX, blankSprite.srcY, blankSprite.width,
+        game.tiles.image.fillRect(blankSprite.srcX, blankSprite.srcY, blankSprite.width,
                          blankSprite.height, blue);
     }
     saveBitmap(game.tiles.image, game.root + "/IMAGE08/OBJECT.BLP");
@@ -74,21 +73,21 @@ int main() {
     // Thumbnails on their own.
     {
         const int size = 48;
-        const auto schematic = tileThumbnail(SectionKind::foreground, 9, nullptr, size).toImage();
+        const auto schematic = tileThumbnail(SectionKind::foreground, 9, nullptr, size);
         CHECK(sizeOf(schematic) == Size(size, size));
         CHECK(schematic.pixel(2, 2) == schematicTileColor(SectionKind::foreground, 9));
         const auto drawn =
-            tileThumbnail(SectionKind::foreground, 9, assets.get(), size).toImage();
+            tileThumbnail(SectionKind::foreground, 9, assets.get(), size);
         CHECK(drawn.pixel(2, 2) == spriteColor(0, 9));
         CHECK(drawn.pixel(size - 3, size - 3) == spriteColor(0, 9));
         // The trimmed sprite keeps its offset inside the cell: 40 x 20 at (12, 34).
         const auto trimmed =
-            tileThumbnail(SectionKind::foreground, 5, assets.get(), 64).toImage();
+            tileThumbnail(SectionKind::foreground, 5, assets.get(), 64);
         CHECK(trimmed.pixel(5, 5) == schematicBackgroundColor());
         CHECK(trimmed.pixel(30, 44) == spriteColor(0, 5));
         // A number the artwork lacks falls back to the numbered swatch.
         CHECK(tileThumbnail(SectionKind::foreground, 400, assets.get(), size)
-                  .toImage()
+                  
                   .pixel(2, 2) == schematicTileColor(SectionKind::foreground, 400));
         CHECK(tileHasArtwork(SectionKind::foreground, 30, assets.get()));
         CHECK(!tileHasVisibleArtwork(SectionKind::foreground, 30, assets.get()));
@@ -96,12 +95,12 @@ int main() {
         CHECK(!tileHasVisibleArtwork(SectionKind::foreground, 9, nullptr));
         CHECK(!tileHasArtwork(SectionKind::foreground, -1, assets.get()));
         // bigDecor comes from its own sheet; a big picture is scaled to fit.
-        const auto big = tileThumbnail(SectionKind::bigDecor, 20, assets.get(), size).toImage();
+        const auto big = tileThumbnail(SectionKind::bigDecor, 20, assets.get(), size);
         CHECK(big.pixel(size / 2, size / 2) == spriteColor(2, 20));
         // Objects: stored channel and icon, or a swatch naming the type.
-        CHECK(objectThumbnail(5, 10, 3, assets.get(), size).toImage().pixel(24, 24) ==
+        CHECK(objectThumbnail(5, 10, 3, assets.get(), size).pixel(24, 24) ==
               spriteColor(1, 3));
-        CHECK(objectThumbnail(5, 10, 3, nullptr, size).toImage().pixel(2, 2) ==
+        CHECK(objectThumbnail(5, 10, 3, nullptr, size).pixel(2, 2) ==
               schematicObjectColor(5));
         CHECK(objectHasArtwork(10, 3, assets.get()));
         CHECK(!objectHasArtwork(10, 3, nullptr));
@@ -128,7 +127,7 @@ int main() {
         CHECK_EQ(panel.brushList()->count(),
                  static_cast<int>(adaptiveFamilies(GameProfile::speedyBlupi1).size()));
         CHECK(panel.tabs()->isTabEnabled(1));
-        CHECK_EQ(panel.tileList()->item(0)->data(Qt::UserRole).toInt(), -1);
+        CHECK_EQ(panel.tileList()->item(0)->data().toInt(), -1);
         CHECK(iconPixel(itemWith(panel.tileList(), 9), 48, 2, 2) ==
               schematicTileColor(SectionKind::foreground, 9));
         CHECK(itemWith(panel.tileList(), 9)->toolTip().contains("9"));
@@ -159,7 +158,7 @@ int main() {
         panel.setCurrentTile(12);
         panel.setCurrentPreset("treasure");
         CHECK_EQ(emitted, 0);
-        CHECK_EQ(panel.tileList()->currentItem()->data(Qt::UserRole).toInt(), 12);
+        CHECK_EQ(panel.tileList()->currentItem()->data().toInt(), 12);
         panel.setCurrentTile(30); // not offered: nothing is marked
         CHECK(panel.tileList()->currentItem() == nullptr);
 
@@ -247,10 +246,10 @@ int main() {
         CHECK(panel.sizeButton(true, false)->isChecked());
         CHECK(!panel.sizeButton(true, true)->isChecked());
         CHECK_EQ(panel.backdropList()->count(), 24);
-        CHECK_EQ(panel.backdropList()->currentItem()->data(Qt::UserRole).toInt(), 3);
+        CHECK_EQ(panel.backdropList()->currentItem()->data().toInt(), 3);
         CHECK_EQ(panel.musicList()->count(), 11);
         CHECK_EQ(panel.musicList()->item(0)->text(), std::string("No music"));
-        CHECK_EQ(panel.musicList()->currentItem()->data(Qt::UserRole).toInt(), 2);
+        CHECK_EQ(panel.musicList()->currentItem()->data().toInt(), 2);
         int sizeRequest = -1;
         int regionRequest = -1;
         int musicRequest = -1;
@@ -289,11 +288,7 @@ int main() {
         CHECK(panel.backdropList()->currentItem() == nullptr);
         // Backdrop thumbnails come from the game's pictures when loaded.
         panel.setContext(GameProfile::speedyBlupi1, SectionKind::foreground, assets);
-        CHECK(itemWith(panel.backdropList(), 1)
-                  ->icon()
-                  .pixmap(PalettePanel::backdropThumbnailWidth,
-                          PalettePanel::backdropThumbnailHeight)
-                  .toImage()
+        CHECK(itemWith(panel.backdropList(), 1)->picture()
                   .pixel(10, 10) == backdropColor(1, false));
         // Without a game chosen background and music cannot be offered.
         panel.setContext(GameProfile::unknown, SectionKind::foreground, nullptr);
@@ -322,8 +317,8 @@ int main() {
             CHECK(itemWith(panel.tileList(), 404)->toolTip().contains("Dripping trap"));
             CHECK(itemWith(panel.tileList(), 384)->toolTip().contains("Floor switch"));
             CHECK(panel.showTileGroup(PalettePanel::allForegroundGroup));
-            CHECK(panel.musicList()->parentWidget()->isHidden() == (game == GameProfile::mobileEggbert));
-            CHECK(panel.sizeButton(true, true)->parentWidget()->isHidden() == (game == GameProfile::mobileEggbert));
+            CHECK(hiddenIn(panel, panel.musicList()) == (game == GameProfile::mobileEggbert));
+            CHECK(hiddenIn(panel, panel.sizeButton(true, true)) == (game == GameProfile::mobileEggbert));
         }
         panel.setContext(GameProfile::speedyBlupi2, SectionKind::foreground, nullptr);
         CHECK_EQ(panel.objectList()->count(),
@@ -391,9 +386,9 @@ int main() {
         CHECK_EQ(palette->objectList()->count(), 31);
         CHECK(palette->hintVisible());
         auto *presetCombo = find<ui::ComboBox>(window, "objectPresetCombo");
-        CHECK(presetCombo != nullptr && !presetCombo->itemIcon(0).empty());
+        CHECK(presetCombo != nullptr && !presetCombo->itemPicture(0).empty());
         CHECK(!window.action("objectCreate_treasure")->icon().empty());
-        const auto comboIconBefore = presetCombo->itemIcon(0).pixmap(24, 24).toImage();
+        const auto comboIconBefore = presetCombo->itemPicture(0);
 
         // The button in the hint asks for the game directory.
         auto *choose = find<ui::Button>(*palette, "paletteChooseDirectory");
@@ -418,7 +413,7 @@ int main() {
         // The spin box and the palette stay in step.
         find<ui::SpinBox>(window, "tileSpin")->setValue(17);
         desk.settle();
-        CHECK_EQ(palette->tileList()->currentItem()->data(Qt::UserRole).toInt(), 17);
+        CHECK_EQ(palette->tileList()->currentItem()->data().toInt(), 17);
 
         // Picking an object selects its preset and the Place tool.
         palette->tabs()->setCurrentIndex(1);
@@ -430,7 +425,7 @@ int main() {
         // Choosing in the tool bar marks the palette entry.
         presetCombo->setCurrentIndex(presetCombo->findData("egg"));
         desk.settle();
-        CHECK_EQ(palette->objectList()->currentItem()->data(Qt::UserRole).toString(),
+        CHECK_EQ(palette->objectList()->currentItem()->data().toString(),
                  std::string("egg"));
 
         auto *appearance = find<ui::ComboBox>(*palette, "paletteObjectAppearance");
@@ -463,7 +458,7 @@ int main() {
         desk.settle();
         auto *brush = palette->brushList()->item(0);
         click(palette->brushList(), brush);
-        CHECK_EQ(tab->adaptiveBrush(), brush->data(Qt::UserRole).toString());
+        CHECK_EQ(tab->adaptiveBrush(), brush->data().toString());
         CHECK(tab->tool() == Tool::adaptive);
 
         // The tile list follows the active layer.
@@ -481,14 +476,14 @@ int main() {
         CHECK(palette->showsArtwork());
         CHECK(!palette->hintVisible());
         CHECK(iconPixel(itemWith(palette->tileList(), 9), 48, 2, 2) == spriteColor(0, 9));
-        CHECK(presetCombo->itemIcon(0).pixmap(24, 24).toImage() != comboIconBefore);
+        CHECK(presetCombo->itemPicture(0) != comboIconBefore);
         // ... and switching artwork off returns to the swatches.
         window.setArtworkEnabled(false);
         desk.settle();
         CHECK(!palette->showsArtwork());
         CHECK(iconPixel(itemWith(palette->tileList(), 9), 48, 2, 2) ==
               schematicTileColor(SectionKind::foreground, 9));
-        CHECK(presetCombo->itemIcon(0).pixmap(24, 24).toImage() == comboIconBefore);
+        CHECK(presetCombo->itemPicture(0) == comboIconBefore);
         window.setArtworkEnabled(true);
 
         // Nothing above touched the document.
@@ -541,7 +536,7 @@ int main() {
         CHECK(palette->sizeButton(true, true)->isChecked());
         click(palette->backdropList(), itemWith(palette->backdropList(), 2));
         CHECK_EQ(get8(headerOf(), 224), 2u);
-        CHECK_EQ(palette->backdropList()->currentItem()->data(Qt::UserRole).toInt(), 2);
+        CHECK_EQ(palette->backdropList()->currentItem()->data().toInt(), 2);
 
         // Music: choosing stores the number and plays it with the system's
         // player (a stand-in here).

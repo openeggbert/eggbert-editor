@@ -104,6 +104,7 @@ private:
     std::shared_ptr<Column> layout_;
     std::unique_ptr<Stage> stage_;
     std::optional<std::pair<double, double>> size_;
+    double width_ = 0, height_ = 0; // of what is in it, when shown
     bool accepted_ = false;
 };
 

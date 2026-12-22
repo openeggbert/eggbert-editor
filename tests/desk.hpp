@@ -38,6 +38,20 @@ private:
     TemporaryDirectory directory_;
 };
 
+// A directory with files that a test looks at.
+class Folder {
+public:
+    explicit Folder(std::string path) : path_(std::move(path)) {}
+    [[nodiscard]] const std::string &path() const { return path_; }
+    [[nodiscard]] std::string filePath(std::string_view name) const {
+        return eggbert::files::join(path_, name);
+    }
+    [[nodiscard]] StringList entries() const { return eggbert::files::list(path_, files::Kind::files); }
+
+private:
+    std::string path_;
+};
+
 using ui::Headless;
 // A place in the window or in one of its parts.
 using Spot = Headless::Point;
@@ -129,6 +143,16 @@ private:
     return {canvas->transform().toScreenX(x * 64 + 32), canvas->transform().toScreenY(y * 64 + 32)};
 }
 
+// Whether it is hidden itself or within something hidden, below `whole`.
+[[nodiscard]] inline bool hiddenIn(const ui::Node &whole, const ui::Node *part) {
+    for (; part != nullptr && part != &whole; part = part->getParent()) {
+        if (!part->isVisible()) {
+            return true;
+        }
+    }
+    return false;
+}
+
 // What is drawn at a place of it.
 [[nodiscard]] inline Colour pixelAt(ui::Painted &part, Pixel at) {
     return part.picture().pixel(at.x, at.y);
@@ -148,6 +172,7 @@ template <typename T>
 
 [[nodiscard]] inline ui::Node &rootOf(const MainWindow &window) { return window.root(); }
 [[nodiscard]] inline ui::Node &rootOf(const ui::Dialog &dialog) { return dialog.root(); }
+[[nodiscard]] inline ui::Node &rootOf(const ui::Node &node) { return const_cast<ui::Node &>(node); }
 // All parts of one kind, in their order.
 template <typename T>
 [[nodiscard]] std::vector<T *> all(const auto &window) {

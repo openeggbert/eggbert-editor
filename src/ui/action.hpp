@@ -31,6 +31,7 @@ public:
     Action &operator=(const Action &) = delete;
 
     [[nodiscard]] const std::string &objectName() const { return name_; }
+    void setObjectName(const std::string &name) { name_ = name; }
     // "&Save": the letter after & chooses it in a menu.
     [[nodiscard]] const std::string &text() const { return text_; }
     void setText(const std::string &text) { set(text_, text); }

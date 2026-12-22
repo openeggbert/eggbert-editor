@@ -2,11 +2,12 @@
 #pragma once
 
 #include <functional>
-#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
 #include <vector>
+
+#include "CNAUI/util/Subscription.hpp"
 
 #include "base/signal.hpp"
 #include "ui/action.hpp"
@@ -19,7 +20,7 @@ class DockArea;
 enum class Side { left, right, top, bottom };
 
 // A panel that can be shown at any side of the window, share its place with
-// others as tabs, or float above the rest.
+// others as tabs, or float in a window of its own.
 class Dock {
 public:
     ~Dock();
@@ -51,16 +52,23 @@ public:
 private:
     friend class DockArea;
     class Panel;
+    class Window;
     Dock(DockArea &area, std::string name, std::string title, NodePtr content);
     DockArea &area_;
     std::string name_, title_;
     NodePtr content_;
     Action toggle_;
     std::shared_ptr<Panel> panel_;
+    std::unique_ptr<Window> window_; // while it floats and is shown
     bool open_ = true;
     bool floating_ = false;
     bool seen_ = false;
-    Area place_{0, 0, 0, 0}; // while it floats
+    bool dragged_ = false; // from its side: it floats within the main window until dropped
+    // Where it floats, counted from the dock area, also outside of it.
+    [[nodiscard]] Area where() const;
+    void moveTo(double x, double y);
+    void resize(double width, double height);
+    Area place_{0, 0, 0, 0};
 };
 
 // The middle of a window with docks around it. Those at the top and at the
@@ -139,6 +147,9 @@ private:
     void drop(Dock *dock, const Target &target);
     [[nodiscard]] std::optional<Target> targetAt(const Dock *dock, double x, double y) const;
     void changed();
+    // Gives the floating docks their windows and takes back the others.
+    void arrangeWindows();
+    void arrangeWindowsSoon();
     void tellSeen();
     void moveHandle(Side side, std::size_t at, double x, double y);
 
@@ -148,6 +159,7 @@ private:
     std::shared_ptr<Region> target_;
     std::unique_ptr<PopupMenu> menu_;
     bool layingOut_ = false;
+    cnaui::util::ScopedSubscription later_; // to arrange the windows
 };
 
 } // namespace eggbert::ui

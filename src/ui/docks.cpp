@@ -5,15 +5,20 @@
 #include <cmath>
 #include <sstream>
 
+#include "CNAUI/detail/UiThread.hpp"
 #include "CNAUI/scene/input/InputEvents.hpp"
 #include "CNAUI/scene/shape/Rectangle.hpp"
+#include "CNAUI/stage/Screen.hpp"
 
 #include "base/text.hpp"
 #include "base/translation.hpp"
 #include "ui/dialog.hpp"
+#include "ui/theme.hpp"
 
 namespace eggbert::ui {
 
+using cnaui::geometry::Point2D;
+using cnaui::scene::input::KeyEvent;
 using cnaui::scene::input::MouseButton;
 using cnaui::scene::input::MouseEvent;
 
@@ -77,8 +82,8 @@ protected:
         title_->resizeRelocate(left, top, width, titleHeight);
         dock_.content_->relocate(left, top + titleHeight);
         dock_.content_->resize(width, std::max(0.0, height - titleHeight));
-        // A floating one has a shadow around it.
-        const double around = dock_.floating_ ? 20 : 0;
+        // One that is dragged above the others has a shadow around it.
+        const double around = dock_.dragged_ ? 20 : 0;
         cutter_->setX(-around);
         cutter_->setY(-around);
         cutter_->setWidth(getWidth() + 2 * around);
@@ -86,9 +91,9 @@ protected:
     }
 
 private:
-    [[nodiscard]] cnaui::geometry::Point2D inArea(const MouseEvent &event) const {
-        return dock_.area_.sceneToLocal(
-            cnaui::geometry::Point2D(event.getSceneX(), event.getSceneY()));
+    // The panel may be in another window than the area.
+    [[nodiscard]] Point2D inArea(const MouseEvent &event) const {
+        return dock_.area_.screenToLocal(event.getScreenX(), event.getScreenY());
     }
     void listenToTitle() {
         title_->addEventHandler(MouseEvent::MOUSE_PRESSED, [this](MouseEvent &event) {
@@ -117,12 +122,13 @@ private:
                     const double width = std::max(220.0, getWidth());
                     const double height = std::max(160.0, std::min(getHeight(), 420.0));
                     dock_.place_ = {at.getX() - std::min(width / 2, 80.0), at.getY() - 10, width, height};
+                    dock_.dragged_ = true;
                     dock_.setFloating(true);
                 }
-                grabbed_ = {at.getX() - dock_.place_.x, at.getY() - dock_.place_.y};
+                const auto place = dock_.where();
+                grabbed_ = {at.getX() - place.x, at.getY() - place.y};
             }
-            dock_.place_.x = at.getX() - grabbed_.getX();
-            dock_.place_.y = at.getY() - grabbed_.getY();
+            dock_.moveTo(at.getX() - grabbed_.getX(), at.getY() - grabbed_.getY());
             dock_.area_.drag(&dock_, at.getX(), at.getY(), false);
         });
         title_->addEventHandler(MouseEvent::MOUSE_RELEASED, [this](MouseEvent &event) {
@@ -130,7 +136,9 @@ private:
             holding_ = false;
             if (std::exchange(dragging_, false)) {
                 const auto at = inArea(event);
+                dock_.dragged_ = false;
                 dock_.area_.drag(&dock_, at.getX(), at.getY(), true);
+                dock_.area_.changed();
             }
         });
         title_->addEventHandler(MouseEvent::MOUSE_CLICKED, [this](MouseEvent &event) {
@@ -155,19 +163,12 @@ private:
         });
         addEventHandler(MouseEvent::MOUSE_PRESSED, [this, edges](MouseEvent &event) {
             resizing_ = edges(event);
-            if (dock_.floating_) {
-                toFront();
-            }
         });
         addEventHandler(MouseEvent::MOUSE_DRAGGED, [this](MouseEvent &event) {
-            if (resizing_.first) {
-                dock_.place_.width = std::max(140.0, event.getX() + 2);
-            }
-            if (resizing_.second) {
-                dock_.place_.height = std::max(80.0, event.getY() + 2);
-            }
             if (resizing_.first || resizing_.second) {
-                dock_.area_.requestLayout();
+                const auto place = dock_.where();
+                dock_.resize(resizing_.first ? std::max(140.0, event.getX() + 2) : place.width,
+                             resizing_.second ? std::max(80.0, event.getY() + 2) : place.height);
             }
         });
         addEventHandler(MouseEvent::MOUSE_RELEASED, [this](MouseEvent &) { resizing_ = {}; });
@@ -179,6 +180,82 @@ private:
     cnaui::geometry::Point2D pressed_, grabbed_;
     bool holding_ = false, dragging_ = false;
     std::pair<bool, bool> resizing_;
+};
+
+// ---- The window of a dock that floats
+
+class Dock::Window final {
+public:
+    explicit Window(Dock &dock) : dock_(dock) {
+        auto *owner = dock.area_.getScene()->getWindow();
+        const auto scene = std::make_shared<cnaui::scene::Scene>(dock.panel_);
+        dress(scene);
+        // The commands of the main window can be used from here as well.
+        scene->addEventHandler(KeyEvent::KEY_PRESSED, [this](KeyEvent &event) {
+            const auto *main = dock_.area_.getScene();
+            if (main == nullptr) {
+                return;
+            }
+            const auto &keys = const_cast<cnaui::scene::Scene *>(main)->getAccelerators();
+            for (const auto &[combination, run] : keys) {
+                if (run && combination.match(event)) {
+                    event.consume();
+                    const auto now = run; // it may close this window
+                    now();
+                    return;
+                }
+            }
+        });
+        stage_.initStyle(cnaui::stage::StageStyle::UNDECORATED);
+        stage_.initOwner(owner);
+        stage_.setTitle(dock.title_);
+        stage_.setScene(scene);
+        stage_.addEventHandler(cnaui::stage::WindowEvent::WINDOW_CLOSE_REQUEST,
+                               [this](cnaui::stage::WindowEvent &event) {
+                                   event.consume();
+                                   dock_.hide();
+                               });
+        // Some of its title stays within reach on one of the screens.
+        double left = 0, top = 0, right = 0, bottom = 0;
+        for (const auto &screen : cnaui::stage::Screen::getScreens()) {
+            const auto &bounds = screen.getVisualBounds();
+            left = std::min(left, bounds.getMinX());
+            top = std::min(top, bounds.getMinY());
+            right = std::max(right, bounds.getMaxX());
+            bottom = std::max(bottom, bounds.getMaxY());
+        }
+        const auto &place = dock.place_;
+        const auto at = dock.area_.localToScreen(place.x, place.y);
+        stage_.setX(std::round(std::clamp(at.getX(), left + 60 - place.width,
+                                          std::max(left + 60 - place.width, right - 60))));
+        stage_.setY(std::round(std::clamp(at.getY(), top, std::max(top, bottom - titleHeight))));
+        stage_.setWidth(place.width);
+        stage_.setHeight(place.height);
+        stage_.show();
+    }
+    ~Window() {
+        stage_.hide();
+        // The panel can be in one scene only.
+        stage_.setScene(nullptr);
+    }
+    [[nodiscard]] Area place() const {
+        const auto at = dock_.area_.screenToLocal(stage_.getX(), stage_.getY());
+        return {at.getX(), at.getY(), stage_.getWidth(), stage_.getHeight()};
+    }
+    void move(double x, double y) {
+        const auto at = dock_.area_.localToScreen(x, y);
+        stage_.setX(std::round(at.getX()));
+        stage_.setY(std::round(at.getY()));
+    }
+    void resize(double width, double height) {
+        stage_.setWidth(std::round(width));
+        stage_.setHeight(std::round(height));
+    }
+    void raise() { stage_.toFront(); }
+
+private:
+    Dock &dock_;
+    cnaui::stage::Stage stage_;
 };
 
 // ---- The names of docks that share a place, below them
@@ -295,8 +372,28 @@ void Dock::raise() {
     if (auto *group = area_.groupOf(this); group != nullptr && open_ && group->front != this) {
         group->front = this;
         area_.changed();
-    } else if (floating_) {
-        panel_->toFront();
+    } else if (window_) {
+        window_->raise();
+    }
+}
+
+Area Dock::where() const {
+    return window_ ? window_->place() : place_;
+}
+
+void Dock::moveTo(double x, double y) {
+    place_.x = x;
+    place_.y = y;
+    if (window_) {
+        window_->move(x, y);
+    }
+}
+
+void Dock::resize(double width, double height) {
+    place_.width = width;
+    place_.height = height;
+    if (window_) {
+        window_->resize(width, height);
     }
 }
 
@@ -480,17 +577,47 @@ void DockArea::changed() {
         dock->panel_->setVisible(dock->open_ &&
                                  (dock->floating_ || (group != nullptr && group->front == dock.get())));
         auto &classes = dock->panel_->getStyleClass();
-        if (dock->floating_ != classes.contains("dock-floating")) {
-            if (dock->floating_) {
-                classes.add("dock-floating");
-                dock->panel_->toFront();
-            } else {
-                classes.removeAll({"dock-floating"});
+        const auto mark = [&](const char *name, bool wanted) {
+            if (wanted && !classes.contains(name)) {
+                classes.add(name);
+            } else if (!wanted) {
+                classes.removeAll({name});
             }
+        };
+        mark("dock-floating", dock->floating_);
+        mark("dock-dragged", dock->dragged_);
+        if (dock->floating_ && !dock->window_) {
+            dock->panel_->toFront();
         }
     }
     requestLayout();
     tellSeen();
+    arrangeWindowsSoon();
+}
+
+void DockArea::arrangeWindowsSoon() {
+    // Not at once: the panel may just be telling that it was clicked.
+    later_ = cnaui::detail::UiThread::instance().schedule(std::chrono::milliseconds(0),
+                                                          [this] { arrangeWindows(); });
+}
+
+void DockArea::arrangeWindows() {
+    const bool shown = isOnScreen(*this);
+    for (const auto &dock : docks_) {
+        const bool wanted = shown && dock->open_ && dock->floating_ && !dock->dragged_;
+        if (wanted == (dock->window_ != nullptr)) {
+            continue;
+        }
+        if (wanted) {
+            getChildren().remove(dock->panel_);
+            dock->window_ = std::make_unique<Dock::Window>(*dock);
+        } else {
+            dock->place_ = dock->where();
+            dock->window_.reset();
+            getChildren().add(dock->panel_);
+            requestLayout();
+        }
+    }
 }
 
 void DockArea::tellSeen() {
@@ -613,7 +740,7 @@ void DockArea::layoutChildren() {
                                 std::max(0.0, rest.height));
     }
     for (const auto &dock : docks_) {
-        if (dock->open_ && dock->floating_) {
+        if (dock->open_ && dock->floating_ && !dock->window_) {
             // At least the title stays within reach.
             auto &at = dock->place_;
             at.x = std::clamp(at.x, 60 - at.width, std::max(0.0, getWidth() - 60));
@@ -623,6 +750,12 @@ void DockArea::layoutChildren() {
     }
     layingOut_ = false;
     tellSeen();
+    // Those that float from the beginning wait for the main window.
+    if (isOnScreen(*this) && std::ranges::any_of(docks_, [](const auto &dock) {
+            return dock->open_ && dock->floating_ && !dock->dragged_ && !dock->window_;
+        })) {
+        arrangeWindowsSoon();
+    }
 }
 
 void DockArea::moveHandle(Side side, std::size_t at, double x, double y) {
@@ -765,7 +898,9 @@ void DockArea::drag(Dock *dock, double x, double y, bool finish) {
         target_->resizeRelocate(target->area.x, target->area.y, target->area.width,
                                 target->area.height);
         target_->toFront();
-        dock->panel_->toFront();
+        if (!dock->window_) {
+            dock->panel_->toFront();
+        }
     }
     requestLayout();
 }
@@ -801,8 +936,8 @@ std::string DockArea::saveState() const {
     for (const auto &dock : docks_) {
         if (dock->floating_) {
             state += ";float " + dock->name_;
-            for (const double number :
-                 {dock->place_.x, dock->place_.y, dock->place_.width, dock->place_.height}) {
+            const auto place = dock->where();
+            for (const double number : {place.x, place.y, place.width, place.height}) {
                 state += ' ' + std::to_string(std::lround(number));
             }
         }
@@ -829,8 +964,8 @@ bool DockArea::restoreState(const std::string &state) {
                 const auto number = [&](std::size_t at) {
                     return static_cast<double>(text::toInt(head[at]).value_or(100));
                 };
-                known->place_ = {number(2), number(3), std::max(140.0, number(4)),
-                                 std::max(80.0, number(5))};
+                known->moveTo(number(2), number(3));
+                known->resize(std::max(140.0, number(4)), std::max(80.0, number(5)));
             }
             continue;
         }

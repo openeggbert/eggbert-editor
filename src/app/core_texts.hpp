@@ -9,7 +9,7 @@
 
 namespace eggbert {
 
-// Sentences the Qt-free core composes in English (problems of a text world,
+// Sentences the core composes in English (problems of a text world,
 // reasons a stamp cannot be placed, notes of a revision conversion, findings
 // about a campaign's numbering and the like), shown in the interface's
 // language. A sentence is looked up by its pattern: the sentence with every

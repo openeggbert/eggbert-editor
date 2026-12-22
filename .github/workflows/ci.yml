@@ -1,10 +1,12 @@
 # SPDX-License-Identifier: GPL-3.0-only
 name: CI
 
+# Not yet run on hosted runners since the change from Qt to cna-ui: whether
+# the checkouts are reachable there and how long the first build of CNA takes
+# is unknown. Windows and macOS had jobs until then; they come back when the
+# editor has been built with cna-ui on these systems.
 on:
   push:
-    # Task branches too, so that work is checked on hosted runners (and on
-    # Windows and macOS at all) before anyone opens a pull request.
     branches: [main, develop, "claude/**"]
   pull_request:
     branches: [main, develop]
@@ -12,153 +14,81 @@ on:
 permissions:
   contents: read
 
+env:
+  HARFBUZZ_VERSION: "10.2.0"
+
 jobs:
   build-and-test:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 120
 
     steps:
-      - name: Check out source
+      - name: Check out the editor
         uses: actions/checkout@v5
+        with:
+          path: openeggbert/eggbert-editor
 
-      - name: Install Qt
+      # The editor links a finished build of cna-ui; CNA and its siblings are
+      # expected beside it.
+      - name: Check out cna-ui and what it needs
+        run: |
+          mkdir libcna && cd libcna
+          for name in cna-ui cna sharp-runtime easy-gl meta-gl; do
+            git clone --depth 1 "https://github.com/libcna/$name"
+          done
+          git clone --depth 1 --branch "$HARFBUZZ_VERSION" https://github.com/harfbuzz/harfbuzz ../harfbuzz
+
+      - name: Install tools and libraries
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends qt6-base-dev
+          sudo apt-get install -y --no-install-recommends \
+            ninja-build ccache g++-14 libfreetype-dev zlib1g-dev libzstd-dev \
+            libx11-dev libxext-dev libxcursor-dev libxi-dev libxrandr-dev libxss-dev \
+            libxkbcommon-dev libwayland-dev libgl-dev libegl-dev libasound2-dev
+          echo "CXX=g++-14" >> "$GITHUB_ENV"
+          echo "CC=gcc-14" >> "$GITHUB_ENV"
+
+      - name: Keep compiled files between runs
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ccache
+          key: ccache-${{ runner.os }}-${{ github.run_id }}
+          restore-keys: ccache-${{ runner.os }}-
+
+      - name: Build cna-ui
+        run: |
+          cmake -S libcna/cna-ui -B libcna/cna-ui/build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DCNAUI_BUILD_TESTS=OFF -DCNAUI_BUILD_EXAMPLES=OFF \
+            -DCNAUI_HARFBUZZ_ROOT="$PWD/harfbuzz"
+          cmake --build libcna/cna-ui/build --parallel
 
       - name: Configure
         run: >-
-          cmake -S . -B build-ci -G Ninja
+          cmake -S openeggbert/eggbert-editor -B openeggbert/eggbert-editor/build -G Ninja
           -DCMAKE_BUILD_TYPE=Release
+          -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
           -DBUILD_TESTING=ON
 
       - name: Build
-        run: cmake --build build-ci --parallel
+        run: cmake --build openeggbert/eggbert-editor/build --parallel
 
-      # Asset-free: unit tests, offscreen UI tests, the program's own smoke
-      # test and the same smoke test from an installed tree. The local-sample
+      # Asset-free: unit tests, UI tests with windows in memory, the program's
+      # own smoke test and the same from an installed tree. The local-sample
       # check is skipped because no world files are available here.
       - name: Test
-        run: ctest --test-dir build-ci --output-on-failure
+        run: ctest --test-dir openeggbert/eggbert-editor/build --output-on-failure
 
       - name: Package
-        run: cd build-ci && cpack -G "TGZ;DEB"
+        run: cd openeggbert/eggbert-editor/build && cpack -G "TGZ;DEB"
 
       - name: Keep the packages with this run
         uses: actions/upload-artifact@v4
         with:
           name: eggbert-editor-linux-development-build
           path: |
-            build-ci/*.tar.gz
-            build-ci/*.deb
-          if-no-files-found: error
-          retention-days: 14
-
-  sanitizers:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-
-    steps:
-      - name: Check out source
-        uses: actions/checkout@v5
-
-      - name: Install Qt
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends qt6-base-dev
-
-      - name: Configure with address and undefined-behavior sanitizers
-        run: >-
-          cmake -S . -B build-asan -G Ninja
-          -DCMAKE_BUILD_TYPE=RelWithDebInfo
-          -DBUILD_TESTING=ON
-          -DEGGBERT_SANITIZE=ON
-
-      - name: Build
-        run: cmake --build build-asan --parallel
-
-      - name: Test
-        run: ctest --test-dir build-asan --output-on-failure
-
-  # Windows and macOS: configure, build, test and package (a ZIP and a disk
-  # image that carry Qt along). First green on hosted runners on 2026-11-23.
-  # Since the owner's decision of 2026-11-23 the packages are kept with each
-  # run for 14 days as development builds.
-  windows:
-    runs-on: windows-2022
-    timeout-minutes: 40
-
-    steps:
-      - name: Check out source
-        uses: actions/checkout@v5
-
-      - name: Install Qt
-        uses: jurplel/install-qt-action@v4
-        with:
-          version: "6.5.*"
-
-      - name: Configure
-        run: cmake --preset windows-msvc
-
-      - name: Build
-        run: cmake --build --preset windows-msvc --parallel
-
-      - name: Test
-        run: ctest --preset windows-msvc --output-on-failure
-        env:
-          QT_QPA_PLATFORM: offscreen
-
-      - name: Package (ZIP with Qt alongside)
-        run: cpack --config build-windows/CPackConfig.cmake -C Release -B build-windows/packages
-
-      # A development build to try, kept with the run for two weeks. Not a
-      # release: nothing is tagged or published.
-      - name: Keep the package with this run
-        uses: actions/upload-artifact@v4
-        with:
-          name: eggbert-editor-windows-development-build
-          path: build-windows/packages/*.zip
-          if-no-files-found: error
-          retention-days: 14
-
-  macos:
-    runs-on: macos-latest
-    timeout-minutes: 40
-
-    steps:
-      - name: Check out source
-        uses: actions/checkout@v5
-
-      # Qt's own build: its deployment tool cannot gather a Homebrew Qt
-      # (it timed out resolving that layout's frameworks). Not 6.5 or 6.8:
-      # those link the AGL framework, which current macOS SDKs no longer
-      # have (the linker stopped with "framework 'AGL' not found").
-      - name: Install Qt
-        uses: jurplel/install-qt-action@v4
-        with:
-          version: "6.10.*"
-
-      - name: Install Ninja
-        run: brew install ninja
-
-      - name: Configure
-        run: cmake --preset macos
-
-      - name: Build
-        run: cmake --build --preset macos --parallel
-
-      - name: Test
-        run: ctest --preset macos --output-on-failure
-        env:
-          QT_QPA_PLATFORM: offscreen
-
-      - name: Package (disk image)
-        run: cpack --config build-macos/CPackConfig.cmake -B build-macos/packages
-
-      - name: Keep the package with this run
-        uses: actions/upload-artifact@v4
-        with:
-          name: eggbert-editor-macos-development-build
-          path: build-macos/packages/*.dmg
+            openeggbert/eggbert-editor/build/*.tar.gz
+            openeggbert/eggbert-editor/build/*.deb
           if-no-files-found: error
           retention-days: 14

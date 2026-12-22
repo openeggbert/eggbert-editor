@@ -381,8 +381,12 @@ void DocumentView::setMarkdown(const std::string &text) {
 
 void DocumentView::setPlainText(const std::string &text) {
     plain_ = true;
-    blocks_ = {{Kind::code, 0, {}, {}, {}}};
-    for (const auto &line : text::split(text::replaced(text, "\r", ""), '\n')) {
+    blocks_.clear();
+    if (!text.empty()) {
+        blocks_.push_back({Kind::code, 0, {}, {}, {}});
+    }
+    for (const auto &line :
+         text::split(text::replaced(text, "\r", ""), '\n', text.empty())) {
         blocks_[0].pieces.push_back({text::replaced(line, "\t", "        "), code, {}});
     }
     arrangedWidth_ = -1;

@@ -234,7 +234,7 @@ void ActionButton::fire() {
 void addShortcuts(cnaui::scene::Scene &scene, Action *action, bool alsoFirst) {
     const auto &keys = action->shortcuts();
     for (std::size_t index = alsoFirst ? 0 : 1; index < keys.size(); ++index) {
-        scene.getAccelerators()[keys[index]] = [action] { action->trigger(); };
+        scene.getAccelerators().put(keys[index], [action] { action->trigger(); });
     }
 }
 

@@ -47,11 +47,12 @@ void writeFile(const std::string &path, const std::string &bytes) {
 } // namespace
 
 int main() {
-    Desk desk("mobile-world-ui-test");    files::removeTree(RecoveryStore::defaultDirectory());
+    Desk desk("mobile-world-ui-test");
+    files::removeTree(RecoveryStore::defaultDirectory());
     const TemporaryDirectory dir;
     const auto port = makePort(dir.filePath("port"));
     auto original = portWorldText();
-    original.replace("icon=0 \n", "icon=0   customTag=kept  \n");
+    original = text::replaced(original, "icon=0 \n", "icon=0   customTag=kept  \n");
     writeFile(port.worldPath, original);
     const auto mobile = GameProfile::mobileEggbert;
 
@@ -80,12 +81,12 @@ int main() {
         const int keyFrames[] = {209, 220, 229};
         for (int i = 0; i < 3; ++i) {
             const auto key = objectThumbnail(49 + i, 10, 125, assets.get(), 48);
-            CHECK(key.toImage().pixel(24, 24) == portColor(1, keyFrames[i]));
+            CHECK(key.pixel(24, 24) == portColor(1, keyFrames[i]));
         }
         // Tile 23: column 3 of row 1, each cell preceded by its one-pixel frame.
         const auto tile = assets->sprite(1, 23);
         CHECK(tile.has_value() && tile->source == Box(1 + 3 * 65, 1 + 65, 64, 64));
-        CHECK(tile.has_value() && tile->offset == Spot(0, 0));
+        CHECK(tile.has_value() && tile->offset == (Pixel{0, 0}));
         CHECK(tile.has_value() &&
               middleOf(*tile->sheet, tile->source) == portColor(0, 23));
         const auto element = assets->sprite(10, 12);
@@ -159,7 +160,7 @@ int main() {
         CHECK(action != nullptr && !action->isEnabled());
     }
     CHECK(!find<ui::SpinBox>(window, "startSpin")->isEnabled());
-    CHECK(window.statusBar()->findChildren<ui::Label *>().size() > 0);
+    CHECK(all<ui::Label>(*window.statusBar()).size() > 0);
     CHECK(tab->describeCell({3, 4}).contains("Decor 40"));
     CHECK(!tab->describeCell({3, 4}).contains("offset"));
     CHECK(runDoctor(tab->document().view(), tab->profile()).count(Severity::error) == 0);
@@ -206,7 +207,7 @@ int main() {
         CHECK_EQ(world.objectCount(), std::size_t{2});
         CHECK(saved.contains(portLift)); // the untouched object line, byte for byte
         // 41 (2 chars), four cells of 41 (8), 258 -> 322 (0), the start (digits may differ)
-        CHECK(qAbs(saved.size() - original.size()) < 20);
+        CHECK(std::abs(static_cast<long>(saved.size()) - static_cast<long>(original.size())) < 20);
     }
     // Undo goes back past the save; saving again restores the first text.
     while (tab->document().canUndo()) {
@@ -283,7 +284,7 @@ int main() {
             CHECK(second.takeSnapshot(edited));
             const auto snapshots = second.recoveryStore().snapshots(port.worldPath);
             CHECK_EQ(snapshots.size(), std::size_t{1});
-            CHECK(looksLikeTextWorld(second.recoveryStore().read(snapshots.at(0))->toStdString()));
+            CHECK(looksLikeTextWorld(second.recoveryStore().read(snapshots.at(0)).value_or("")));
             const auto atSnapshot = toVector(edited->document().currentBytes());
             edited->setSelectedSlot(1);
             CHECK(edited->deleteSelectedObject());
@@ -355,8 +356,10 @@ int main() {
         CHECK(minimap != nullptr);
         CHECK(tab->drawRectangle({40, 40}, {59, 59}));
         if (minimap != nullptr) {
+            minimap->setPrefSize(300, 300);
             minimap->resize(300, 300);
-            const auto picture = minimap->picture().convertToFormat(QImage::Format_ARGB32);
+            desk.settle();
+            const auto picture = minimap->picture();
             bool found = false;
             for (int y = 0; y < picture.height() && !found; ++y) {
                 for (int x = 0; x < picture.width() && !found; ++x) {
@@ -370,7 +373,7 @@ int main() {
     // Without a world the Palette says so instead of listing numbers.
     {
         MainWindow empty(desk.stage());
-        auto *hint = empty.palette()->findChild<ui::Label *>("paletteHint");
+        auto *hint = ui::find<ui::Label>(*empty.palette(), "paletteHint");
         CHECK(hint != nullptr && hint->text().contains("Open a world"));
         CHECK(empty.palette()->tabs()->isHidden());
     }
@@ -389,20 +392,19 @@ int main() {
         CHECK(world != nullptr);
         auto *panel = fourth.installation();
         CHECK(panel->profile() == mobile);
-        CHECK_EQ(panel->dataDirectory(), QDir::cleanPath(port.root + "/worlds"));
+        CHECK_EQ(panel->dataDirectory(), files::absolute(port.root + "/worlds"));
         CHECK_EQ(panel->entries().size(), std::size_t{2});
         CHECK_EQ(panel->list()->count(), 2);
         CHECK(panel->entries().at(0).complete && panel->entries().at(0).name.number == 11);
         CHECK(panel->list()->item(0)->text().starts_with("world011.txt - mission"));
         CHECK(panel->list()->item(1)->text().starts_with("world020.txt - group hub"));
-        CHECK(!panel->list()->item(0)->icon().empty());
+        CHECK(!panel->list()->item(0)->picture().empty());
         // The small pictures start schematic and are then drawn with the
         // port's pictures, one world per turn of the event loop.
         {
             const auto holds = [&](const Colour &colour) {
                 const auto image =
-                    panel->list()->item(0)->icon().pixmap(64, 64).toImage().convertToFormat(
-                        QImage::Format_ARGB32);
+                    panel->list()->item(0)->picture();
                 for (int y = 0; y < image.height(); ++y) {
                     for (int x = 0; x < image.width(); ++x) {
                         if (image.pixel(x, y) == colour) {
@@ -462,7 +464,7 @@ int main() {
             };
             CHECK_EQ(fourth.importCampaignPack(packPath), 0);
             CHECK_EQ(errors.size(), 1);
-            CHECK(errors.value(0).contains("world011.txt is open"));
+            CHECK(errors.at(0).contains("world011.txt is open"));
             errors.clear();
             // A pack of the world that is not open goes in, and can be taken
             // out again.
@@ -618,7 +620,7 @@ int main() {
     // stay where they are, and the tab says what they may mean for the game.
     {
         std::string dos = original;
-        dos.replace("\n", "\r\n");
+        dos = text::replaced(dos, "\n", "\r\n");
         const auto dosPath = dir.filePath("dos.txt");
         writeFile(dosPath, dos);
         auto *dosTab = window.openPath(dosPath);
@@ -633,7 +635,7 @@ int main() {
             CHECK(dosTab->paintStroke(cells, 41, "Pencil", 0));
             CHECK(window.saveTab(dosTab));
             const auto written = readAll(dosPath);
-            CHECK_EQ(written.count('\n'), written.count('\r'));
+            CHECK_EQ(occurrences(written, "\n"), occurrences(written, "\r"));
             CHECK_EQ(written.size(), dos.size() + 2);
             CHECK(written.contains(",41\r\n"));
             CHECK(dosTab->undo());
@@ -665,10 +667,8 @@ int main() {
     // never as Mobile Eggbert.
     {
         const auto blpPath = dir.filePath("plain.blp");
-        QFile file(blpPath);
-        CHECK(file.open(QIODevice::WriteOnly));
         const auto bytes = blankWorld(fxRevision13);
-        file.write(reinterpret_cast<const char *>(bytes.data()), static_cast<std::int64_t>(bytes.size()));
+        CHECK(files::write(blpPath, stringOf(bytes)));
         auto *plain = window.openPath(blpPath);
         CHECK(plain != nullptr && !plain->file().isTextWorld());
         CHECK(combo->isEnabled());

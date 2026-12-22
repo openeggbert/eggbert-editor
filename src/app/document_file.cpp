@@ -12,7 +12,7 @@ namespace eggbert {
 namespace {
 
 Phrase tr(std::string_view text) {
-    return translate("DocumentFile", text);
+    return translate("eggbert::DocumentFile", text);
 }
 
 struct ReadOutcome {

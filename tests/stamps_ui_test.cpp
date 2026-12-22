@@ -12,6 +12,7 @@
 
 #include "check.hpp"
 #include "desk.hpp"
+#include "image.hpp"
 #include "fixture.hpp"
 
 using namespace eggbert;
@@ -164,7 +165,7 @@ int main() {
             CHECK(stampList != nullptr);
             if (stampList != nullptr) {
                 rows = stampList->count();
-                hasIcon = !stampList->item(0)->icon().empty();
+                hasIcon = !stampList->item(0)->picture().empty();
                 tip = stampList->item(0)->toolTip();
                 accessible = stampList->accessibleName();
             }
@@ -198,7 +199,7 @@ int main() {
     CHECK(current(a) == raw(worldA));
     CHECK(a->canvas()->previewCells() ==
           (std::vector<CellPos>{{70, 70}, {71, 70}, {70, 71}, {71, 71}}));
-    CHECK(statusMessages.last().contains("Corner piece"));
+    CHECK(statusMessages.back().contains("Corner piece"));
     a->canvas()->setCursorCell({40, 50});
     CHECK(a->canvas()->previewCells() ==
           (std::vector<CellPos>{{40, 50}, {41, 50}, {40, 51}, {41, 51}}));
@@ -238,7 +239,7 @@ int main() {
     desk.keyClick(a->canvas(), Key::ENTER);
     CHECK(current(a) == raw(worldA));
     CHECK(a->pendingStamp() != nullptr);
-    CHECK(statusMessages.last().contains("outside the world"));
+    CHECK(statusMessages.back().contains("outside the world"));
     CHECK(a->canvas()->previewCells() == (std::vector<CellPos>{{99, 99}}));
     // Enter at the cursor cell places it as one undo step, even with the
     // Browse tool chosen, and disarms it.
@@ -266,7 +267,7 @@ int main() {
         const auto &transform = a->canvas()->transform();
         const Spot corner(static_cast<int>(transform.toScreenX(20 * 64 + 32)),
                             static_cast<int>(transform.toScreenY(30 * 64 + 32)));
-        CHECK(a->canvas()->rect().contains(corner));
+        CHECK(a->canvas()->contains(corner));
         desk.mouseMove(a->canvas(), corner);
         CHECK(a->canvas()->previewCells().size() == 4 &&
               a->canvas()->previewCells().front() == (CellPos{20, 30}));
@@ -292,7 +293,6 @@ int main() {
     // A damaged stamp file is not offered.
     {
         CHECK(files::write(files::join(MainWindow::stampDirectory(), "broken.stamp"), "eggbert-stamp 1\nname x\ngame 1\nsize 2\n"));
-        broken.close();
         CHECK_EQ(window.stamps().size(), std::size_t{1});
     }
 
@@ -379,6 +379,5 @@ int main() {
     CHECK_EQ(window.replaceInAllOpenWorlds(), 0);
 
     files::removeTree(MainWindow::stampDirectory());
-    QSettings().clear();
     return test::finish("stamps_ui");
 }

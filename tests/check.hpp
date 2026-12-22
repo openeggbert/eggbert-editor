@@ -7,6 +7,8 @@
 #include <iostream>
 #include <source_location>
 #include <string_view>
+#include <type_traits>
+#include <utility>
 
 namespace eggbert::test {
 
@@ -21,10 +23,20 @@ inline void report(bool passed, std::string_view expression,
     }
 }
 
+template <typename Type>
+inline constexpr bool isNumber = std::is_integral_v<Type> && !std::is_same_v<Type, bool> &&
+                                 !std::is_same_v<Type, char>;
+
 template <typename Left, typename Right>
 void reportEqual(const Left &left, const Right &right, std::string_view expression,
                  const std::source_location &where = std::source_location::current()) {
-    if (!(left == right)) {
+    bool equal = false;
+    if constexpr (isNumber<Left> && isNumber<Right>) {
+        equal = std::cmp_equal(left, right); // whatever their signs
+    } else {
+        equal = left == right;
+    }
+    if (!equal) {
         ++failureCount;
         std::cerr << where.file_name() << ':' << where.line() << ": check failed: "
                   << expression << '\n';

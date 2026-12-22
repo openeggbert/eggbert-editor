@@ -9,6 +9,7 @@
 
 #include "check.hpp"
 #include "desk.hpp"
+#include "ui/theme.hpp"
 #include "fixture.hpp"
 
 using namespace eggbert;
@@ -29,7 +30,7 @@ Bytes recording(std::initializer_list<std::pair<int, int>> events) {
 }
 
 void writeAll(const std::string &path, const Bytes &bytes) {
-    CHECK(files::write(path, reinterpret_cast<const char *>(bytes.data()), static_cast<std::int64_t>(bytes.size())));
+    CHECK(files::write(path, stringOf(bytes)));
 }
 
 std::string readAll(const std::string &path) {
@@ -78,33 +79,33 @@ int main() {
 
     // The key table.
     auto *table = viewer->keyTable();
-    CHECK_EQ(table->rowCount(), 6);
+    CHECK_EQ(table->topLevelItemCount(), 6);
     CHECK(!table->accessibleName().empty());
-    CHECK_EQ(table->item(1, 0)->text(), std::string("Right"));
-    CHECK_EQ(table->item(1, 1)->text(), std::string("1 time(s)"));
-    CHECK_EQ(table->item(1, 2)->text(), std::string("400 step(s), about 20.0 s"));
-    CHECK_EQ(table->item(4, 0)->text(), std::string("Jump"));
-    CHECK_EQ(table->item(4, 2)->text(), std::string("40 step(s), about 2.0 s"));
-    CHECK_EQ(table->item(5, 1)->text(), std::string("0 time(s)"));
+    CHECK_EQ(table->topLevelItem(1)->text(0), std::string("Right"));
+    CHECK_EQ(table->topLevelItem(1)->text(1), std::string("1 time(s)"));
+    CHECK_EQ(table->topLevelItem(1)->text(2), std::string("400 step(s), about 20.0 s"));
+    CHECK_EQ(table->topLevelItem(4)->text(0), std::string("Jump"));
+    CHECK_EQ(table->topLevelItem(4)->text(2), std::string("40 step(s), about 2.0 s"));
+    CHECK_EQ(table->topLevelItem(5)->text(1), std::string("0 time(s)"));
 
     // The timeline: steps map onto the axis and back, the cursor names the
     // keys, and the keyboard moves it.
     auto *timeline = viewer->timeline();
     CHECK(!timeline->accessibleName().empty());
-    CHECK(timeline->focusPolicy() == Qt::StrongFocus);
-    timeline->resize(800, timeline->sizeHint().height());
+    CHECK(timeline->isFocusTraversable());
+    desk.settle();
     const auto row = timeline->rowRect(1);
-    CHECK_EQ(timeline->xOfStep(0), row.left());
-    CHECK_EQ(timeline->xOfStep(1000), row.left() + row.width());
+    CHECK_EQ(timeline->xOfStep(0), row.x);
+    CHECK_EQ(timeline->xOfStep(1000), row.x + row.width);
     CHECK(timeline->xOfStep(500) > timeline->xOfStep(100));
-    CHECK_EQ(timeline->stepAt(row.left() - 1), -1);
-    CHECK_EQ(timeline->stepAt(row.left()), 0);
-    CHECK_EQ(timeline->stepAt(row.left() + row.width()), -1);
+    CHECK_EQ(timeline->stepAt(row.x - 1), -1);
+    CHECK_EQ(timeline->stepAt(row.x), 0);
+    CHECK_EQ(timeline->stepAt(row.x + row.width), -1);
     {
         const auto step = timeline->stepAt(timeline->xOfStep(220) + 1);
         CHECK(step >= 220 && step <= 222);
     }
-    CHECK(timeline->rowRect(0).bottom() < timeline->rowRect(1).top());
+    CHECK(timeline->rowRect(0).bottom() < timeline->rowRect(1).y);
     CHECK(viewer->cursorLabel()->text().starts_with("Step 0 (about 0.0 s): no key"));
     timeline->setCursorStep(220);
     CHECK_EQ(viewer->cursorLabel()->text(), std::string("Step 220 (about 11.0 s): Right + Jump"));
@@ -117,23 +118,22 @@ int main() {
     CHECK_EQ(timeline->cursorStep(), 1000);
     desk.keyClick(timeline, Key::HOME);
     CHECK_EQ(timeline->cursorStep(), 0);
-    desk.keyClick(timeline, Key::PageDown);
+    desk.keyClick(timeline, Key::PAGE_DOWN);
     CHECK_EQ(timeline->cursorStep(), 50);
-    desk.mouseMove(timeline, Spot(timeline->xOfStep(650) + 1, row.center().y()));
-    desk.mouseClick(timeline, Spot(timeline->xOfStep(650) + 1, row.center().y()));
+    desk.mouseMove(timeline, Spot(timeline->xOfStep(650) + 1, middle(row).getY()));
+    desk.mouseClick(timeline, Spot(timeline->xOfStep(650) + 1, middle(row).getY()));
     CHECK(viewer->cursorLabel()->text().ends_with(": Left"));
     // The held stretch is painted in the key's row and nowhere else in it.
     {
         timeline->setCursorStep(0);
-        Picture image(timeline->size(), QImage::Format_ARGB32);
-        timeline->render(&image);
-        const auto y = timeline->rowRect(1).center().y();
+        const auto image = timeline->picture();
+        const auto y = static_cast<int>(middle(timeline->rowRect(1)).getY());
         const auto held = image.pixel(timeline->xOfStep(300), y);
         const auto idle = image.pixel(timeline->xOfStep(800), y);
         CHECK(held != idle);
-        CHECK(held == timeline->palette().color(QPalette::Highlight));
+        CHECK(held == palette().highlight);
         const auto otherRow = image.pixel(timeline->xOfStep(300),
-                                               timeline->rowRect(5).center().y());
+                                               static_cast<int>(middle(timeline->rowRect(5)).getY()));
         CHECK(otherRow == idle);
     }
 
@@ -171,7 +171,7 @@ int main() {
         writeAll(notDemo, blankWorld(fxRevision13));
         CHECK(window.openDemoRecording(notDemo) == nullptr);
         CHECK_EQ(errors.size(), std::size_t{1});
-        CHECK(errors.last().contains("is not a demo recording"));
+        CHECK(errors.back().contains("is not a demo recording"));
         CHECK(window.openDemoRecording(dir.filePath("missing.blp")) == nullptr);
         CHECK_EQ(errors.size(), std::size_t{2});
         // ...and a world, complete or cut short, still opens as a world.
@@ -187,7 +187,7 @@ int main() {
     }
     // Closing a viewer forgets it.
     viewer->close();
-    QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    desk.settle();
     CHECK_EQ(window.demoViewers().size(), std::size_t{2});
     return test::finish("demo_viewer");
 }

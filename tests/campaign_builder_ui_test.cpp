@@ -50,7 +50,7 @@ int main() {
     // A first-game installation: world 1 with the sign of hub 10 and two
     // barriers, hub 10 with the sign of mission 1, and mission 11 (a goal).
     const auto game = makeGame(dir.filePath("game"));
-    const QDir data(game.root + "/DATA");
+    const Folder data(game.root + "/DATA");
     {
         auto first = blankLargeWorld(fxRevision12);
         put16(first, fxCellOffset(fxForegroundOffset, 20, 20), 158);
@@ -126,8 +126,10 @@ int main() {
         CHECK(!open->isEnabled() && !create->isEnabled());
         CHECK(!dialog.selectWorld(90));
         CHECK(dialog.selectWorld(12));
+        bool accepted = false;
+        dialog.finished.connect([&](bool taken) { accepted = taken; });
         createKey->click();
-        CHECK(dialog.result() == ui::Dialog::Accepted);
+        CHECK(accepted);
         CHECK(dialog.request() == (CampaignRequest{CampaignRequest::createWithKey, 12}));
     }
 
@@ -201,15 +203,15 @@ int main() {
     }
 
     // What cannot be created is refused with a reason; nothing is written.
-    const auto before = data.entryList(QDir::Files);
+    const auto before = data.entries();
     CHECK(window.createCampaignWorld(11, false) == nullptr); // exists
     CHECK(window.createCampaignWorld(1, false) == nullptr);  // not a hub or mission
     CHECK(window.createCampaignWorld(90, false) == nullptr); // the first game has eight hubs
     CHECK(window.createCampaignWorld(19, false) == nullptr); // a hub has eight missions
     CHECK_EQ(errors.size(), 4);
-    CHECK(errors.value(0).contains("already exists"));
+    CHECK(errors.at(0).contains("already exists"));
     errors.clear();
-    CHECK(data.entryList(QDir::Files) == before);
+    CHECK(data.entries() == before);
     const auto external = data.filePath("WORLD022.BLP");
     write(external, "added after the panel was populated");
     CHECK(window.createCampaignWorld(22, false) == nullptr);
@@ -241,7 +243,7 @@ int main() {
     // the sign offered in world 1 is the one for its number.
     {
         const auto port = makePort(dir.filePath("port"));
-        QFile::rename(port.worldPath, port.root + "/worlds/world001.txt");
+        files::rename(port.worldPath, port.root + "/worlds/world001.txt");
         MainWindow second(desk.stage());
         second.prompts.error = [&](const std::string &, const std::string &text) { errors << text; };
         second.prompts.unsavedChanges = [](DocumentTab *) { return UnsavedChoice::discard; };

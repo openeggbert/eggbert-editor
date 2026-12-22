@@ -28,7 +28,6 @@ foreach(expected
         message(FATAL_ERROR "installed tree lacks ${expected}")
     endif()
 endforeach()
-set(ENV{QT_QPA_PLATFORM} offscreen)
 execute_process(
     COMMAND "${PREFIX}/${PROGRAM}" --smoke-test
     RESULT_VARIABLE smoke_result

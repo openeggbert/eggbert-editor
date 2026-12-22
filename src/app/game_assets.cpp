@@ -11,7 +11,7 @@ namespace eggbert {
 namespace {
 
 Phrase tr(std::string_view text) {
-    return translate("GameAssets", text);
+    return translate("eggbert::GameAssets", text);
 }
 
 // Entry of `directory` whose name equals `name` ignoring case (the games

@@ -8,7 +8,7 @@
 namespace eggbert {
 
 // The names of the game catalogs (editor groups, tile entries, objects and
-// border families) live in the Qt-free core as plain English. They are shown
+// border families) live in the core as plain English. They are shown
 // through this function so a catalogue can translate them; a name without a
 // translation is shown as it is.
 [[nodiscard]] std::string catalogText(std::string_view name);

@@ -1,11 +1,11 @@
 # Translations
 
-`eggbert-editor_<language>.ts` are Qt Linguist catalogues. The program reads them as they are at run time (`src/app/catalog_translator.cpp`), so building needs no Linguist tools. A message whose `<translation>` is marked `type="unfinished"` or is empty is shown in English.
+`eggbert-editor_<language>.ts` are catalogues in the format of Qt Linguist. The program reads them as they are at run time (`src/base/translation.cpp`), so building needs no Linguist tools. A message whose `<translation>` is marked `type="unfinished"` or is empty is shown in English.
 
-After changing texts in `src/`, refresh the catalogues (this keeps finished translations and adds new messages as unfinished):
+Texts in `src/` go through `translate(context, text)` or the `tr(text)` of a file, whose definition names the context. After changing one, list what the Czech catalogue lacks (`-u` adds what nothing seems to use) and add the messages by hand:
 
 ```sh
-lupdate -no-obsolete -locations none src -ts translations/eggbert-editor_cs.ts
+python3 tools/check_translations.py
 ```
 
 Rules checked by the `translation` test: a translation keeps the placeholders of its source (`%1`, `%n`), has a keyboard accelerator (`&`) exactly when the source has one, and ends in `...` exactly when the source does. Messages with `%n` need the three Czech plural forms (one; two to four; five and more).

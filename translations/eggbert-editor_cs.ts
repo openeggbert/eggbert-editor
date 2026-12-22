@@ -9,21 +9,6 @@
   </message>
  </context>
  <context>
-  <name>QAbstractSpinBox</name>
-  <message>
-   <source>&amp;Select All</source>
-   <translation>Vybrat &amp;vše</translation>
-  </message>
-  <message>
-   <source>&amp;Step up</source>
-   <translation>Krok &amp;nahoru</translation>
-  </message>
-  <message>
-   <source>Step &amp;down</source>
-   <translation>Krok &amp;dolů</translation>
-  </message>
- </context>
- <context>
   <name>QDockWidget</name>
   <message>
    <source>Float</source>
@@ -95,10 +80,6 @@
    <translation>Uložit</translation>
   </message>
   <message>
-   <source>Save All</source>
-   <translation>Uložit vše</translation>
-  </message>
-  <message>
    <source>Open</source>
    <translation>Otevřít</translation>
   </message>
@@ -107,28 +88,8 @@
    <translation>&amp;Ano</translation>
   </message>
   <message>
-   <source>Yes to &amp;All</source>
-   <translation>Ano &amp;všem</translation>
-  </message>
-  <message>
    <source>&amp;No</source>
    <translation>&amp;Ne</translation>
-  </message>
-  <message>
-   <source>N&amp;o to All</source>
-   <translation>N&amp;e všem</translation>
-  </message>
-  <message>
-   <source>Abort</source>
-   <translation>Přerušit</translation>
-  </message>
-  <message>
-   <source>Retry</source>
-   <translation>Opakovat</translation>
-  </message>
-  <message>
-   <source>Ignore</source>
-   <translation>Ignorovat</translation>
   </message>
   <message>
    <source>Close</source>
@@ -143,106 +104,19 @@
    <translation>Zahodit</translation>
   </message>
   <message>
-   <source>Help</source>
-   <translation>Nápověda</translation>
-  </message>
-  <message>
    <source>Apply</source>
    <translation>Použít</translation>
-  </message>
-  <message>
-   <source>Reset</source>
-   <translation>Obnovit</translation>
-  </message>
-  <message>
-   <source>Restore Defaults</source>
-   <translation>Obnovit výchozí</translation>
-  </message>
- </context>
- <context>
-  <name>QScrollBar</name>
-  <message>
-   <source>Scroll here</source>
-   <translation>Posunout sem</translation>
-  </message>
-  <message>
-   <source>Left edge</source>
-   <translation>Levý okraj</translation>
-  </message>
-  <message>
-   <source>Top</source>
-   <translation>Nahoře</translation>
-  </message>
-  <message>
-   <source>Right edge</source>
-   <translation>Pravý okraj</translation>
-  </message>
-  <message>
-   <source>Bottom</source>
-   <translation>Dole</translation>
-  </message>
-  <message>
-   <source>Page left</source>
-   <translation>O stránku vlevo</translation>
-  </message>
-  <message>
-   <source>Page up</source>
-   <translation>O stránku nahoru</translation>
-  </message>
-  <message>
-   <source>Page right</source>
-   <translation>O stránku vpravo</translation>
-  </message>
-  <message>
-   <source>Page down</source>
-   <translation>O stránku dolů</translation>
-  </message>
-  <message>
-   <source>Scroll left</source>
-   <translation>Posunout vlevo</translation>
-  </message>
-  <message>
-   <source>Scroll up</source>
-   <translation>Posunout nahoru</translation>
-  </message>
-  <message>
-   <source>Scroll right</source>
-   <translation>Posunout vpravo</translation>
-  </message>
-  <message>
-   <source>Scroll down</source>
-   <translation>Posunout dolů</translation>
   </message>
  </context>
  <context>
   <name>QWidgetTextControl</name>
   <message>
-   <source>&amp;Undo</source>
-   <translation>&amp;Zpět</translation>
-  </message>
-  <message>
-   <source>&amp;Redo</source>
-   <translation>Z&amp;novu</translation>
-  </message>
-  <message>
-   <source>Cu&amp;t</source>
-   <translation>Vyjmou&amp;t</translation>
-  </message>
-  <message>
-   <source>&amp;Copy</source>
-   <translation>&amp;Kopírovat</translation>
-  </message>
-  <message>
    <source>Copy &amp;Link Location</source>
    <translation>Kopírovat &amp;adresu odkazu</translation>
   </message>
   <message>
-   <source>&amp;Paste</source>
-   <translation>&amp;Vložit</translation>
-  </message>
-  <message>
-   <source>Delete</source>
-   <translation>Smazat</translation>
+   <source>&amp;Copy</source>
+   <translation>&amp;Kopírovat</translation>
   </message>
   <message>
    <source>Select All</source>
@@ -251,26 +125,6 @@
  </context>
  <context>
   <name>eggbert</name>
-  <message>
-   <source>No DATA folder was found, so the game cannot be recognised.</source>
-   <translation>Složka DATA nebyla nalezena, takže hru nelze rozpoznat.</translation>
-  </message>
-  <message>
-   <source>DATA/demo200.blp exists: the first game's recordings are numbered from 200.</source>
-   <translation>DATA/demo200.blp existuje: záznamy první hry se číslují od 200.</translation>
-  </message>
-  <message>
-   <source>DATA/demo300.blp exists: the second game's recordings are numbered from 300.</source>
-   <translation>DATA/demo300.blp existuje: záznamy druhé hry se číslují od 300.</translation>
-  </message>
-  <message>
-   <source>Both DATA/demo200.blp and DATA/demo300.blp exist; choose the game yourself.</source>
-   <translation>Existují DATA/demo200.blp i DATA/demo300.blp; zvolte hru sami.</translation>
-  </message>
-  <message>
-   <source>Neither DATA/demo200.blp nor DATA/demo300.blp exists; choose the game yourself.</source>
-   <translation>Neexistuje DATA/demo200.blp ani DATA/demo300.blp; zvolte hru sami.</translation>
-  </message>
   <message>
    <source>Header</source>
    <translation>Hlavička</translation>
@@ -414,10 +268,6 @@
   <message>
    <source>Editing and saving are available for this revision.</source>
    <translation>Úpravy a ukládání jsou pro tuto revizi dostupné.</translation>
-  </message>
-  <message>
-   <source>icons/object-m.png exists: the picture sheet of Mobile Eggbert.</source>
-   <translation>icons/object-m.png existuje: list obrázků hry Mobile Eggbert.</translation>
   </message>
  </context>
  <context>
@@ -1633,17 +1483,6 @@
   </message>
  </context>
  <context>
-  <name>eggbert::DemoTimeline</name>
-  <message>
-   <source>Timeline of the keys held</source>
-   <translation>Časová osa držených kláves</translation>
-  </message>
-  <message>
-   <source>One row per key; the arrow keys move the step whose keys are named below.</source>
-   <translation>Jeden řádek pro každou klávesu; šipky posouvají krok, jehož klávesy jsou vypsány níže.</translation>
-  </message>
- </context>
- <context>
   <name>eggbert::DemoViewer</name>
   <message>
    <source>Left</source>
@@ -1744,6 +1583,14 @@
   <message>
    <source>Step %1 (%2): %3</source>
    <translation>Krok %1 (%2): %3</translation>
+  </message>
+  <message>
+   <source>Timeline of the keys held</source>
+   <translation>Časová osa držených kláves</translation>
+  </message>
+  <message>
+   <source>One row per key; the arrow keys move the step whose keys are named below.</source>
+   <translation>Jeden řádek pro každou klávesu; šipky posouvají krok, jehož klávesy jsou vypsány níže.</translation>
   </message>
  </context>
  <context>
@@ -2635,6 +2482,87 @@ Posuzováno pro: %1</translation>
   </message>
  </context>
  <context>
+  <name>eggbert::FileDialog</name>
+  <message>
+   <source>Back</source>
+   <translation>Zpět</translation>
+  </message>
+  <message>
+   <source>Parent folder</source>
+   <translation>Nadřazená složka</translation>
+  </message>
+  <message>
+   <source>Folder</source>
+   <translation>Složka</translation>
+  </message>
+  <message>
+   <source>New Folder...</source>
+   <translation>Nová složka...</translation>
+  </message>
+  <message>
+   <source>Folder:</source>
+   <translation>Složka:</translation>
+  </message>
+  <message>
+   <source>File name:</source>
+   <translation>Název souboru:</translation>
+  </message>
+  <message>
+   <source>Files of type:</source>
+   <translation>Soubory typu:</translation>
+  </message>
+  <message>
+   <source>Show hidden files</source>
+   <translation>Zobrazit skryté soubory</translation>
+  </message>
+  <message>
+   <source>Choose</source>
+   <translation>Vybrat</translation>
+  </message>
+  <message>
+   <source>Home</source>
+   <translation>Domů</translation>
+  </message>
+  <message>
+   <source>Computer</source>
+   <translation>Počítač</translation>
+  </message>
+  <message>
+   <source>Last used</source>
+   <translation>Naposledy použitá</translation>
+  </message>
+  <message>
+   <source>New Folder</source>
+   <translation>Nová složka</translation>
+  </message>
+  <message>
+   <source>Name of the new folder:</source>
+   <translation>Název nové složky:</translation>
+  </message>
+  <message>
+   <source>%1 bytes</source>
+   <translation>%1 bajtů</translation>
+  </message>
+  <message>
+   <source>There is no folder %1.</source>
+   <translation>Složka %1 neexistuje.</translation>
+  </message>
+  <message>
+   <source>There is no file %1.</source>
+   <translation>Soubor %1 neexistuje.</translation>
+  </message>
+  <message>
+   <source>%1 could not be created.</source>
+   <translation>%1 se nepodařilo vytvořit.</translation>
+  </message>
+  <message>
+   <source>%1 already exists.
+Do you want to replace it?</source>
+   <translation>%1 již existuje.
+Chcete soubor nahradit?</translation>
+  </message>
+ </context>
+ <context>
   <name>eggbert::Files</name>
   <message>
    <source>The manifest is not valid JSON (%1).</source>
@@ -2821,14 +2749,6 @@ Posuzováno pro: %1</translation>
    <translation>Zálohu souboru %1 se nepodařilo zapsat a ověřit.</translation>
   </message>
   <message>
-   <source>%1 did not read back as written; the previous file was restored.</source>
-   <translation>%1 se po zápisu nepřečetl shodně; byl obnoven předchozí soubor.</translation>
-  </message>
-  <message>
-   <source>The deploy could not be recorded, so %1 was put back as it was.</source>
-   <translation>Nasazení se nepodařilo zaznamenat, takže %1 byl vrácen do původního stavu.</translation>
-  </message>
-  <message>
    <source>%1 no longer holds what was deployed (it was changed or removed since), so it was left alone.</source>
    <translation>%1 už neobsahuje to, co bylo nasazeno (mezitím byl změněn nebo odstraněn), takže zůstal beze změny.</translation>
   </message>
@@ -2986,6 +2906,30 @@ Posuzováno pro: %1</translation>
   <message>
    <source>Tiles can be drawn with this artwork.</source>
    <translation>Dlaždice lze touto grafikou kreslit.</translation>
+  </message>
+  <message>
+   <source>No DATA folder was found, so the game cannot be recognised.</source>
+   <translation>Složka DATA nebyla nalezena, takže hru nelze rozpoznat.</translation>
+  </message>
+  <message>
+   <source>DATA/demo200.blp exists: the first game's recordings are numbered from 200.</source>
+   <translation>DATA/demo200.blp existuje: záznamy první hry se číslují od 200.</translation>
+  </message>
+  <message>
+   <source>DATA/demo300.blp exists: the second game's recordings are numbered from 300.</source>
+   <translation>DATA/demo300.blp existuje: záznamy druhé hry se číslují od 300.</translation>
+  </message>
+  <message>
+   <source>Both DATA/demo200.blp and DATA/demo300.blp exist; choose the game yourself.</source>
+   <translation>Existují DATA/demo200.blp i DATA/demo300.blp; zvolte hru sami.</translation>
+  </message>
+  <message>
+   <source>Neither DATA/demo200.blp nor DATA/demo300.blp exists; choose the game yourself.</source>
+   <translation>Neexistuje DATA/demo200.blp ani DATA/demo300.blp; zvolte hru sami.</translation>
+  </message>
+  <message>
+   <source>icons/object-m.png exists: the picture sheet of Mobile Eggbert.</source>
+   <translation>icons/object-m.png existuje: list obrázků hry Mobile Eggbert.</translation>
   </message>
  </context>
  <context>
@@ -3680,10 +3624,6 @@ Spouští se v adresáři hry. Hry nemají volbu pro otevření konkrétního sv
   <message>
    <source>PNG images (*.png)</source>
    <translation>Obrázky PNG (*.png)</translation>
-  </message>
-  <message>
-   <source>Choose the Game Directory (it is only read)</source>
-   <translation>Vyberte adresář hry (pouze se z něj čte)</translation>
   </message>
   <message>
    <source>Game Artwork Directory</source>
@@ -5158,10 +5098,6 @@ jinde: %5</translation>
    <translation>Export světa do SVG</translation>
   </message>
   <message>
-   <source>This file has no complete tile layer to draw.</source>
-   <translation>Tento soubor nemá úplnou vrstvu dlaždic, kterou by šlo nakreslit.</translation>
-  </message>
-  <message>
    <source>SVG written to %1</source>
    <translation>SVG zapsáno do %1</translation>
   </message>
@@ -5295,14 +5231,14 @@ A lossless desktop editor for individual world files of Speedy Blupi / Speedy Eg
 
 Licensed under the GNU General Public License version 3 only. It comes with no warranty. It contains no game artwork or game data.
 
-Built with Qt %2, running on Qt %3.</source>
+Its windows are drawn with cna-ui.</source>
    <translation>Eggbert Editor %1
 
 Bezztrátový desktopový editor jednotlivých souborů světů her Speedy Blupi / Speedy Eggbert, Speedy Blupi II / Speedy Eggbert 2 a Mobile Eggbert.
 
 Licencováno pouze pod GNU General Public License verze 3. Je poskytován bez záruky. Neobsahuje žádnou herní grafiku ani herní data.
 
-Sestaveno s Qt %2, běží na Qt %3.</translation>
+Okna kreslí cna-ui.</translation>
   </message>
   <message>
    <source>Campaign &amp;Builder...</source>
@@ -5863,10 +5799,6 @@ Sestaveno s Qt %2, běží na Qt %3.</translation>
    <translation>Chcete-li měnit pozadí a hudbu, zvolte hru na panelu nástrojů; jejich čísla znamenají v obou hrách něco jiného.</translation>
   </message>
   <message>
-   <source>%1</source>
-   <translation>%1</translation>
-  </message>
-  <message>
    <source>Background %1</source>
    <translation>Pozadí %1</translation>
   </message>
@@ -6268,13 +6200,6 @@ Maluje dlaždici %2 a přepočítá tvary okrajů kolem ní.</translation>
   </message>
  </context>
  <context>
-  <name>eggbert::TextWorldCanvas</name>
-  <message>
-   <source>Map of the text world</source>
-   <translation>Mapa textového světa</translation>
-  </message>
- </context>
- <context>
   <name>eggbert::TextWorldEditor</name>
   <message>
    <source>%1 cannot be read (or is larger than 4 MiB).</source>
@@ -6447,6 +6372,10 @@ Maluje dlaždici %2 a přepočítá tvary okrajů kolem ní.</translation>
   <message>
    <source>Click or drag on the map to write the tile number into the chosen block; right-click picks a cell's number. Line and Rectangle write on release; Select marks a rectangle for Fill Selection. Tiles are shown as numbered colours: no pictures or rules of the Windows games are applied, and nothing is converted.</source>
    <translation>Kliknutím nebo tažením po mapě zapíšete číslo dlaždice do zvoleného bloku; pravé tlačítko převezme číslo buňky. Čára a Obdélník zapisují při uvolnění tlačítka; Výběr označí obdélník pro Vyplnit výběr. Dlaždice jsou zobrazeny jako očíslované barvy: nepoužívají se žádné obrázky ani pravidla her pro Windows a nic se nepřevádí.</translation>
+  </message>
+  <message>
+   <source>Map of the text world</source>
+   <translation>Mapa textového světa</translation>
   </message>
  </context>
 </TS>

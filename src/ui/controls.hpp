@@ -248,6 +248,9 @@ public:
     [[nodiscard]] const Data &itemData(int index) const { return getItems().get(index).data; }
     [[nodiscard]] int findData(const Data &data) const;
     [[nodiscard]] int findText(const std::string &text) const;
+    [[nodiscard]] const Picture &itemPicture(int index) const {
+        return getItems().get(index).picture;
+    }
     void setItemText(int index, const std::string &text);
     void setItemPicture(int index, const Picture &picture);
     // Shown over the choice in the open list.

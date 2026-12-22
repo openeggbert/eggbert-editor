@@ -43,14 +43,14 @@ bool edit(DocumentTab *tab, std::size_t x, std::size_t y, int value) {
 }
 
 std::unique_ptr<MainWindow> makeWindow() {
-    auto window = std::make_unique<MainWindow>();
+    auto window = std::make_unique<MainWindow>(Desk::current().stage());
     window->prompts.error = [](const std::string &, const std::string &) {};
     window->prompts.unsavedChanges = [](DocumentTab *) { return UnsavedChoice::discard; };
     window->prompts.confirmRevert = [](DocumentTab *) { return true; };
     window->prompts.recover = [](const RecoveryEntry &, bool, const std::string &) {
         return RecoveryChoice::keep;
     };
-    window->resize(1100, 800);
+    Desk::current().resize(1100, 800);
     window->show();
     return window;
 }
@@ -58,7 +58,8 @@ std::unique_ptr<MainWindow> makeWindow() {
 } // namespace
 
 int main() {
-    Desk desk("recovery-ui-test");    files::removeTree(RecoveryStore::defaultDirectory());
+    Desk desk("recovery-ui-test");
+    files::removeTree(RecoveryStore::defaultDirectory());
 
     const TemporaryDirectory dir;
     files::createDirectories(dir.filePath("worlds"));
@@ -240,11 +241,14 @@ int main() {
         CHECK(window->recoveryStore().autosaves().empty());
 
         writeAll(gone, base);
+        // The windows of this test share one stage: one after the other.
+        window.reset();
         {
             auto second = makeWindow();
             CHECK(edit(second->openPath(gone), 1, 1, 2));
             second->flushAutosave();
         }
+        window = makeWindow();
         const auto entry = window->recoveryStore().autosaves().at(0);
         auto damagedBytes = readAll(entry.storePath);
         damagedBytes[damagedBytes.size() - 5] =

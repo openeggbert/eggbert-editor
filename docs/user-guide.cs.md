@@ -286,7 +286,7 @@ Panely lze přesouvat, uvolňovat do samostatných oken, skládat na sebe a zav�
 
 Každý ovládací prvek hlavního okna, který může získat klávesnicový fokus, má název pro čtečky obrazovky, včetně obrázkových seznamů Palety a polí panelu Objekty, a stejně tak seznamy a výběry v dialozích převodu, snímků a balíčků. Ostatní dialogy spoléhají na své viditelné popisky.
 
-**Nápověda → Diagnostický balíček** uloží textovou zprávu, kterou lze přiložit k hlášení problému: verze programu, Qt a platformy, strukturální zprávu aktuálního dokumentu (s názvem jeho souboru, ale ne s jeho složkou, a s dekódovaným názvem a hodnotami hlavičky), nálezy World Doctoru a rozsahy bajtů změněné od otevření a od posledního uložení s jejich starými a novými bajty. Zbytek dat světa zahrnut není.
+**Nápověda → Diagnostický balíček** uloží textovou zprávu, kterou lze přiložit k hlášení problému: verze programu a platformy, strukturální zprávu aktuálního dokumentu (s názvem jeho souboru, ale ne s jeho složkou, a s dekódovaným názvem a hodnotami hlavičky), nálezy World Doctoru a rozsahy bajtů změněné od otevření a od posledního uložení s jejich starými a novými bajty. Zbytek dat světa zahrnut není.
 
 ## Příkazový řádek
 

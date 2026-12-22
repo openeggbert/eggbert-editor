@@ -9,7 +9,7 @@
 
 namespace eggbert {
 
-// World Doctor composes its findings in the Qt-free core, in English, as a
+// World Doctor composes its findings in the core, in English, as a
 // pattern and the texts that fill it. These functions show them in the
 // interface's language: the pattern is looked up in the catalogue and filled
 // with the same arguments (catalog names among them translated too). Without

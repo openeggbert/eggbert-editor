@@ -6,6 +6,8 @@
 
 #include "check.hpp"
 #include "desk.hpp"
+
+#include "CNAUI/scene/input/Clipboard.hpp"
 #include "fixture.hpp"
 
 using namespace eggbert;
@@ -62,7 +64,7 @@ int main() {
     CHECK_EQ(view->bytesPerRow(), 16);
     CHECK_EQ(view->rowCount(), std::size_t{3155}); // ceil(50474 / 16)
     CHECK(view->visibleRowCount() < 200);
-    CHECK_EQ(view->verticalScrollBar()->maximum(),
+    CHECK_EQ(static_cast<int>(view->verticalBar()->getMax()),
              static_cast<int>(view->rowCount()) - view->visibleRowCount());
 
     // Jump to an offset: details show label, calculation and decoded value.
@@ -133,12 +135,12 @@ int main() {
     CHECK(inspector->goToText("cell 3,70"));
     CHECK_EQ(view->selectionAsHex(), std::string("34 12"));
     find<ui::Button>(window, "inspectorCopyButton")->click();
-    CHECK_EQ(QApplication::clipboard()->text(), std::string("34 12"));
+    CHECK_EQ(cnaui::scene::input::Clipboard::getSystemClipboard().getString(), std::string("34 12"));
 
     // Mouse and keyboard navigation in the hex view.
-    view->verticalScrollBar()->setValue(0);
+    view->verticalBar()->setValue(0);
     desk.settle();
-    desk.mouseClick(view, view->byteRect(37).center());
+    desk.mouseClick(view, middle(view->byteRect(37)));
     CHECK_EQ(inspector->cursorOffset(), std::size_t{37});
     CHECK(inspector->detailsText().contains("header.reserve1[8]"));
     desk.keyClick(view, Key::RIGHT);
@@ -217,8 +219,8 @@ int main() {
     // The two views move together.
     inspector->goToOffset(40'000);
     CHECK_EQ(inspector->originalView()->cursorOffset(), std::size_t{40'000});
-    CHECK_EQ(inspector->originalView()->verticalScrollBar()->value(),
-             view->verticalScrollBar()->value());
+    CHECK_EQ(inspector->originalView()->verticalBar()->getValue(),
+             view->verticalBar()->getValue());
     inspector->setCompare(InspectorPanel::Compare::original);
     CHECK(!inspector->originalView()->isVisible());
     CHECK_EQ(std::to_integer<int>(view->bytes()[1608]), 0x34);

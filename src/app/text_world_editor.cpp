@@ -457,10 +457,10 @@ TextWorldEditor::TextWorldEditor(std::string path, std::string text, ui::Window 
         refresh(); // also puts back the stored number after a rejected entry
     });
     auto &keys = stage()->getScene()->getAccelerators();
-    keys[ui::shortcut("Ctrl+S")] = [this] { save(); };
-    keys[ui::shortcut("Ctrl+Z")] = [this] { undo_->click(); };
-    keys[ui::shortcut("Ctrl+Y")] = [this] { redo_->click(); };
-    keys[ui::shortcut("Ctrl+Shift+Z")] = [this] { redo_->click(); };
+    keys.put(ui::shortcut("Ctrl+S"), [this] { save(); });
+    keys.put(ui::shortcut("Ctrl+Z"), [this] { undo_->click(); });
+    keys.put(ui::shortcut("Ctrl+Y"), [this] { redo_->click(); });
+    keys.put(ui::shortcut("Ctrl+Shift+Z"), [this] { redo_->click(); });
     resize(1200, 800);
     refresh();
 }

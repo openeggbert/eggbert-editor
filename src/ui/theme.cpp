@@ -57,7 +57,8 @@ constexpr const char *commonStyle = R"css(
 .dock-tabs { -fx-background-color: derive(-fx-background, -7%); -fx-padding: 0 0.3em 0.2em 0.3em; -fx-spacing: 2; }
 .dock-tabs > .toggle-button { -fx-background-radius: 0 0 4 4; -fx-background-insets: 0; -fx-background-color: transparent; -fx-text-fill: -fx-text-background-color; }
 .dock-tabs > .toggle-button:selected { -fx-background-color: -fx-box-border, -fx-background; -fx-background-insets: 0, 0 1 1 1; }
-.dock-floating { -fx-background-color: -fx-box-border, -fx-background; -fx-background-insets: 0, 1; -fx-padding: 4; -fx-effect: dropshadow(gaussian, rgba(0, 0, 0, 0.35), 14, 0, 0, 3); }
+.dock-floating { -fx-background-color: -fx-box-border, -fx-background; -fx-background-insets: 0, 1; -fx-padding: 4; }
+.dock-dragged { -fx-effect: dropshadow(gaussian, rgba(0, 0, 0, 0.35), 14, 0, 0, 3); }
 .dock-target { -fx-background-color: rgba(60, 120, 215, 0.35); -fx-border-color: rgb(60, 120, 215); }
 .status-bar { -fx-background-color: -fx-box-border, derive(-fx-background, -3%); -fx-background-insets: 0, 1 0 0 0; -fx-padding: 0.25em 0.6em 0.25em 0.6em; -fx-spacing: 10; }
 .tool-toggle { -fx-background-color: transparent; -fx-padding: 0.25em; }

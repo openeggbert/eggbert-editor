@@ -214,6 +214,12 @@ Dialog::Dialog(Window *owner, const std::string &title)
             }
         }
     });
+    // Only now it is known whether the window system draws the frame.
+    stage_->addEventHandler(WindowEvent::WINDOW_SHOWING, [this](WindowEvent &) {
+        const auto frame = cnaui::detail::UiHost::frameInsets(*stage_);
+        stage_->setWidth(width_ + frame.getLeft() + frame.getRight());
+        stage_->setHeight(height_ + frame.getTop() + frame.getBottom());
+    });
     stage_->addEventHandler(WindowEvent::WINDOW_CLOSE_REQUEST, [this](WindowEvent &event) {
         event.consume();
         if (closing()) {
@@ -243,19 +249,16 @@ void Dialog::prepare() {
     if (stage_->isShowing()) {
         return;
     }
-    // Never larger than the main window, in which it is.
+    // Never larger than the screen.
     const auto screen = cnaui::stage::Screen::getPrimary().getBounds();
     const double widest = std::max(200.0, screen.getWidth() - 24);
     const double highest = std::max(120.0, screen.getHeight() - 60);
     auto &scene = *stage_->getScene();
     scene.getRoot()->applyCss();
-    const double width = std::min(
+    width_ = std::min(
         widest, std::max(size_ ? size_->first : 0, std::ceil(layout_->prefWidth(-1))));
-    const double height = std::min(
-        highest, std::max(size_ ? size_->second : 0, std::ceil(layout_->prefHeight(width))));
-    const auto frame = cnaui::detail::UiHost::frameInsets(*stage_);
-    stage_->setWidth(width + frame.getLeft() + frame.getRight());
-    stage_->setHeight(height + frame.getTop() + frame.getBottom());
+    height_ = std::min(
+        highest, std::max(size_ ? size_->second : 0, std::ceil(layout_->prefHeight(width_))));
 }
 
 bool Dialog::exec() {

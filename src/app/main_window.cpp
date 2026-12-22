@@ -296,8 +296,14 @@ DocumentTab *MainWindow::currentTab() const {
 }
 
 ui::Action *MainWindow::action(const std::string &objectName) const {
-    const auto found = commands_.find(objectName);
-    return found == commands_.end() ? nullptr : found->second;
+    if (const auto found = commands_.find(objectName); found != commands_.end()) {
+        return found->second;
+    }
+    // The verified types change with the game.
+    const auto &types = createMenu_->actions();
+    const auto type = std::ranges::find(types, objectName,
+                                        [](const ui::Action *each) { return each->objectName(); });
+    return type == types.end() ? nullptr : *type;
 }
 
 ui::Action *MainWindow::makeAction(const std::string &objectName, const std::string &text,
@@ -3773,7 +3779,9 @@ void MainWindow::rebuildPresets(GameProfile profile) {
         const auto provenance = std::string(preset.provenance);
         presetCombo_->setItemToolTip(presetCombo_->count() - 1,
                                   tr("Stored type %1. Evidence: %2").arg(preset.type).arg(provenance));
-        createMenu_->addAction(name, [this, id] { choosePreset(id); })->setIcon(icon);
+        auto *item = createMenu_->addAction(name, [this, id] { choosePreset(id); });
+        item->setIcon(icon);
+        item->setObjectName("objectCreate_" + id);
     }
 }
 

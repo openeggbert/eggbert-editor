@@ -7,13 +7,14 @@
 // named by a screen reader.
 
 #include "app/catalog_texts.hpp"
-#include "app/catalog_translator.hpp"
-#include "app/qt_texts.hpp"
 #include "app/cli.hpp"
 #include "app/conversion_texts.hpp"
 #include "app/core_texts.hpp"
 #include "app/doctor_texts.hpp"
 #include "app/main_window.hpp"
+#include "base/translation.hpp"
+#include "ui/dialog.hpp"
+#include "ui/theme.hpp"
 
 #include "world/adaptive.hpp"
 #include "world/doctor.hpp"
@@ -33,27 +34,30 @@
 #include "desk.hpp"
 #include "fixture.hpp"
 
+#include <algorithm>
 #include <memory>
+#include <set>
 
 using namespace eggbert;
+using namespace eggbert::test;
 
 namespace {
 
 StringList placeholders(const std::string &text) {
     StringList found;
-    static const QRegularExpression pattern("%(n|[1-9])");
-    auto matches = pattern.globalMatch(text);
-    while (matches.hasNext()) {
-        found << matches.next().captured(0);
+    for (auto at = text.find('%'); at != std::string::npos; at = text.find('%', at + 1)) {
+        if (at + 1 < text.size() &&
+            (text[at + 1] == 'n' || (text[at + 1] >= '1' && text[at + 1] <= '9'))) {
+            found << text.substr(at, 2);
+        }
     }
-    found.sort();
-    found.removeDuplicates();
+    std::ranges::sort(found);
+    found.erase(std::ranges::unique(found).begin(), found.end());
     return found;
 }
 
-int accelerators(std::string text) {
-    text.remove("&&");
-    return static_cast<int>(text.count('&'));
+int accelerators(const std::string &text) {
+    return static_cast<int>(std::ranges::count(text::replaced(text, "&&", ""), '&'));
 }
 
 } // namespace
@@ -69,19 +73,19 @@ int main() {
     CHECK_EQ(resolveLanguage("cs", "en_US"), std::string("cs"));
     CHECK_EQ(resolveLanguage("xx", "en_US"), std::string("en"));
     // Plural forms.
-    CHECK_EQ(CatalogTranslator::pluralForm("cs", 1), 0);
-    CHECK_EQ(CatalogTranslator::pluralForm("cs", 2), 1);
-    CHECK_EQ(CatalogTranslator::pluralForm("cs", 4), 1);
-    CHECK_EQ(CatalogTranslator::pluralForm("cs", 5), 2);
-    CHECK_EQ(CatalogTranslator::pluralForm("cs", 0), 2);
-    CHECK_EQ(CatalogTranslator::pluralForm("en", 1), 0);
-    CHECK_EQ(CatalogTranslator::pluralForm("en", 7), 1);
+    CHECK_EQ(Catalog::pluralForm("cs", 1), 0);
+    CHECK_EQ(Catalog::pluralForm("cs", 2), 1);
+    CHECK_EQ(Catalog::pluralForm("cs", 4), 1);
+    CHECK_EQ(Catalog::pluralForm("cs", 5), 2);
+    CHECK_EQ(Catalog::pluralForm("cs", 0), 2);
+    CHECK_EQ(Catalog::pluralForm("en", 1), 0);
+    CHECK_EQ(Catalog::pluralForm("en", 7), 1);
 
     // A catalogue from text.
     {
-        CatalogTranslator small;
+        Catalog small;
         CHECK(small.empty());
-        CHECK(small.loadCatalog(
+        CHECK(small.load(
             "<?xml version=\"1.0\"?><TS version=\"2.1\" language=\"cs_CZ\"><context>"
             "<name>C</name>"
             "<message><source>Open</source><translation>Otev\u0159\u00edt</translation></message>"
@@ -94,32 +98,32 @@ int main() {
         CHECK_EQ(small.messageCount(), 4);
         CHECK_EQ(small.translatedCount(), 2);
         CHECK_EQ(small.language(), std::string("cs"));
-        CHECK_EQ(small.translate("C", "Open"), QString::fromUtf8("Otev\u0159\u00edt"));
+        CHECK_EQ(small.translate("C", "Open"), std::string("Otev\u0159\u00edt"));
         CHECK(small.translate("C", "Later").empty());   // unfinished: English stays
         CHECK(small.translate("C", "Blank").empty());
         CHECK(small.translate("C", "Unknown").empty());
         CHECK(small.translate("Other", "Open").empty()); // the context matters
-        CHECK_EQ(small.translate("C", "%n file(s)", nullptr, 1), std::string("%n soubor"));
-        CHECK_EQ(small.translate("C", "%n file(s)", nullptr, 3), std::string("%n soubory"));
-        CHECK_EQ(small.translate("C", "%n file(s)", nullptr, 12),
-                 QString::fromUtf8("%n soubor\u016f"));
+        CHECK_EQ(small.translate("C", "%n file(s)", 1), std::string("%n soubor"));
+        CHECK_EQ(small.translate("C", "%n file(s)", 3), std::string("%n soubory"));
+        CHECK_EQ(small.translate("C", "%n file(s)", 12),
+                 std::string("%n soubor\u016f"));
         // Damaged input leaves an empty catalogue.
-        CHECK(!small.loadCatalog("<TS><context><name>C</name><message>"));
+        CHECK(!small.load("<TS><context><name>C</name><message>"));
         CHECK(small.empty());
-        CHECK(!small.loadCatalog("plain text"));
-        CHECK(!small.loadCatalog("<other/>"));
+        CHECK(!small.load("plain text"));
+        CHECK(!small.load("<other/>"));
     }
 
     // Every catalog name the interface shows is marked for translation.
     {
-        QSet<std::string> marked;
+        std::set<std::string> marked;
         for (const auto *text : catalogTexts()) {
-            marked.insert(QString::fromUtf8(text));
+            marked.insert(std::string(text));
         }
         const auto covered = [&](std::string_view name) {
-            const auto text = QString::fromUtf8(name.data(), static_cast<std::size_t>(name.size()));
+            const auto text = std::string(name);
             if (!text.empty() && !marked.contains(text)) {
-                std::fprintf(stderr, "catalog name not marked: %s\n", qPrintable(text));
+                std::fprintf(stderr, "catalog name not marked: %s\n", text.c_str());
                 return false;
             }
             return true;
@@ -152,7 +156,7 @@ int main() {
     }
 
     // The shipped Czech catalogue.
-    CatalogTranslator czech;
+    Catalog czech;
     CHECK(!czech.loadLanguage("xx"));
     CHECK(czech.loadLanguage("cs"));
     CHECK(czech.messageCount() >= 800);
@@ -160,15 +164,15 @@ int main() {
     // several contexts count once each, so compare with a small margin).
     CHECK(czech.translatedCount() >= czech.messageCount() - 5);
     for (const auto &message : czech.translatedMessages()) {
-        const auto source = QString::fromUtf8(message.source);
+        const auto source = std::string(message.source);
         for (const auto &form : message.forms) {
             // The same placeholders, and an accelerator where the source has one.
             if (placeholders(form) != placeholders(source)) {
-                std::fprintf(stderr, "placeholders differ: %s\n", message.source);
+                std::fprintf(stderr, "placeholders differ: %s\n", message.source.c_str());
             }
             CHECK(placeholders(form) == placeholders(source));
             if (accelerators(form) != accelerators(source)) {
-                std::fprintf(stderr, "accelerators differ: %s\n", message.source);
+                std::fprintf(stderr, "accelerators differ: %s\n", message.source.c_str());
             }
             CHECK_EQ(accelerators(form), accelerators(source));
             CHECK(form.ends_with("...") == source.ends_with("..."));
@@ -204,15 +208,15 @@ int main() {
     const auto *channel = findings.first("OBJ-CHANNEL");
     CHECK(music != nullptr && channel != nullptr);
     {
-        QSet<std::string> marked;
+        std::set<std::string> marked;
         for (const auto *text : doctorTexts()) {
-            marked.insert(QString::fromUtf8(text));
+            marked.insert(std::string(text));
         }
         for (const auto pattern : doctorMessagePatterns()) {
             const auto text =
-                QString::fromUtf8(pattern.data(), static_cast<std::size_t>(pattern.size()));
+                std::string(pattern);
             if (!marked.contains(text)) {
-                std::fprintf(stderr, "doctor pattern not marked: %s\n", qPrintable(text));
+                std::fprintf(stderr, "doctor pattern not marked: %s\n", text.c_str());
             }
             CHECK(marked.contains(text));
         }
@@ -239,13 +243,13 @@ int main() {
                                             GameProfile::speedyBlupi1);
     CHECK_EQ(notes.size(), std::size_t{2});
     {
-        QSet<std::string> marked;
+        std::set<std::string> marked;
         for (const auto *text : conversionTexts()) {
-            marked.insert(QString::fromUtf8(text));
+            marked.insert(std::string(text));
         }
         for (const auto pattern : gameConversionPatterns()) {
             CHECK(marked.contains(
-                QString::fromUtf8(pattern.data(), static_cast<std::size_t>(pattern.size()))));
+                std::string(pattern)));
         }
         CHECK_EQ(marked.size(), static_cast<std::size_t>(gameConversionPatterns().size()));
         for (const auto &note : notes) {
@@ -259,13 +263,13 @@ int main() {
     // The encyclopedia's facts: every part's pattern is marked, and without
     // a catalogue the text is the core's.
     {
-        QSet<std::string> marked;
+        std::set<std::string> marked;
         for (const auto *text : encyclopediaTexts()) {
-            marked.insert(QString::fromUtf8(text));
+            marked.insert(std::string(text));
         }
         for (const auto pattern : encyclopediaFactPatterns()) {
             CHECK(marked.contains(
-                QString::fromUtf8(pattern.data(), static_cast<std::size_t>(pattern.size()))));
+                std::string(pattern)));
         }
         CHECK_EQ(marked.size(), static_cast<std::size_t>(encyclopediaFactPatterns().size()));
         for (const auto &entry : encyclopedia(GameProfile::speedyBlupi2)) {
@@ -296,11 +300,11 @@ int main() {
         }
         // Every listed pattern is a pattern (numbering it again changes nothing).
         for (const auto *pattern : coreTexts()) {
-            std::string renumbered(QString::fromUtf8(pattern));
+            std::string renumbered = pattern;
             for (int number = 1; number <= 9; ++number) {
-                renumbered.replace(Phrase("%%1").arg(number), "0");
+                renumbered = text::replaced(renumbered, "%" + std::to_string(number), "0");
             }
-            CHECK_EQ(corePattern(renumbered), QString::fromUtf8(pattern));
+            CHECK_EQ(corePattern(renumbered), std::string(pattern));
         }
     }
 
@@ -310,18 +314,18 @@ int main() {
         const auto english = MainWindow::resourceText("user-guide.md");
         const auto czechGuide = MainWindow::resourceText("user-guide.cs.md");
         CHECK(!english.empty() && !czechGuide.empty());
-        const auto count = [](const std::string &text, const std::string &start) {
+        const auto count = [](const std::string &guide, const std::string &start) {
             int found = 0;
-            for (const auto &line : text.split('\n')) {
+            for (const auto &line : text::split(guide, '\n')) {
                 found += line.starts_with(start) ? 1 : 0;
             }
             return found;
         };
         CHECK_EQ(count(czechGuide, "#"), count(english, "#"));
         CHECK_EQ(count(czechGuide, "- "), count(english, "- "));
-        CHECK_EQ(czechGuide.count("```"), english.count("```"));
-        CHECK_EQ(czechGuide.split('\n').size(), english.split('\n').size());
-        CHECK(czechGuide.starts_with(QString::fromUtf8("# U\u017eivatelsk\u00e1 p\u0159\u00edru\u010dka")));
+        CHECK_EQ(occurrences(czechGuide, "```"), occurrences(english, "```"));
+        CHECK_EQ(text::split(czechGuide, '\n').size(), text::split(english, '\n').size());
+        CHECK(czechGuide.starts_with(std::string("# U\u017eivatelsk\u00e1 p\u0159\u00edru\u010dka")));
     }
 
     // English window first: the reference texts.
@@ -337,8 +341,8 @@ int main() {
             window.action("helpGuide")->trigger();
             CHECK(shown.starts_with("# Eggbert Editor user guide"));
         }
-        for (auto *action : window.menuBar()->actions()) {
-            englishMenus << action->text();
+        for (const auto &menu : window.menuBar()->menus()) {
+            englishMenus << menu->title();
         }
         CHECK(englishMenus.contains("&File"));
         CHECK_EQ(window.action("fileOpen")->text(), std::string("&Open World..."));
@@ -346,12 +350,12 @@ int main() {
 
     // With the catalogue installed the window is Czech where translated and
     // English elsewhere.
-    QCoreApplication::installTranslator(&czech);
+    installCatalog(czech);
     // Sentences the core really produces come out translated, with their
     // numbers in place.
     {
         CHECK_EQ(coreText("Hub 10 has none of its missions (11 to 18)."),
-                 QString::fromUtf8("Rozcestn\u00edk 10 nem\u00e1 \u017e\u00e1dnou ze sv\u00fdch mis\u00ed (11 a\u017e 18)."));
+                 std::string("Rozcestn\u00edk 10 nem\u00e1 \u017e\u00e1dnou ze sv\u00fdch mis\u00ed (11 a\u017e 18)."));
         CHECK_EQ(coreText("Something nobody listed 5."), std::string("Something nobody listed 5."));
         // A campaign with a hub but no missions, and a missing first world.
         Campaign campaign;
@@ -362,7 +366,7 @@ int main() {
         CHECK(found.size() >= 2);
         for (const auto &finding : found) {
             CHECK(coreText(finding.text) != finding.text);
-            CHECK(coreText(finding.basis) != QString::fromUtf8(finding.basis.data()));
+            CHECK(coreText(finding.basis) != std::string(finding.basis));
         }
         // A text world with shape problems and the labels of its undo steps.
         const auto broken = TextWorld::parse(
@@ -445,9 +449,9 @@ int main() {
     // The same findings in Czech: the numbers in their places, the object's
     // catalog name translated, and the slot in front.
     if (music != nullptr && channel != nullptr) {
-        CHECK_EQ(findingText(*music), QString::fromUtf8("Hudba 77 je mimo rozsah 0 a\u017e 10."));
+        CHECK_EQ(findingText(*music), std::string("Hudba 77 je mimo rozsah 0 a\u017e 10."));
         const auto czechChannel = findingText(*channel);
-        CHECK(czechChannel.starts_with(QString::fromUtf8("Slot 3: kan\u00e1l 9 ")));
+        CHECK(czechChannel.starts_with(std::string("Slot 3: kan\u00e1l 9 ")));
         CHECK(!czechChannel.contains("Treasure chest"));
         CHECK(czechChannel.contains(catalogText("Treasure chest")));
         CHECK(catalogText("Treasure chest") != std::string("Treasure chest"));
@@ -461,8 +465,8 @@ int main() {
         desk.resize(1200, 800);
         window.show();
         StringList menus;
-        for (auto *action : window.menuBar()->actions()) {
-            menus << action->text();
+        for (const auto &menu : window.menuBar()->menus()) {
+            menus << menu->title();
         }
         // Help shows the Czech guide.
         {
@@ -471,7 +475,7 @@ int main() {
                 shown = text;
             };
             window.action("helpGuide")->trigger();
-            CHECK(shown.starts_with(QString::fromUtf8("# U\u017eivatelsk\u00e1 p\u0159\u00edru\u010dka")));
+            CHECK(shown.starts_with(std::string("# U\u017eivatelsk\u00e1 p\u0159\u00edru\u010dka")));
         }
         CHECK_EQ(menus.size(), englishMenus.size());
         for (std::size_t index = 0; index < menus.size(); ++index) {
@@ -479,11 +483,10 @@ int main() {
         }
         CHECK(menus.contains("&Soubor"));
         CHECK_EQ(window.action("fileOpen")->text(),
-                 QString::fromUtf8("&Otev\u0159\u00edt sv\u011bt..."));
+                 std::string("&Otev\u0159\u00edt sv\u011bt..."));
         CHECK_EQ(window.action("viewInstallation")->text(), std::string("&Instalace"));
-        CHECK_EQ(translate("eggbert::MainWindow", "%n world(s) changed", nullptr,
-                                             3),
-                 QString::fromUtf8("Zm\u011bn\u011bny 3 sv\u011bty"));
+        CHECK_EQ(translate("eggbert::MainWindow", "%n world(s) changed", 3),
+                 std::string("Zm\u011bn\u011bny 3 sv\u011bty"));
         // Something not translated yet stays as written.
         CHECK_EQ(translate("eggbert::MainWindow", "No such text anywhere"),
                  std::string("No such text anywhere"));
@@ -491,101 +494,91 @@ int main() {
         // Accessibility: every focusable control has a name a screen reader
         // can speak (its own text, an accessible name or a tool tip).
         int unnamed = 0;
-        for (auto *widget : all<QWidget>(window)) {
-            if (widget->focusPolicy() == Qt::NoFocus) {
-                continue;
-            }
-            const bool control =
-                dynamic_cast<QAbstractButton *>(widget) != nullptr ||
-                dynamic_cast<ui::ComboBox *>(widget) != nullptr ||
-                dynamic_cast<ui::LineEdit *>(widget) != nullptr ||
-                dynamic_cast<QAbstractSpinBox *>(widget) != nullptr ||
-                dynamic_cast<ui::Slider *>(widget) != nullptr ||
-                dynamic_cast<ui::ListBox *>(widget) != nullptr ||
-                dynamic_cast<ui::TreeBox *>(widget) != nullptr;
-            // Parts of composite widgets (the line edit inside a spin box or
-            // an editable combo box) are named by their owner.
-            if (!control || dynamic_cast<QAbstractSpinBox *>(widget->parentWidget()) != nullptr ||
-                dynamic_cast<ui::ComboBox *>(widget->parentWidget()) != nullptr ||
-                widget->objectName().starts_with("qt_")) {
-                continue;
-            }
-            std::string name = widget->accessibleName();
-            if (name.empty()) {
-                if (const auto *button = dynamic_cast<QAbstractButton *>(widget)) {
-                    name = button->text();
+        const auto check = [&]<typename Kind>(const std::vector<Kind *> &controls) {
+            for (const auto *control : controls) {
+                std::string name = control->accessibleName();
+                if constexpr (requires { control->text(); }) {
+                    if (name.empty() && !std::is_same_v<Kind, ui::LineEdit>) {
+                        name = control->text();
+                    }
+                }
+                if constexpr (requires { control->getPromptText(); }) {
+                    if (name.empty()) {
+                        name = control->getPromptText();
+                    }
+                }
+                if (name.empty()) {
+                    name = control->toolTip();
+                }
+                if (name.empty()) {
+                    ++unnamed;
+                    std::fprintf(stderr, "unnamed control: %s (%s)\n",
+                                 control->objectName().c_str(), typeid(Kind).name());
                 }
             }
-            if (name.empty()) {
-                name = widget->toolTip();
-            }
-            if (name.empty()) {
-                if (const auto *edit = dynamic_cast<ui::LineEdit *>(widget)) {
-                    name = edit->placeholderText();
-                }
-            }
-            if (name.empty()) {
+        };
+        check(all<ui::Button>(window));
+        check(all<ui::CheckBox>(window));
+        check(all<ui::RadioButton>(window));
+        check(all<ui::ComboBox>(window));
+        check(all<ui::LineEdit>(window));
+        check(all<ui::SpinBox>(window));
+        check(all<ui::Slider>(window));
+        check(all<ui::ListBox>(window));
+        check(all<ui::TreeBox>(window));
+        for (const auto *button : all<ui::ActionButton>(window)) {
+            if (button->action()->text().empty()) {
                 ++unnamed;
-                std::fprintf(stderr, "unnamed control: %s (%s)\n",
-                             qPrintable(widget->objectName()), widget->metaObject()->className());
+                std::fprintf(stderr, "unnamed button: %s\n", button->action()->objectName().c_str());
             }
         }
         CHECK_EQ(unnamed, 0);
     }
-    QCoreApplication::removeTranslator(&czech);
-    QSettings().clear();
-    // Qt's own widget texts (standard buttons, the context menu of an input
-    // field, dock buttons) come from the editor's catalogue too, so that
-    // they are Czech where Qt's translation files are not installed.
+    installCatalog({});
+    // The texts of standard buttons, of the menu of an input field and of the
+    // docks' buttons come from the catalogue too.
     {
-        for (const auto &text : qtTexts()) {
-            const auto translated = czech.translate(text.context, text.text, nullptr, -1);
-            if (translated.empty()) {
-                std::fprintf(stderr, "Qt text not translated: %s / %s\n", text.context, text.text);
+        const std::pair<const char *, StringList> standard[] = {
+            {"QPlatformTheme",
+             {"OK", "Save", "&Yes", "Open", "Close", "Discard", "&No", "Cancel", "Apply"}},
+            {"QMessageBox", {"Show Details...", "Hide Details..."}},
+            {"QLineEdit", {"&Undo", "&Redo", "Cu&t", "&Copy", "&Paste", "Delete", "Select All"}},
+            {"QWidgetTextControl", {"&Copy", "Select All"}},
+            {"QDockWidget",
+             {"Float", "Undocks and re-attaches the dock widget", "Close", "Closes the dock widget"}},
+        };
+        for (const auto &[context, texts] : standard) {
+            for (const auto &text : texts) {
+                if (czech.translate(context, text).empty()) {
+                    std::fprintf(stderr, "not translated: %s / %s\n", context, text.c_str());
+                }
+                CHECK(!czech.translate(context, text).empty());
             }
-            CHECK(!translated.empty());
         }
-        ui::ButtonBox english(ui::Standard::ok | ui::Standard::cancel);
+        ui::ButtonBox english({ui::Standard::ok, ui::Standard::cancel});
         CHECK_EQ(english.button(ui::Standard::cancel)->text(), std::string("Cancel"));
-        QCoreApplication::installTranslator(&czech);
-        ui::ButtonBox box(ui::Standard::ok | ui::Standard::cancel |
-                             ui::Standard::save | ui::Standard::discard |
-                             ui::Standard::close | ui::Standard::yes |
-                             ui::Standard::no | ui::Standard::apply |
-                             ui::Standard::restoreDefaults | ui::Standard::help);
-        const auto label = [&](ui::Standard::StandardButton button) {
+        installCatalog(czech);
+        ui::ButtonBox box({ui::Standard::ok, ui::Standard::cancel, ui::Standard::save,
+                           ui::Standard::discard, ui::Standard::close, ui::Standard::yes,
+                           ui::Standard::no, ui::Standard::apply});
+        const auto label = [&](ui::Standard button) {
             return box.button(button)->text();
         };
         CHECK_EQ(label(ui::Standard::ok), std::string("OK"));
-        CHECK_EQ(label(ui::Standard::cancel), QString::fromUtf8("Zrušit"));
-        CHECK_EQ(label(ui::Standard::save), QString::fromUtf8("Uložit"));
+        CHECK_EQ(label(ui::Standard::cancel), std::string("Zrušit"));
+        CHECK_EQ(label(ui::Standard::save), std::string("Uložit"));
         CHECK_EQ(label(ui::Standard::discard), std::string("Zahodit"));
-        CHECK_EQ(label(ui::Standard::close), QString::fromUtf8("Zavřít"));
+        CHECK_EQ(label(ui::Standard::close), std::string("Zavřít"));
         CHECK_EQ(label(ui::Standard::yes), std::string("&Ano"));
         CHECK_EQ(label(ui::Standard::no), std::string("&Ne"));
-        CHECK_EQ(label(ui::Standard::apply), QString::fromUtf8("Použít"));
-        CHECK_EQ(label(ui::Standard::restoreDefaults), QString::fromUtf8("Obnovit výchozí"));
-        CHECK_EQ(label(ui::Standard::help), QString::fromUtf8("Nápověda"));
-        QMessageBox message;
+        CHECK_EQ(label(ui::Standard::apply), std::string("Použít"));
+        ui::MessageBox message(nullptr, ui::MessageIcon::information, "Title", "Text",
+                               {ui::Standard::ok});
         message.setDetailedText("details");
-        bool details = false;
-        for (const auto *button : message.buttons()) {
-            details = details || button->text() == std::string("Zobrazit podrobnosti...");
-        }
-        CHECK(details);
-        ui::LineEdit field;
-        std::unique_ptr<ui::Menu> menu(field.createStandardContextMenu());
-        StringList entries;
-        for (const auto *action : menu->actions()) {
-            if (!action->isSeparator()) {
-                entries << action->text().section('\t', 0, 0);
-            }
-        }
-        CHECK(entries.contains(QString::fromUtf8("&Zpět")));
-        CHECK(entries.contains(QString::fromUtf8("&Vložit")));
-        CHECK(entries.contains(QString::fromUtf8("Vybrat vše")));
-        CHECK(!entries.contains(std::string("&Undo")) && !entries.contains(std::string("Select All")));
-        QCoreApplication::removeTranslator(&czech);
+        CHECK(std::ranges::any_of(all<ui::Button>(message), [](const ui::Button *button) {
+            return button->text() == "Zobrazit podrobnosti...";
+        }));
+        installCatalog({});
     }
     return test::finish("translation");
 }

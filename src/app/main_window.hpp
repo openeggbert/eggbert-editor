@@ -296,6 +296,8 @@ public:
     [[nodiscard]] static std::string propertiesText(const DocumentTab &tab);
     // Looks up a menu or toolbar command by its stable object name.
     [[nodiscard]] ui::Action *action(const std::string &objectName) const;
+    // Every command with its name.
+    [[nodiscard]] const auto &commands() const { return commands_; }
 
     // Crash recovery and snapshots. The store is a per-user directory; no
     // file is ever written beside a world.

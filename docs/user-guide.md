@@ -286,7 +286,7 @@ Panels can be moved, floated, stacked and closed; **View** lists them. **View �
 
 Every control of the main window that can take the keyboard focus has a name for screen readers, including the picture lists of the Palette and the fields of the Objects panel, and so do the lists and choosers of the conversion, snapshot and pack dialogs. Other dialogs rely on their visible labels.
 
-**Help → Diagnostics Bundle** saves a text report to attach to a problem report: program, Qt and platform versions, the structural report of the current document (with its file name but not its folder, and with the decoded title and header values), the World Doctor findings, and the byte ranges changed since opening and since the last save with their old and new bytes. The rest of the world's data is not included.
+**Help → Diagnostics Bundle** saves a text report to attach to a problem report: program and platform versions, the structural report of the current document (with its file name but not its folder, and with the decoded title and header values), the World Doctor findings, and the byte ranges changed since opening and since the last save with their old and new bytes. The rest of the world's data is not included.
 
 ## Command line
 

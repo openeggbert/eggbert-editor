@@ -11,21 +11,21 @@
 #include "world/doctor.hpp"
 
 #include "base/files.hpp"
+#include "base/hash.hpp"
 
 #include "check.hpp"
 
+#include <algorithm>
 #include <cstdio>
+#include <cstdlib>
+#include <functional>
 
 using namespace eggbert;
 
 namespace {
 
 std::string readAll(const std::string &path) {
-    QFile file(path);
-    if (!file.open(QIODevice::ReadOnly)) {
-        return {};
-    }
-    return file.readAll();
+    return files::read(path).value_or(std::string());
 }
 
 struct Totals {
@@ -40,7 +40,7 @@ void checkFile(const std::string &samplePath, GameProfile profile, const Tempora
     const auto original = readAll(samplePath);
     const auto name = files::name(samplePath);
     const auto digest =
-        text::left(text::toHex(QCryptographicHash::hash(original, QCryptographicHash::Sha256)), 16);
+        text::left(text::toHex(sha256(original)), 16);
     const auto workPath = scratch.filePath(Phrase("%1-%2").arg(totals.files).arg(name));
     {
         CHECK(files::write(workPath, original));
@@ -54,8 +54,8 @@ void checkFile(const std::string &samplePath, GameProfile profile, const Tempora
     }
     auto &file = *loaded.value();
     const auto &probe = file.document().probe();
-    const auto revision = probe.headerMajor
-                              ? Phrase("%1.%2").arg(*probe.headerMajor).arg(*probe.headerMinor)
+    const std::string revision = probe.headerMajor
+                              ? std::string(Phrase("%1.%2").arg(*probe.headerMajor).arg(*probe.headerMinor))
                               : "-";
 
     // Whatever the file is: an untouched Save As is byte-identical.
@@ -113,16 +113,17 @@ void checkFile(const std::string &samplePath, GameProfile profile, const Tempora
         CHECK(readAll(copyPath) == original);
     }
     std::printf("%-28s %7lld  %s  rev %-5s %-22s doctor: %zu error(s), %zu warning(s)\n",
-                name.constData(), static_cast<long long>(original.size()),
-                digest.constData(), revision.constData(),
-                outcome.constData(), report.count(Severity::error),
+                name.c_str(), static_cast<long long>(original.size()),
+                digest.c_str(), revision.c_str(),
+                outcome.c_str(), report.count(Severity::error),
                 report.count(Severity::warning));
 }
 
 } // namespace
 
 int main() {
-    const auto setting = qEnvironmentVariable("EGGBERT_SAMPLE_DIRS");
+    const auto *given = std::getenv("EGGBERT_SAMPLE_DIRS");
+    const std::string setting = given == nullptr ? "" : given;
     if (setting.empty()) {
         std::printf("SKIPPED: EGGBERT_SAMPLE_DIRS is not set. Point it at directories of world "
                     "files kept outside the repository to run this check.\n");
@@ -131,7 +132,7 @@ int main() {
     const TemporaryDirectory scratch;
     CHECK(scratch.isValid());
     Totals totals;
-    for (auto entry : setting.split(':', Qt::SkipEmptyParts)) {
+    for (auto entry : text::split(setting, ':', true)) {
         auto profile = GameProfile::unknown;
         if (entry.starts_with("sb1=")) {
             profile = GameProfile::speedyBlupi1;
@@ -141,21 +142,27 @@ int main() {
             entry = entry.substr(4);
         }
         if (!files::isDirectory(entry)) {
-            std::printf("SKIPPED directory (not found): %s\n", entry);
+            std::printf("SKIPPED directory (not found): %s\n", entry.c_str());
             continue;
         }
-        std::printf("== %s (profile: %s)\n", entry.constData(),
+        std::printf("== %s (profile: %s)\n", entry.c_str(),
                     profile == GameProfile::speedyBlupi1   ? "Speedy Blupi 1"
                     : profile == GameProfile::speedyBlupi2 ? "Speedy Blupi 2"
                                                            : "not stated");
         StringList paths;
-        QDirIterator iterator(entry, {"*.blp", "*.BLP",
-                                      "*.xch", "*.XCH"},
-                              QDir::Files, QDirIterator::Subdirectories);
-        while (iterator.hasNext()) {
-            paths << iterator.next();
-        }
-        paths.sort();
+        const std::function<void(const std::string &)> look = [&](const std::string &directory) {
+            for (const auto &name : files::list(directory, files::Kind::files, true)) {
+                const auto extension = text::lower(files::extension(name));
+                if (extension == "blp" || extension == "xch") {
+                    paths << files::join(directory, name);
+                }
+            }
+            for (const auto &name : files::list(directory, files::Kind::directories, true)) {
+                look(files::join(directory, name));
+            }
+        };
+        look(entry);
+        std::ranges::sort(paths);
         for (const auto &path : paths) {
             checkFile(path, profile, scratch, totals);
         }

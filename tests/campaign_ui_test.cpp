@@ -42,7 +42,7 @@ int main() {
 
     // The source installation: three of "the game's" worlds and two designed.
     const auto game = makeGame(dir.filePath("game"));
-    const QDir data(game.root + "/DATA");
+    const Folder data(game.root + "/DATA");
     {
         // World 1 has doors to hubs 10 and 20 (tiles 158 and 159).
         auto first = worldWith(1);
@@ -57,7 +57,7 @@ int main() {
     write(data.filePath("WORLD030.BLP"), raw(worldWith(6)).substr(0, 100)); // not a world
     // The target installation: one designed world that will be replaced.
     const auto other = makeGame(dir.filePath("other"));
-    const QDir otherData(other.root + "/DATA");
+    const Folder otherData(other.root + "/DATA");
     write(otherData.filePath("U001-001.BLP"), raw(worldWith(40)));
     write(otherData.filePath("WORLD001.BLP"), raw(worldWith(41)));
 
@@ -118,7 +118,7 @@ int main() {
     CHECK_EQ(reports.size(), std::size_t{1});
     {
         const auto &text = reports.front();
-        const auto at = [&](const char *what) { return text.indexOf(what); };
+        const auto at = [&](const char *what) { return static_cast<long>(text.find(what)); };
         CHECK(at("world001.blp  first world") >= 0);
         CHECK(at("world010.blp  group hub") > at("world001.blp"));
         CHECK(at("    world011.blp  mission") > at("world010.blp"));
@@ -167,7 +167,7 @@ int main() {
         for (const auto &world : pack->worlds) {
             names << world.name;
         }
-        names.sort();
+        std::ranges::sort(names);
         CHECK(names == (StringList{"u001-001.blp", "u001-002.blp", "world012.blp"}));
         CHECK(pack->worlds[0].bytes == raw(worldWith(7)) ||
               pack->worlds[1].bytes == raw(worldWith(7)) ||
@@ -188,7 +188,7 @@ int main() {
     // Import into the other installation.
     CHECK(window.loadArtwork(other.root, GameProfile::speedyBlupi1));
     desk.settle();
-    CHECK(window.installation()->dataDirectory() == otherData.absolutePath());
+    CHECK(window.installation()->dataDirectory() == otherData.path());
     const auto otherBefore = directoryDigest(other.root);
     StringList replacedAsked;
     bool accept = false;
@@ -281,8 +281,8 @@ int main() {
             int enabled = 0;
             int checked = 0;
             for (int row = 0; row < list->count(); ++row) {
-                enabled += (list->item(row)->flags() & Qt::ItemIsEnabled) ? 1 : 0;
-                checked += list->item(row)->checkState() == Qt::Checked ? 1 : 0;
+                enabled += list->item(row)->isSelectable() ? 1 : 0;
+                checked += list->item(row)->isChecked() ? 1 : 0;
             }
             CHECK_EQ(enabled, 3);
             CHECK_EQ(checked, 3);
@@ -290,17 +290,16 @@ int main() {
             own->setChecked(true);
             enabled = 0;
             for (int row = 0; row < list->count(); ++row) {
-                enabled += (list->item(row)->flags() & Qt::ItemIsEnabled) ? 1 : 0;
+                enabled += list->item(row)->isSelectable() ? 1 : 0;
             }
             CHECK_EQ(enabled, 6);
-            list->item(0)->setCheckState(Qt::Checked);
+            list->item(0)->setChecked(true);
             own->setChecked(false); // and unticking takes the selection back
-            CHECK(list->item(0)->checkState() == Qt::Unchecked);
+            CHECK(!list->item(0)->isChecked());
             dialog->reject();
         });
         CHECK(!exportDialog(candidates).has_value());
         CHECK(seen);
     }
-    QSettings().clear();
     return test::finish("campaign_ui");
 }

@@ -24,7 +24,8 @@ class MetadataDialog final : public ui::Dialog {
 public:
     enum Page { worldPage = 0, startsPage = 1 };
 
-    MetadataDialog(const WorldView &world, GameProfile profile, ui::Window *owner);
+    MetadataDialog(const WorldView &world, GameProfile profile,
+                   ui::Window *owner = nullptr);
 
     void setPage(Page page);
     // Experimental editing: music and region numbers the chosen game is not

@@ -14,7 +14,7 @@ namespace eggbert {
 // MIDI files) can be heard without any other program. It reads a MIDI file
 // and renders it to sound with simple instrument shapes: the tune, rhythm
 // and tempo are the file's, the instruments are approximations by family
-// (plucked, sustained, bass, drums). Qt-free and deterministic.
+// (plucked, sustained, bass, drums). Deterministic.
 
 struct MidiNote {
     double start = 0; // seconds

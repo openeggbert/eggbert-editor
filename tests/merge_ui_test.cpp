@@ -97,8 +97,7 @@ int main() {
     CHECK(current(tab) == raw(mine));
     CHECK(!tab->document().canUndo());
     {
-        QFile file(theirsPath);
-        CHECK(file.open(QIODevice::ReadOnly) && file.readAll() == raw(theirs));
+        CHECK(files::read(theirsPath) == raw(theirs));
     }
 
     // Everything from the other copy; cancelling; and nothing new to take.
@@ -171,14 +170,14 @@ int main() {
             CHECK(list->item(0)->text().contains("music"));
             CHECK(list->item(0)->text().contains("here: 03 00"));
             CHECK(list->item(0)->text().contains("other: 04 00"));
-            CHECK(list->item(1)->checkState() == Qt::Unchecked); // this world's by default
+            CHECK(!list->item(1)->isChecked()); // this world's by default
             CHECK(find<ui::Label>(*dialog, "mergeSummary")->text().contains("2 element(s) "
                                                                                "were changed"));
             find<ui::Button>(*dialog, "mergeAllTheirs")->click();
-            CHECK(list->item(0)->checkState() == Qt::Checked);
+            CHECK(list->item(0)->isChecked());
             find<ui::Button>(*dialog, "mergeAllMine")->click();
-            CHECK(list->item(1)->checkState() == Qt::Unchecked);
-            list->item(1)->setCheckState(Qt::Checked);
+            CHECK(!list->item(1)->isChecked());
+            list->item(1)->setChecked(true);
             dialog->accept();
         });
         const auto choices = resolveDialog(tab, *result, mine, theirs);

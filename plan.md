@@ -1,10 +1,10 @@
 # Eggbert Editor 1.0 development plan
 
-Build a modern Qt desktop editor for individual 2D world files from Speedy Blupi / Speedy Eggbert (SB1) and Speedy Blupi II / Speedy Eggbert 2 (SB2). Version 1.0 is deliberately limited to trustworthy, lossless editing of one `.blp` or `.xch` world at a time. It is not a procedural generator, campaign manager or game-installation deployment tool.
+Build a modern desktop editor for individual 2D world files from Speedy Blupi / Speedy Eggbert (SB1) and Speedy Blupi II / Speedy Eggbert 2 (SB2). Version 1.0 is deliberately limited to trustworthy, lossless editing of one `.blp` or `.xch` world at a time. It is not a procedural generator, campaign manager or game-installation deployment tool.
 
 The user must be able to open a supported world, inspect its exact bytes, edit tiles, metadata, starts and verified objects, save it without unrelated byte changes, export one complete PNG preview, and understand format or compatibility problems before writing. The editor may use artwork from a directory manually selected by the user, but it must remain usable with schematic placeholders and must never write to that directory.
 
-Use C++23, CMake and Qt 6 Widgets. Release under GPL-3.0-only. The initial scaffold is complete; `README.md` states current implemented behavior and `NEXT.md` defines the next bounded task.
+Use C++23, CMake and cna-ui (a JavaFX-like interface library in C++ on top of CNA); see **Migration from Qt to cna-ui**. Release under GPL-3.0-only. The initial scaffold is complete; `README.md` states current implemented behavior and `NEXT.md` defines the next bounded task.
 
 ## Fresh-context implementation protocol
 
@@ -22,7 +22,7 @@ Research sources are evidence, not code donors. Pin the exact `blupi_recon` or a
 | World content | Foreground, `bigDecor` where present, verified metadata, four player starts, and every object type verified for the selected profile |
 | Rendering | Asset-free schematic view plus optional exact-profile artwork from a manually selected read-only game-data directory |
 | Assistance | Basic structural World Doctor, resource-budget warnings, complete read-only hex inspector and one full-world PNG exporter |
-| Platform | Linux source build and first packaged release; keep portable C++/Qt boundaries for later platforms |
+| Platform | Linux source build and first packaged release; keep portable C++ boundaries for later platforms |
 
 Explicit 1.0 non-goals are campaign/hub management, Campaign Packs or ZIP, direct installation scanning or writes, deploy/rollback, automatic playtest launch, SB1↔SB2 conversion, Mobile Eggbert support, writing BLP 1.0/1.1, raw hex editing, experimental/hack writes, custom autotile-rule authoring, batch/headless export, SVG export, semantic merge and Windows/macOS packages. BLP↔Mobile Eggbert conversion is a permanent product non-goal rather than merely a 1.0 deferral.
 
@@ -75,7 +75,7 @@ World Doctor warns at the hard cap and at profile-specific low headroom, clearly
 
 ## Desktop workspace
 
-Use a modern Qt desktop shell rather than copying the original game's editor UI: tabbed documents, native menu bar, configurable toolbars, dockable panels, keyboard shortcuts, status bar, light/dark/system themes, persistent layouts and high-DPI icons. Provide Mapping, Objects and Validation layouts plus Reset Layout.
+Use a modern desktop shell rather than copying the original game's editor UI: tabbed documents, native menu bar, configurable toolbars, dockable panels, keyboard shortcuts, status bar, light/dark/system themes, persistent layouts and high-DPI icons. Provide Mapping, Objects and Validation layouts plus Reset Layout.
 
 The central canvas supports smooth pan, zoom around pointer/focus, Zoom In/Out, Actual Pixels, Fit World and Fit Selection. Keep file, world-pixel and screen transforms explicit. Use nearest-neighbor scaling at suitable zooms. Keyboard navigation and visible focus must work without a mouse.
 
@@ -158,15 +158,15 @@ Each document owns one linear undo stack and clean index. Group strokes, fills, 
 
 ## Architecture
 
-Keep `src/world` free of Qt. It owns original bytes, revision descriptors, bounded little-endian views, profile-independent document transactions, changed ranges and diagnostic locations. Profile catalogs and adaptive rules are provenance-tagged data with tests. World Doctor rules consume read-only views and produce diagnostics/declarative fixes.
+Keep `src/world` free of every interface library. It owns original bytes, revision descriptors, bounded little-endian views, profile-independent document transactions, changed ranges and diagnostic locations. Profile catalogs and adaptive rules are provenance-tagged data with tests. World Doctor rules consume read-only views and produce diagnostics/declarative fixes.
 
-Qt application code owns documents, undo commands, canvas, renderer, asset resolver, docks, dialogs and preferences. Route canvas, object and property edits through the same core operations. Renderer input is a read-only document snapshot plus explicit profile/assets/settings. A headless test must probe, decode, validate, edit and compare bytes without opening a window.
+Application code (`src/app`, on the general helpers of `src/base` and the controls of `src/ui`) owns documents, undo commands, canvas, renderer, asset resolver, docks, dialogs and preferences. Route canvas, object and property edits through the same core operations. Renderer input is a read-only document snapshot plus explicit profile/assets/settings. A headless test must probe, decode, validate, edit and compare bytes without opening a window.
 
 ## Milestones and exit criteria
 
 | Stage | Deliverable | Required evidence |
 | --- | --- | --- |
-| 0. Scaffold | C++23/CMake/Qt app, core library, GPL text and CTest | Clean checkout builds; app reports selected file size. Complete. |
+| 0. Scaffold | C++23/CMake app, core library, GPL text and CTest | Clean checkout builds; app reports selected file size. Complete. |
 | 1. Probe and read-only views | Bounded readers and revision descriptors for 1.0–1.3 | Independent fixtures decode; unrelated BLP, truncation and surplus never cause unchecked reads. |
 | 2. Lossless 1.2/1.3 document | Header/layers/objects, transactions, Save/Save As, undo and external-change safety | Untouched round trip is identical; one-field/cell edits touch only named ranges; 1.0/1.1 remain read-only. |
 | 3. Canvas and assets | Schematic canvas, manual asset directory, layers, selection, zoom, minimap and statistics | Asymmetric reference scene proves transforms/order; missing assets remain usable. |
@@ -259,6 +259,16 @@ After seeing the separate text-world window (slice M) the owner required that th
 
 Unchanged: no conversion, import, export or paste between text and `.blp` worlds in either direction, including through the clipboard, stamps and merges; the in-memory layout is never written to disk; time scaling and the type-54 override stay runtime interpretation and are not written back; `mobile-eggbert` is read-only evidence and nothing is copied from it. The Campaign Overview followed once the port's door rule was read and found to be the second game's, and campaign packs of text worlds (game key `mobile-eggbert`) after it; a pack never mixes text and `.blp` worlds.
 
+### Migration from Qt to cna-ui (owner's instruction, 2026-12-21)
+
+The desktop environment of the editor is cna-ui instead of Qt. The editor keeps every function, menu, window, layout, key and command; only the look may differ a little. It must not become a reduced version. The owner's decisions:
+
+- Qt is removed completely, also from the command line, drawing, exports, settings, recovery, packs, translations and tests. Standard C++ and small helpers of the project (`src/base`, `src/ui`) take its place.
+- The editor has its own translated file and folder dialog and translates the standard buttons itself.
+- Settings, recent files, recovery copies, snapshots, stamps and deploy backups stay where and as they were, so that both versions read them. Only the arrangement of the docks starts from its default.
+- Linux is verified. The code stays portable; Windows and macOS count as unverified until somebody builds and tries them.
+- cna-ui and CNA are used as they are and are never built or changed from this repository. The editor links a finished build (`cmake/CnaUi.cmake`).
+
 ## Research references and licensing
 
 The cancelled GPL-3.0-only `/rv/data/archive/trash/2026/eggbert-generator.bundle` may be audited at pinned commit `069c409611eb779e9066e8d492faed4550dac9a8` for format observations and known failure modes. Do not transplant its code, tests or assets. Relevant material includes its SB1/SB2 BLP format notes, world reader tests, provenance, decisions and level-design audit.
@@ -271,10 +281,10 @@ Game data for local compatibility research may already be available on the devel
 
 In an isolated/cloud development environment such as Claude Code Cloud, an authorized user or agent may obtain the required research copy from the user-designated [Open Eggbert drive index](https://drive.openeggbert.com/Blupi/Games/Speedy_Blupi_%28Windows%29/). Download only the edition needed for the current verification task into a temporary or external cache outside the repository. Record the exact source URL, retrieval date, byte size and a cryptographic checksum in local test notes. Do not silently fall back between Blupi/Eggbert, game 1/game 2, demo/retail or regional editions.
 
-Use `docs/claude-code-cloud.md` for the hosted Ubuntu/Qt setup, network allowlist, build commands and safe optional-data procedure. `CLAUDE.md` is the fresh-session entry point; it does not replace this plan or `AGENTS.md`.
+Use `docs/claude-code-cloud.md` for the hosted Ubuntu setup, network allowlist, build commands and safe optional-data procedure. `CLAUDE.md` is the fresh-session entry point; it does not replace this plan or `AGENTS.md`.
 
 Treat downloaded archives and extracted contents as untrusted input. Use bounded extraction into a fresh temporary directory; reject absolute paths, parent traversal, links/special files, case-folded collisions and excessive expanded size. Keep the extracted tree read-only during inspection and never execute downloaded binaries as part of ordinary unit tests. Network absence or inaccessible data must skip opt-in compatibility tests with a clear reason, not fail the asset-free build.
 
 Availability at that location does not by itself establish redistribution rights. Never commit, upload, cache in CI artifacts, package or redistribute the archives, executables, retail worlds, sprites, audio or derived exact-render screenshots. The application itself does not download game data in 1.0; end users manually choose a directory they are authorized to use. Synthetic fixtures and generated atlases remain the only required test inputs.
 
-Release under GPL-3.0-only with exact license text, corresponding source and reproducible build instructions. Inventory Qt libraries/plugins, fonts and other dependencies and include applicable notices. Resolve retail artwork only from a user-provided directory. Do not distribute game executables, retail assets, sample retail worlds or screenshots without separately verified permission.
+Release under GPL-3.0-only with exact license text, corresponding source and reproducible build instructions. Inventory cna-ui, CNA, SDL, fonts and other dependencies and include applicable notices. Resolve retail artwork only from a user-provided directory. Do not distribute game executables, retail assets, sample retail worlds or screenshots without separately verified permission.

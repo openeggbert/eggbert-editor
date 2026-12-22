@@ -120,9 +120,7 @@ int main() {
     // It is saved like any other edit.
     CHECK(window.saveTab(tab));
     {
-        QFile file(path);
-        CHECK(file.open(QIODevice::ReadOnly));
-        CHECK(file.readAll() == raw(expected));
+        CHECK(files::read(path) == raw(expected));
     }
 
     // The bytes after the world: named in the question.
@@ -294,6 +292,5 @@ int main() {
     CHECK(!action->isVisible());
     CHECK(!label->isVisible());
     CHECK(!settings::flag("experimental/enabled", false));
-    QSettings().clear();
     return test::finish("experimental_ui");
 }

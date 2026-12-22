@@ -13,6 +13,7 @@
 #include "desk.hpp"
 
 using namespace eggbert;
+using namespace eggbert::test;
 
 namespace {
 
@@ -40,14 +41,15 @@ void writeAll(const std::string &path, const std::string &bytes) {
     CHECK(files::write(path, bytes));
 }
 
-std::string text(const TextWorldEditor *editor) {
+std::string textOf(const TextWorldEditor *editor) {
     return editor->document().text();
 }
 
 } // namespace
 
 int main() {
-    Desk desk("text-world-editor-test");    const TemporaryDirectory dir;
+    Desk desk("text-world-editor-test");
+    const TemporaryDirectory dir;
     const auto original = fixture();
     const auto path = dir.filePath("world011.txt");
     writeAll(path, original);
@@ -62,9 +64,9 @@ int main() {
     editor->showError = [&](const std::string &message) { editorErrors << message; };
     CHECK(editor->isVisible());
     CHECK(editor->windowTitle().starts_with("world011.txt - "));
-    CHECK(text(editor) == original);
+    CHECK(textOf(editor) == original);
     CHECK(!editor->saveButton()->isEnabled() && !editor->undoButton()->isEnabled());
-    CHECK_EQ(editor->objectTable()->rowCount(), 2);
+    CHECK_EQ(editor->objectTable()->topLevelItemCount(), 2);
     CHECK_EQ(editor->problemList()->count(), 3); // the short record lacks three fields
     CHECK(!window.openTextWorld(dir.filePath("missing.txt")));
     CHECK(errors.size() == 1 && errors[0].contains("cannot be read"));
@@ -72,7 +74,7 @@ int main() {
     // Painting a Decor cell writes one number into one entry.
     editor->valueSpin()->setValue(40);
     CHECK(editor->paintCell(3, 4));
-    CHECK_EQ(text(editor).size(), original.size() + 2);
+    CHECK_EQ(textOf(editor).size(), original.size() + 2);
     CHECK_EQ(*editor->document().world().tile(SectionKind::foreground, 3, 4), 40);
     CHECK(editor->windowTitle().contains("*"));
     CHECK(editor->saveButton()->isEnabled() && editor->undoButton()->isEnabled());
@@ -85,12 +87,12 @@ int main() {
     CHECK_EQ(*editor->document().world().tile(SectionKind::foreground, 9, 9), -1);
     // Picking takes a cell's number without changing the file.
     editor->layerCombo()->setCurrentIndex(0);
-    const auto beforePick = text(editor);
+    const auto beforePick = textOf(editor);
     editor->pickCell(3, 4);
     CHECK_EQ(editor->valueSpin()->value(), 40);
     editor->pickCell(50, 50);
     CHECK_EQ(editor->valueSpin()->value(), -1);
-    CHECK(text(editor) == beforePick);
+    CHECK(textOf(editor) == beforePick);
     // -1 empties the cell again.
     CHECK(editor->paintCell(3, 4));
     CHECK_EQ(*editor->document().world().tile(SectionKind::foreground, 3, 4), -1);
@@ -103,31 +105,31 @@ int main() {
 
     // The object table: a number, one half of a point, and what is refused.
     auto *table = editor->objectTable();
-    CHECK_EQ(table->item(0, 0)->text(), std::string("5"));
-    table->item(0, 10)->setText("8"); // icon
+    CHECK_EQ(table->topLevelItem(0)->text(0), std::string("5"));
+    table->enterText(table->topLevelItem(0), 10, "8"); // icon
     CHECK_EQ(*editor->document().world().objectValue(0, "icon"), 8);
-    table->item(0, 7)->setText("400"); // posEnd x
+    table->enterText(table->topLevelItem(0), 7, "400"); // posEnd x
     CHECK(*editor->document().world().objectPoint(0, "posEnd") == (Point{400, 196}));
-    const auto beforeBad = text(editor);
-    table->item(0, 0)->setText("not a number");
-    CHECK(text(editor) == beforeBad);
-    CHECK_EQ(table->item(0, 0)->text(), std::string("5")); // the stored number is shown again
+    const auto beforeBad = textOf(editor);
+    table->enterText(table->topLevelItem(0), 0, "not a number");
+    CHECK(textOf(editor) == beforeBad);
+    CHECK_EQ(table->topLevelItem(0)->text(0), std::string("5")); // the stored number is shown again
     // A field the file does not have is not editable.
-    CHECK(table->item(1, 1)->text().empty());
-    CHECK((table->item(1, 1)->flags() & Qt::ItemIsEditable) == 0);
-    CHECK((table->item(1, 0)->flags() & Qt::ItemIsEditable) != 0);
+    CHECK(table->topLevelItem(1)->text(1).empty());
+    CHECK(!table->topLevelItem(1)->isEditable(1));
+    CHECK(table->topLevelItem(1)->isEditable(0));
 
     // Undo all the way restores the file's text; redo brings the edits back.
-    const auto edited = text(editor);
+    const auto edited = textOf(editor);
     while (editor->undoButton()->isEnabled()) {
         editor->undoButton()->click();
     }
-    CHECK(text(editor) == original);
+    CHECK(textOf(editor) == original);
     CHECK(!editor->windowTitle().contains("*"));
     while (editor->redoButton()->isEnabled()) {
         editor->redoButton()->click();
     }
-    CHECK(text(editor) == edited);
+    CHECK(textOf(editor) == edited);
 
     // Saving writes exactly the text; nothing else appears in the folder.
     CHECK(readAll(path) == original); // nothing was written so far
@@ -149,7 +151,7 @@ int main() {
     // Save As keeps the user's version under another name.
     const auto otherPath = dir.filePath("copy.txt");
     CHECK(editor->saveAs(otherPath));
-    CHECK(readAll(otherPath) == text(editor));
+    CHECK(readAll(otherPath) == textOf(editor));
     CHECK(readAll(path) == foreign);
     CHECK(editor->path() == otherPath);
     CHECK(editor->saveAs(dir.filePath("no/such/dir/x.txt")) == false);
@@ -158,52 +160,52 @@ int main() {
     // Whole object lines: Add, Duplicate and Remove are each one undo step
     // and act on the table's current row.
     {
-        const auto before = text(editor);
+        const auto before = textOf(editor);
         auto *objectTable = editor->objectTable();
-        const auto rows = objectTable->rowCount();
-        objectTable->setCurrentCell(-1, -1);
+        const auto rows = objectTable->topLevelItemCount();
+        objectTable->setCurrentItem(nullptr);
         CHECK(editor->addObjectButton()->isEnabled());
         CHECK(!editor->duplicateObjectButton()->isEnabled());
         CHECK(!editor->removeObjectButton()->isEnabled());
         CHECK(!editor->duplicateSelectedObject() && !editor->removeSelectedObject());
-        CHECK(text(editor) == before);
+        CHECK(textOf(editor) == before);
 
         editor->addObjectButton()->click();
-        CHECK_EQ(objectTable->rowCount(), rows + 1);
+        CHECK_EQ(objectTable->topLevelItemCount(), rows + 1);
         CHECK_EQ(objectTable->currentRow(), rows);
-        CHECK_EQ(objectTable->item(rows, 0)->text(), std::string("1")); // its type
+        CHECK_EQ(objectTable->topLevelItem(rows)->text(0), std::string("1")); // its type
         CHECK(editor->statusLabel()->text().contains("added with type 1"));
-        CHECK(text(editor).size() > before.size());
-        CHECK(text(editor).starts_with(text::left(before, before.size() - 1)));
+        CHECK(textOf(editor).size() > before.size());
+        CHECK(textOf(editor).starts_with(text::left(before, before.size() - 1)));
         CHECK(editor->duplicateObjectButton()->isEnabled());
         CHECK(editor->removeObjectButton()->isEnabled());
-        const auto withNew = text(editor);
+        const auto withNew = textOf(editor);
 
-        objectTable->setCurrentCell(0, 0);
+        objectTable->setCurrentItem(objectTable->topLevelItem(0));
         editor->duplicateObjectButton()->click();
-        CHECK_EQ(objectTable->rowCount(), rows + 2);
+        CHECK_EQ(objectTable->topLevelItemCount(), rows + 2);
         CHECK_EQ(objectTable->currentRow(), 1);
         for (int column = 0; column < objectTable->columnCount(); ++column) {
-            CHECK(objectTable->item(1, column)->text() == objectTable->item(0, column)->text());
+            CHECK(objectTable->topLevelItem(1)->text(column) == objectTable->topLevelItem(0)->text(column));
         }
         CHECK(editor->statusLabel()->text().contains("Object 1 copied as object 2"));
 
         editor->removeObjectButton()->click();
-        CHECK_EQ(objectTable->rowCount(), rows + 1);
-        CHECK(text(editor) == withNew);
+        CHECK_EQ(objectTable->topLevelItemCount(), rows + 1);
+        CHECK(textOf(editor) == withNew);
         CHECK(editor->statusLabel()->text().contains("Object 2 removed"));
         // Three steps back: the exact text from before.
         editor->undoButton()->click();
         editor->undoButton()->click();
         editor->undoButton()->click();
-        CHECK(text(editor) == before);
-        CHECK_EQ(objectTable->rowCount(), rows);
+        CHECK(textOf(editor) == before);
+        CHECK_EQ(objectTable->topLevelItemCount(), rows);
     }
 
     // Shapes and a selection: each written as one undo step into the chosen
     // block, by method and by dragging on the map.
     {
-        const auto before = text(editor);
+        const auto before = textOf(editor);
         const auto &world = editor->document().world();
         editor->layerCombo()->setCurrentIndex(0);
         editor->valueSpin()->setValue(77);
@@ -224,7 +226,7 @@ int main() {
         }
         editor->undoButton()->click();
         editor->undoButton()->click();
-        CHECK(text(editor) == before);
+        CHECK(textOf(editor) == before);
 
         // The selection and Fill Selection.
         CHECK(!editor->selection().has_value());
@@ -238,12 +240,12 @@ int main() {
         CHECK_EQ(*world.tile(SectionKind::foreground, 41, 41), -1);
         editor->valueSpin()->setValue(-1); // filling with -1 empties
         CHECK(editor->fillSelection());
-        CHECK(text(editor) == before);
+        CHECK(textOf(editor) == before);
         editor->setSelection(std::nullopt);
         CHECK(!editor->fillSelectionButton()->isEnabled());
         editor->undoButton()->click();
         editor->undoButton()->click();
-        CHECK(text(editor) == before);
+        CHECK(textOf(editor) == before);
         editor->layerCombo()->setCurrentIndex(0);
         editor->valueSpin()->setValue(77);
 
@@ -256,12 +258,12 @@ int main() {
         desk.mousePress(canvas, at(50, 50));
         desk.mouseMove(canvas, at(53, 50));
         CHECK_EQ(canvas->preview().size(), std::size_t{4});
-        CHECK(text(editor) == before); // nothing written yet
+        CHECK(textOf(editor) == before); // nothing written yet
         desk.mouseRelease(canvas, at(53, 50));
         CHECK(canvas->preview().empty());
         CHECK_EQ(*world.tile(SectionKind::foreground, 52, 50), 77);
         editor->undoButton()->click();
-        CHECK(text(editor) == before); // the whole line is one step
+        CHECK(textOf(editor) == before); // the whole line is one step
         editor->setTool(TextTool::rectangle);
         desk.mousePress(canvas, at(50, 50));
         desk.mouseMove(canvas, at(51, 52));
@@ -269,13 +271,13 @@ int main() {
         desk.mouseRelease(canvas, at(51, 52));
         CHECK_EQ(*world.tile(SectionKind::foreground, 51, 52), 77);
         editor->undoButton()->click();
-        CHECK(text(editor) == before);
+        CHECK(textOf(editor) == before);
         editor->setTool(TextTool::select);
         desk.mousePress(canvas, at(60, 60));
         desk.mouseMove(canvas, at(58, 61));
         desk.mouseRelease(canvas, at(58, 61));
         CHECK(editor->selection() == std::optional(CellRect{{58, 60}, {60, 61}}));
-        CHECK(text(editor) == before); // selecting writes nothing
+        CHECK(textOf(editor) == before); // selecting writes nothing
         // Paint still follows the pointer, without gaps on a fast drag.
         editor->setTool(TextTool::paint);
         desk.mousePress(canvas, at(70, 10));
@@ -284,10 +286,10 @@ int main() {
         for (std::size_t x = 70; x <= 74; ++x) {
             CHECK_EQ(*world.tile(SectionKind::foreground, x, 10), 77);
         }
-        while (text(editor) != before && editor->undoButton()->isEnabled()) {
+        while (textOf(editor) != before && editor->undoButton()->isEnabled()) {
             editor->undoButton()->click();
         }
-        CHECK(text(editor) == before);
+        CHECK(textOf(editor) == before);
         editor->setSelection(std::nullopt);
     }
 
@@ -299,7 +301,8 @@ int main() {
         ++asked;
         return discard;
     };
-    CHECK(!editor->close());
+    editor->close();
+    CHECK(editor->isVisible());
     CHECK_EQ(asked, 1);
     CHECK(editor->isVisible());
     window.prompts.unsavedChanges = [](DocumentTab *) { return UnsavedChoice::discard; };
