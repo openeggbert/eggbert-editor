@@ -19,6 +19,8 @@ The editor executable contains no artwork, sound, world file, executable code or
 | FreeType | draws letters, the system's shared library | FreeType License |
 | zlib | compresses PNG files, the system's shared library | zlib license |
 | CNA (`libcna`) with sharp-runtime | native window, input, sound and graphics; shared library inside the packages | Microsoft Public License; portions derived from FNA, copyright 2009-2021 Ethan Lee and the MonoGame Team; further notices in its `THIRD_PARTY_NOTICES.md`, <https://github.com/libcna/cna> |
+| easy-gl, meta-gl | graphics, inside CNA | MIT, copyright 2026 Robert Vokac |
+| Draco, cgltf, FAudio reverb | parts of CNA that the editor does not use | Apache License 2.0, MIT, zlib license |
 | SDL 3, SDL_mixer 3 | access to the desktop, for CNA; shared libraries inside the packages | zlib license, <https://www.libsdl.org> |
 
 Portions of this software are copyright The FreeType Project (<https://www.freetype.org>). All rights reserved.

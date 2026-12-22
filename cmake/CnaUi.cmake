@@ -77,7 +77,8 @@ file(GLOB EGGBERT_SDL_LIBRARIES "${EGGBERT_SDL_DIRECTORY}/libSDL3*.so.*"
 # Their licence texts, for installing: "<name in the package>|<file>". The build
 # of cna-ui knows which checkouts it was made from.
 load_cache("${EGGBERT_CNAUI_BUILD}" READ_WITH_PREFIX EGGBERT_FROM_
-    CNAUI_CNA_ROOT CNA_SHARP_RUNTIME_ROOT CNA_EASYGL_ROOT CNAUI_HARFBUZZ_ROOT)
+    CNAUI_CNA_ROOT CNA_SHARP_RUNTIME_ROOT CNA_EASYGL_ROOT CNAUI_HARFBUZZ_ROOT
+    meta-gl_SOURCE_DIR)
 set(EGGBERT_LIBRARY_LICENCES "")
 foreach(licence IN ITEMS
         "CNA-LICENSE.txt|${EGGBERT_FROM_CNAUI_CNA_ROOT}/LICENSE"
@@ -87,6 +88,10 @@ foreach(licence IN ITEMS
         "SDL_mixer-LICENSE.txt|${EGGBERT_FROM_CNAUI_CNA_ROOT}/third_party/SDL_mixer/LICENSE.txt"
         "sharp-runtime-LICENSE.txt|${EGGBERT_FROM_CNA_SHARP_RUNTIME_ROOT}/LICENSE"
         "easy-gl-LICENSE.txt|${EGGBERT_FROM_CNA_EASYGL_ROOT}/LICENSE"
+        "meta-gl-LICENSE.txt|${EGGBERT_FROM_meta-gl_SOURCE_DIR}/LICENSE"
+        "Draco-LICENSE.txt|${EGGBERT_FROM_CNAUI_CNA_ROOT}/third_party/draco/LICENSE"
+        "cgltf-LICENSE.txt|${EGGBERT_FROM_CNAUI_CNA_ROOT}/third_party/cgltf/LICENSE"
+        "FAudio-LICENSE.txt|${EGGBERT_FROM_CNAUI_CNA_ROOT}/third_party/faudio-reverb/LICENSE"
         "HarfBuzz-COPYING.txt|${EGGBERT_FROM_CNAUI_HARFBUZZ_ROOT}/COPYING"
         "cna-ui-LICENSE.txt|${EGGBERT_CNAUI_ROOT}/LICENSE"
         "cna-ui-THIRD_PARTY_NOTICES.md|${EGGBERT_CNAUI_ROOT}/THIRD_PARTY_NOTICES.md"
