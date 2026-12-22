@@ -1,12 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "app/document_file.hpp"
 
+#include "base/files.hpp"
+
 #include "check.hpp"
 #include "fixture.hpp"
-
-#include <QDir>
-#include <QFile>
-#include <QTemporaryDir>
 
 #include <algorithm>
 
@@ -15,28 +13,30 @@ using namespace eggbert::test;
 
 namespace {
 
-QByteArray raw(const Bytes &bytes) {
-    return QByteArray(reinterpret_cast<const char *>(bytes.data()),
-                      static_cast<qsizetype>(bytes.size()));
+std::string raw(const Bytes &bytes) {
+    return stringOf(bytes);
 }
 
-void writeRaw(const QString &path, const QByteArray &bytes) {
-    QFile file(path);
-    CHECK(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
-    CHECK_EQ(file.write(bytes), bytes.size());
+void writeRaw(const std::string &path, const std::string &bytes) {
+    CHECK(files::write(path, bytes));
 }
 
-QByteArray readRaw(const QString &path) {
-    QFile file(path);
-    CHECK(file.open(QIODevice::ReadOnly));
-    return file.readAll();
+std::string readRaw(const std::string &path) {
+    return files::read(path).value_or(std::string());
+}
+
+// The files in a directory whose names begin like this.
+int filesBeside(const TemporaryDirectory &dir, const std::string &name) {
+    const auto names = files::list(dir.path(), files::Kind::files, true);
+    return static_cast<int>(std::ranges::count_if(
+        names, [&](const std::string &each) { return each.starts_with(name); }));
 }
 
 // Positions where two byte arrays of equal size differ.
-std::vector<qsizetype> diffPositions(const QByteArray &left, const QByteArray &right) {
-    std::vector<qsizetype> positions;
+std::vector<std::size_t> diffPositions(const std::string &left, const std::string &right) {
+    std::vector<std::size_t> positions;
     CHECK_EQ(left.size(), right.size());
-    for (qsizetype index = 0; index < std::min(left.size(), right.size()); ++index) {
+    for (std::size_t index = 0; index < std::min(left.size(), right.size()); ++index) {
         if (left[index] != right[index]) {
             positions.push_back(index);
         }
@@ -50,7 +50,7 @@ bool setCell(DocumentFile &file, std::size_t x, std::size_t y, std::int16_t valu
     return file.document().apply(builder.build("Set cell")).has_value();
 }
 
-void checkLoad(const QTemporaryDir &dir) {
+void checkLoad(const TemporaryDirectory &dir) {
     const auto missing = DocumentFile::load(dir.filePath("missing.blp"));
     CHECK(!missing.has_value());
     CHECK(missing.error().error == LoadError::cannotOpen);
@@ -65,22 +65,22 @@ void checkLoad(const QTemporaryDir &dir) {
     CHECK(empty.value()->diskState() == DiskState::unchanged);
 }
 
-void checkUntouchedRoundTrip(const QTemporaryDir &dir) {
+void checkUntouchedRoundTrip(const TemporaryDirectory &dir) {
     for (const auto &layout : fxRevisions) {
         const auto input = raw(patternedWorld(layout, 17));
-        const auto path = dir.filePath(QString("untouched-%1.blp").arg(layout.minor));
+        const auto path = dir.filePath(Phrase("untouched-%1.blp").arg(layout.minor));
         writeRaw(path, input);
         auto loaded = DocumentFile::load(path);
         CHECK(loaded.has_value());
         auto &file = *loaded.value();
-        CHECK(toByteArray(file.document().originalBytes()) == input);
+        CHECK(stringOf(file.document().originalBytes()) == input);
         CHECK(file.diskState() == DiskState::unchanged);
 
         // Save in place and Save As both produce identical bytes, also for
         // the read-only revisions 1.0 and 1.1.
         CHECK(file.save().ok());
         CHECK(readRaw(path) == input);
-        const auto copy = dir.filePath(QString("copy-%1.blp").arg(layout.minor));
+        const auto copy = dir.filePath(Phrase("copy-%1.blp").arg(layout.minor));
         CHECK(file.saveAs(copy, false).ok());
         CHECK(readRaw(copy) == input);
         CHECK(readRaw(path) == input);
@@ -89,7 +89,7 @@ void checkUntouchedRoundTrip(const QTemporaryDir &dir) {
     }
 }
 
-void checkEditSaveReopen(const QTemporaryDir &dir) {
+void checkEditSaveReopen(const TemporaryDirectory &dir) {
     const auto input = raw(patternedWorld(fxRevision13, 5));
     const auto path = dir.filePath("edit.blp");
     writeRaw(path, input);
@@ -105,14 +105,14 @@ void checkEditSaveReopen(const QTemporaryDir &dir) {
     const auto saved = readRaw(path);
     const auto positions = diffPositions(saved, input);
     CHECK(!positions.empty());
-    CHECK(std::ranges::all_of(positions, [](qsizetype position) {
+    CHECK(std::ranges::all_of(positions, [](std::size_t position) {
         return position >= 1608 && position < 1610; // 868 + 200*3 + 2*70
     }));
 
     // Reopen: the edit is there, the document is clean and writable.
     auto reopened = DocumentFile::load(path);
     CHECK_EQ(*reopened.value()->document().view().foreground()->cell(3, 70), std::int16_t{4321});
-    CHECK(toByteArray(reopened.value()->document().currentBytes()) == saved);
+    CHECK(stringOf(reopened.value()->document().currentBytes()) == saved);
 
     // Repeated save without changes rewrites the same bytes.
     CHECK(file.save().ok());
@@ -131,11 +131,10 @@ void checkEditSaveReopen(const QTemporaryDir &dir) {
     CHECK(readRaw(path) == saved);
 
     // No temporary files are left next to the document.
-    const auto entries = QDir(dir.path()).entryList({"edit.blp*"}, QDir::Files | QDir::Hidden);
-    CHECK_EQ(entries.size(), qsizetype{1});
+    CHECK_EQ(filesBeside(dir, "edit.blp"), 1);
 }
 
-void checkConflicts(const QTemporaryDir &dir) {
+void checkConflicts(const TemporaryDirectory &dir) {
     const auto input = raw(patternedWorld(fxRevision12));
     const auto path = dir.filePath("conflict.blp");
 
@@ -152,7 +151,7 @@ void checkConflicts(const QTemporaryDir &dir) {
         const auto result = file.save();
         CHECK(result.error == SaveError::conflict);
         CHECK(result.diskState == DiskState::modified);
-        CHECK(!result.detail.isEmpty());
+        CHECK(!result.detail.empty());
         CHECK(readRaw(path) == external); // the foreign bytes are untouched
         CHECK(file.document().isModified());
         // Save As elsewhere remains possible and does not touch the conflict.
@@ -171,9 +170,9 @@ void checkConflicts(const QTemporaryDir &dir) {
         CHECK(setCell(file, 2, 2, 8));
         auto external = input;
         if (delta < 0) {
-            external.chop(1);
+            external.pop_back();
         } else {
-            external.append('x');
+            external.push_back('x');
         }
         writeRaw(path, external);
         CHECK(file.save().error == SaveError::conflict);
@@ -186,12 +185,12 @@ void checkConflicts(const QTemporaryDir &dir) {
         auto loaded = DocumentFile::load(path);
         auto &file = *loaded.value();
         CHECK(setCell(file, 3, 3, 7));
-        CHECK(QFile::remove(path));
+        CHECK(files::remove(path));
         CHECK(file.diskState() == DiskState::missing);
         const auto result = file.save();
         CHECK(result.error == SaveError::conflict);
         CHECK(result.diskState == DiskState::missing);
-        CHECK(!QFile::exists(path)); // not silently recreated
+        CHECK(!files::exists(path)); // not silently recreated
         CHECK(file.document().isModified());
     }
     // Replaced by a directory: unreadable, still a conflict.
@@ -200,22 +199,22 @@ void checkConflicts(const QTemporaryDir &dir) {
         auto loaded = DocumentFile::load(path);
         auto &file = *loaded.value();
         CHECK(setCell(file, 4, 4, 6));
-        CHECK(QFile::remove(path));
-        CHECK(QDir().mkdir(path));
+        CHECK(files::remove(path));
+        CHECK(files::createDirectories(path));
         CHECK(file.save().error == SaveError::conflict);
         CHECK(file.document().isModified());
-        CHECK(QDir().rmdir(path));
+        CHECK(files::removeTree(path));
     }
 }
 
-void checkFailures(const QTemporaryDir &dir) {
+void checkFailures(const TemporaryDirectory &dir) {
     const auto input = raw(patternedWorld(fxRevision13));
     const auto path = dir.filePath("failure.blp");
     writeRaw(path, input);
     auto loaded = DocumentFile::load(path);
     auto &file = *loaded.value();
     CHECK(setCell(file, 9, 9, 99));
-    const auto edited = toByteArray(file.document().currentBytes());
+    const auto edited = stringOf(file.document().currentBytes());
 
     // Injected failure after the temporary file is complete and before the
     // atomic replacement.
@@ -231,14 +230,13 @@ void checkFailures(const QTemporaryDir &dir) {
     CHECK(aborted.error == SaveError::abortedBeforeCommit);
     CHECK(readRaw(path) == input);
     CHECK(file.document().isModified());
-    CHECK(toByteArray(file.document().currentBytes()) == edited);
-    CHECK_EQ(QDir(dir.path()).entryList({"failure.blp*"}, QDir::Files | QDir::Hidden).size(),
-             qsizetype{1});
+    CHECK(stringOf(file.document().currentBytes()) == edited);
+    CHECK_EQ(filesBeside(dir, "failure.blp"), 1);
 
     // Save As with the same injected failure creates nothing.
     const auto other = dir.filePath("failure-copy.blp");
     CHECK(file.saveAs(other, false, failing).error == SaveError::abortedBeforeCommit);
-    CHECK(!QFile::exists(other));
+    CHECK(!files::exists(other));
     CHECK_EQ(file.path(), path);
 
     // Unwritable destinations: the parent is a regular file, or missing.
@@ -246,7 +244,7 @@ void checkFailures(const QTemporaryDir &dir) {
     const auto underFile = path + "/child.blp";
     const auto openFailure = file.saveAs(underFile, false);
     CHECK(openFailure.error == SaveError::openFailed);
-    CHECK(!openFailure.detail.isEmpty());
+    CHECK(!openFailure.detail.empty());
     CHECK(file.saveAs(dir.filePath("no-such-dir/x.blp"), false).error == SaveError::openFailed);
     CHECK(readRaw(path) == input);
     CHECK(file.document().isModified());
@@ -256,7 +254,7 @@ void checkFailures(const QTemporaryDir &dir) {
     const auto existing = dir.filePath("existing.blp");
     writeRaw(existing, "keep me");
     CHECK(file.saveAs(existing, false).error == SaveError::destinationExists);
-    CHECK(readRaw(existing) == QByteArray("keep me"));
+    CHECK(readRaw(existing) == std::string("keep me"));
     CHECK(file.document().isModified());
     CHECK(file.saveAs(existing, true).ok());
     CHECK(readRaw(existing) == edited);
@@ -269,19 +267,19 @@ void checkFailures(const QTemporaryDir &dir) {
     SaveHooks passing;
     passing.beforeCommit = [] { return true; };
     CHECK(file.save(passing).ok());
-    CHECK(readRaw(existing) == toByteArray(file.document().currentBytes()));
+    CHECK(readRaw(existing) == stringOf(file.document().currentBytes()));
 
     // Save As onto the document's own path is an ordinary, conflict-checked save.
     CHECK(setCell(file, 9, 9, 101));
     writeRaw(existing, "changed elsewhere");
     CHECK(file.saveAs(existing, true).error == SaveError::conflict);
-    CHECK(readRaw(existing) == QByteArray("changed elsewhere"));
+    CHECK(readRaw(existing) == std::string("changed elsewhere"));
 }
 
 } // namespace
 
 int main() {
-    QTemporaryDir dir;
+    const TemporaryDirectory dir;
     CHECK(dir.isValid());
     checkLoad(dir);
     checkUntouchedRoundTrip(dir);

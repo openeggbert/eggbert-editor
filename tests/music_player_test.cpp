@@ -5,30 +5,24 @@
 
 #include "app/music_player.hpp"
 
+#include "base/files.hpp"
+
 #include "check.hpp"
+#include "desk.hpp"
 #include "fixture.hpp"
 #include "generated_game.hpp"
-
-#include <QCoreApplication>
-#include <QSettings>
-#include <QStandardPaths>
-#include <QTemporaryDir>
-#include <QTest>
 
 using namespace eggbert;
 using namespace eggbert::test;
 
-int main(int argc, char **argv) {
-    QStandardPaths::setTestModeEnabled(true);
-    QCoreApplication app(argc, argv);
-    QCoreApplication::setOrganizationName("eggbert-editor-tests");
-    QCoreApplication::setApplicationName("music-player-test");
-    QSettings().clear();
+int main() {
+    Desk desk("music-player");
 
-    QTemporaryDir dir;
+
+    const TemporaryDirectory dir;
     Game game;
     game.root = dir.filePath("game");
-    QDir().mkpath(game.root);
+    files::createDirectories(game.root);
     addMusic(game);
     const auto midi = game.root + "/SOUND/MUSIC000.BLP";
     const auto notMidi = game.root + "/SOUND/MUSIC001.BLP";
@@ -38,21 +32,21 @@ int main(int argc, char **argv) {
     {
         const auto backend = MusicPlayer::backendFromCommand("  myplayer -q \"two words\" %f ");
         CHECK(backend.has_value());
-        CHECK_EQ(backend->program, QString("myplayer"));
-        CHECK((backend->arguments == QStringList{"-q", "two words", "%f"}));
+        CHECK_EQ(backend->program, std::string("myplayer"));
+        CHECK((backend->arguments == StringList{"-q", "two words", "%f"}));
         // Without a place for the file it goes last.
-        CHECK((MusicPlayer::backendFromCommand("p -x")->arguments == QStringList{"-x", "%f"}));
+        CHECK((MusicPlayer::backendFromCommand("p -x")->arguments == StringList{"-x", "%f"}));
         CHECK(!MusicPlayer::backendFromCommand("   ").has_value());
         // The user's command takes precedence over anything installed.
-        QSettings().setValue("music/command", "/bin/echo %f");
+        settings::setText("music/command", "/bin/echo %f");
         CHECK(MusicPlayer::detectBackend().has_value());
-        CHECK_EQ(MusicPlayer::detectBackend()->program, QString("/bin/echo"));
-        QSettings().remove("music/command");
+        CHECK_EQ(MusicPlayer::detectBackend()->program, std::string("/bin/echo"));
+        settings::remove("music/command");
     }
 
     MusicPlayer player;
     int changes = 0;
-    QObject::connect(&player, &MusicPlayer::stateChanged, [&] { ++changes; });
+    player.stateChanged.connect([&] { ++changes; });
 
     // No player at all.
     player.setBackend(std::nullopt);
@@ -71,13 +65,11 @@ int main(int argc, char **argv) {
     CHECK(player.isPlaying());
     CHECK_EQ(player.playingNumber(), 1);
     CHECK(player.statusText().contains("Playing music 1 with Stand-in"));
-    CHECK(QTest::qWaitFor([&] { return QFile::exists(log); }, 3000));
-    QFile played(log);
-    CHECK(played.open(QIODevice::ReadOnly));
-    const auto playedPath = QString::fromLocal8Bit(played.readAll()).trimmed();
-    CHECK(playedPath.endsWith(".mid"));
-    CHECK(QFileInfo(playedPath) != QFileInfo(midi));
-    CHECK(QFile::exists(playedPath));
+    CHECK(desk.waitFor([&] { return files::exists(log); }, 3000));
+    const auto playedPath = text::trimmed(files::read(log).value_or(std::string()));
+    CHECK(playedPath.ends_with(".mid"));
+    CHECK(!files::same(playedPath, midi));
+    CHECK(files::exists(playedPath));
 
     // Starting another one stops the first; stopping ends it.
     CHECK(player.play(midi, 3));
@@ -85,20 +77,17 @@ int main(int argc, char **argv) {
     player.stop();
     CHECK(!player.isPlaying());
     CHECK_EQ(player.playingNumber(), 0);
-    CHECK(!QFile::exists(playedPath)); // the temporary copy is gone
+    CHECK(!files::exists(playedPath)); // the temporary copy is gone
     CHECK(changes > 0);
 
     // Without a MIDI player the editor renders the music itself: the player
     // then receives a WAV file made by the editor's own synthesizer.
     {
-        const QByteArray tune("MThd\0\0\0\x06\0\0\0\x01\x01\xE0MTrk\0\0\0\x0D"
+        const std::string tune("MThd\0\0\0\x06\0\0\0\x01\x01\xE0MTrk\0\0\0\x0D"
                               "\0\x90\x3C\x50\x83\x60\x80\x3C\0\0\xFF\x2F\0",
                               35);
         const auto tunePath = dir.filePath("tune.blp");
-        QFile tuneFile(tunePath);
-        CHECK(tuneFile.open(QIODevice::WriteOnly));
-        tuneFile.write(tune);
-        tuneFile.close();
+        CHECK(files::write(tunePath, tune));
         CHECK(MusicPlayer::durationSeconds(tunePath) == 1); // half a second, rounded
         CHECK(!MusicPlayer::durationSeconds(notMidi).has_value());
         CHECK(!MusicPlayer::durationSeconds(dir.filePath("missing.blp")).has_value());
@@ -109,35 +98,20 @@ int main(int argc, char **argv) {
         player.setBackend(own);
         CHECK(player.play(tunePath, 2));
         CHECK(player.isPlaying());
-        CHECK(QTest::qWaitFor([&] { return QFile::exists(waveLog); }, 3000));
-        QString wavePath;
-        {
-            QFile logged(waveLog);
-            CHECK(logged.open(QIODevice::ReadOnly));
-            wavePath = QString::fromLocal8Bit(logged.readAll()).trimmed();
-        }
-        CHECK(wavePath.endsWith(".wav"));
-        QByteArray sound;
-        {
-            // Read and closed again before the player is stopped: an open
-            // file cannot be removed on Windows.
-            QFile wave(wavePath);
-            CHECK(wave.open(QIODevice::ReadOnly));
-            sound = wave.readAll();
-        }
-        CHECK(sound.startsWith("RIFF") && sound.mid(8, 4) == "WAVE");
+        CHECK(desk.waitFor([&] { return files::exists(waveLog); }, 3000));
+        const auto wavePath = text::trimmed(files::read(waveLog).value_or(std::string()));
+        CHECK(wavePath.ends_with(".wav"));
+        const auto sound = files::read(wavePath).value_or(std::string());
+        CHECK(sound.starts_with("RIFF") && sound.substr(8, 4) == "WAVE");
         // Half a second of note and the tail, 22,050 samples a second.
         CHECK(sound.size() > 44 + 2 * 22'050 / 2);
-        CHECK(sound.mid(44).count('\0') < sound.size() - 44);
+        CHECK(std::ranges::any_of(sound.substr(44), [](char each) { return each != '\0'; }));
         player.stop();
         CHECK(!player.isPlaying());
-        CHECK(!QFile::exists(wavePath));
+        CHECK(!files::exists(wavePath));
         // A file that begins like MIDI but is damaged is refused with the reason.
         const auto brokenPath = dir.filePath("broken.blp");
-        QFile broken(brokenPath);
-        CHECK(broken.open(QIODevice::WriteOnly));
-        broken.write(tune.left(30));
-        broken.close();
+        CHECK(files::write(brokenPath, tune.substr(0, 30)));
         CHECK(!player.play(brokenPath, 5));
         CHECK(player.lastError().contains("Music 5 cannot be played"));
         player.setBackend(
@@ -149,13 +123,13 @@ int main(int argc, char **argv) {
     CHECK(player.lastError().contains("not a MIDI file"));
     CHECK(!player.play(game.root + "/SOUND/MUSIC009.BLP", 10));
     CHECK(player.lastError().contains("not found"));
-    CHECK(!player.play(QString(), 4));
+    CHECK(!player.play(std::string(), 4));
     CHECK(!player.isPlaying());
 
     // A player that fails at once reports what it said.
     player.setBackend(MusicPlayer::Backend{EGGBERT_STANDIN_PLAYER, {"--fail", "%f"}, "Broken"});
     CHECK(player.play(midi, 1));
-    CHECK(QTest::qWaitFor([&] { return !player.isPlaying(); }, 3000));
+    CHECK(desk.waitFor([&] { return !player.isPlaying(); }, 3000));
     CHECK(player.statusText().contains("Broken stopped with an error"));
     CHECK(player.statusText().contains("no sound set"));
 

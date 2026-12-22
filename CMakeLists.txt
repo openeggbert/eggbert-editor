@@ -309,19 +309,19 @@ include(CPack)
 
 include(CTest)
 if(BUILD_TESTING)
-    # Headless core tests: no Qt, no game assets.
+    # Tests of the core: neither windows nor game assets.
     foreach(name layout le_reader world_probe world_view world_document world_stats offset_map tile_tools metadata object_ops hex_model doctor adaptive animation atlas_table editor_groups revision_convert new_world encyclopedia expert_edit custom_border game_convert installation campaign campaign_doors campaign_plan reachability stamp text_world text_world_document text_world_image merge scenario demo_recording view_transform)
         add_executable(${name}-test tests/${name}_test.cpp)
         target_link_libraries(${name}-test PRIVATE eggbert_world)
         add_test(NAME ${name} COMMAND ${name}-test)
     endforeach()
 
-    # Application tests run without a display.
+    # Tests of the application need no display: windows are only worked in
+    # memory (src/ui/headless.hpp).
     foreach(name midi_synth probe_report document_file recovery_store deploy_store inflate campaign_pack cli world_renderer png_export game_assets main_window docks tools metadata_ui objects_ui inspector doctor_ui adaptive_ui workspace artwork_ui palette music_player animation_ui interface_ui recovery_ui convert_ui new_world_ui encyclopedia_ui experimental_ui convert_game_ui installation_ui campaign_ui stamps_ui merge_ui text_world_editor demo_viewer mobile_world_ui campaign_builder_ui translation)
         add_executable(${name}-test tests/${name}_test.cpp)
         target_link_libraries(${name}-test PRIVATE eggbert_app)
         add_test(NAME ${name} COMMAND ${name}-test)
-        set_tests_properties(${name} PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endforeach()
 
     # A stand-in MIDI player for the two tests that start one.
@@ -337,11 +337,10 @@ if(BUILD_TESTING)
     add_test(NAME cli_usage COMMAND eggbert-editor info)
     set_tests_properties(cli_usage PROPERTIES WILL_FAIL TRUE TIMEOUT 60)
     add_test(NAME smoke COMMAND eggbert-editor --smoke-test)
-    set_tests_properties(smoke PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     # Informational options must work without any display.
     add_test(NAME version COMMAND eggbert-editor --version)
     set_tests_properties(version PROPERTIES
-        ENVIRONMENT "QT_QPA_PLATFORM=xcb;DISPLAY=;WAYLAND_DISPLAY="
+        ENVIRONMENT "DISPLAY=;WAYLAND_DISPLAY="
         PASS_REGULAR_EXPRESSION "Eggbert Editor ${PROJECT_VERSION}")
     # Where an installation puts the program, relative to its prefix.
     if(APPLE)
@@ -360,7 +359,6 @@ if(BUILD_TESTING)
     # fail instead of blocking the run.
     get_property(eggbert_tests DIRECTORY PROPERTY TESTS)
     set_tests_properties(${eggbert_tests} PROPERTIES TIMEOUT 120)
-    # Gathering Qt into the installed tree takes its time where that is done.
     set_tests_properties(install_smoke PROPERTIES TIMEOUT 600)
 
     # Opt-in check against real world files kept outside the repository.
@@ -368,5 +366,5 @@ if(BUILD_TESTING)
     target_link_libraries(sample_matrix-test PRIVATE eggbert_app)
     add_test(NAME sample_matrix COMMAND sample_matrix-test)
     set_tests_properties(sample_matrix PROPERTIES
-        ENVIRONMENT "QT_QPA_PLATFORM=offscreen" SKIP_RETURN_CODE 77 TIMEOUT 600)
+        SKIP_RETURN_CODE 77 TIMEOUT 600)
 endif()

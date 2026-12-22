@@ -5,18 +5,11 @@
 
 #include "world/animation.hpp"
 
+#include "base/files.hpp"
+
 #include "check.hpp"
 #include "fixture.hpp"
 #include "generated_game.hpp"
-
-#include <QCryptographicHash>
-#include <QDir>
-#include <QDirIterator>
-#include <QFile>
-#include <QGuiApplication>
-#include <QImageReader>
-#include <QPainter>
-#include <QTemporaryDir>
 
 using namespace eggbert;
 using namespace eggbert::test;
@@ -24,24 +17,21 @@ using namespace eggbert::test;
 namespace {
 
 // Renders a window of the world at scale 1 whose top-left is a world pixel.
-QImage window(const WorldView &world, const RenderOptions &options, int worldX, int worldY,
+Picture window(const WorldView &world, const RenderOptions &options, int worldX, int worldY,
               int size = 96) {
     ViewTransform transform;
     transform.scale = 1.0;
     transform.originX = worldX;
     transform.originY = worldY;
-    QImage image(size, size, QImage::Format_ARGB32_Premultiplied);
-    image.fill(Qt::transparent);
-    QPainter painter(&image);
-    renderWorld(painter, world, transform, QRectF(0, 0, size, size), options);
-    return image;
+    return Picture::drawn(size, size, [&](auto &graphics, const Area &) {
+        renderWorld(graphics, world, transform, Area(0, 0, size, size), options);
+    });
 }
 
 } // namespace
 
-int main(int argc, char **argv) {
-    QGuiApplication app(argc, argv);
-    QTemporaryDir dir;
+int main() {
+    const TemporaryDirectory dir;
     CHECK(dir.isValid());
 
     // Profile recognition from files that exist in only one game.
@@ -50,12 +40,12 @@ int main(int argc, char **argv) {
         const auto second = makeGame(dir.filePath("second"), true);
         const auto detectedFirst = detectGameProfile(first.root);
         CHECK(detectedFirst.profile == GameProfile::speedyBlupi1);
-        CHECK(detectedFirst.evidence.join(' ').contains("demo200"));
+        CHECK(detectedFirst.evidence.join(" ").contains("demo200"));
         CHECK(detectGameProfile(second.root).profile == GameProfile::speedyBlupi2);
-        QDir().mkpath(dir.filePath("empty/data"));
+        files::createDirectories(dir.filePath("empty/data"));
         const auto neither = detectGameProfile(dir.filePath("empty"));
         CHECK(neither.profile == GameProfile::unknown);
-        CHECK(!neither.evidence.isEmpty());
+        CHECK(!neither.evidence.empty());
         write(dir.filePath("empty/data/demo200.blp"), "x");
         write(dir.filePath("empty/data/demo300.blp"), "x");
         CHECK(detectGameProfile(dir.filePath("empty")).profile == GameProfile::unknown);
@@ -69,7 +59,7 @@ int main(int argc, char **argv) {
     CHECK(assets->usable());
     CHECK(assets->profile() == GameProfile::speedyBlupi1);
     {
-        const auto report = assets->report().join('\n');
+        const auto report = assets->report().join("\n");
         CHECK(report.contains("IMAGE08"));
         CHECK(report.contains("246 sprites located in GAME.EXE"));
         CHECK(report.contains("187 sprites located in GAME.EXE"));
@@ -84,8 +74,8 @@ int main(int argc, char **argv) {
     // Sprite lookup by stored channel and icon.
     {
         const auto trimmed = assets->sprite(1, 5).value();
-        CHECK(trimmed.source == QRect(5 * 64 + 4, 6, 40, 20));
-        CHECK(trimmed.offset == QPoint(12, 34));
+        CHECK(trimmed.source == Box(5 * 64 + 4, 6, 40, 20));
+        CHECK((trimmed.offset == Pixel{12, 34}));
         CHECK(assets->sprite(1, 245).has_value());
         CHECK(!assets->sprite(1, 246).has_value());
         CHECK(!assets->sprite(1, -1).has_value());
@@ -98,12 +88,12 @@ int main(int argc, char **argv) {
         CHECK(assets->sprite(2, 0)->sheet != assets->sprite(11, 0)->sheet);
         // Pure blue became transparent; other colours are exact.
         const auto &sheet = *assets->sprite(1, 6)->sheet;
-        CHECK_EQ(sheet.pixelColor(6 * 64 + 25, 25).alpha(), 0);
-        CHECK(sheet.pixelColor(6 * 64 + 5, 5) == spriteColor(0, 6));
-        CHECK_EQ(sheet.pixelColor(5 * 64 + 1, 1).alpha(), 0); // trimmed sprite's margin
+        CHECK_EQ(sheet.pixel(6 * 64 + 25, 25).alpha, 0);
+        CHECK(sheet.pixel(6 * 64 + 5, 5) == spriteColor(0, 6));
+        CHECK_EQ(sheet.pixel(5 * 64 + 1, 1).alpha, 0); // trimmed sprite's margin
         // The 8-bit palette sheet decodes to the same colours.
         const auto big = assets->sprite(9, 20).value();
-        CHECK(big.sheet->pixelColor(big.source.center()) == spriteColor(2, 20));
+        CHECK(middleOf(*big.sheet, big.source) == spriteColor(2, 20));
     }
 
     // An asymmetric scene drawn with the generated artwork.
@@ -151,91 +141,91 @@ int main(int argc, char **argv) {
     // Full-cell tile at exactly cell * 64; not transposed.
     {
         const auto image = window(world, options, 3 * 64 - 16, 70 * 64 - 16);
-        CHECK(image.pixelColor(15, 15) == background);
-        CHECK(image.pixelColor(16, 16) == tile(9));
-        CHECK(image.pixelColor(79, 79) == tile(9));
-        CHECK(image.pixelColor(80, 80) == background);
+        CHECK(image.pixel(15, 15) == background);
+        CHECK(image.pixel(16, 16) == tile(9));
+        CHECK(image.pixel(79, 79) == tile(9));
+        CHECK(image.pixel(80, 80) == background);
         // The item on the same cell is behind the tile: objects are drawn
         // before the foreground.
-        CHECK(image.pixelColor(40, 40) == tile(9));
+        CHECK(image.pixel(40, 40) == tile(9));
         const auto transposed = window(world, options, 70 * 64 - 16, 3 * 64 - 16);
-        CHECK(transposed.pixelColor(16, 16) == background); // trimmed sprite starts lower right
+        CHECK(transposed.pixel(16, 16) == background); // trimmed sprite starts lower right
     }
     // Trimmed tile: its 40 x 20 picture at the cell origin plus (12, 34).
     {
         const auto image = window(world, options, 70 * 64, 3 * 64, 64);
-        CHECK(image.pixelColor(11, 34) == background);
-        CHECK(image.pixelColor(12, 33) == background);
-        CHECK(image.pixelColor(12, 34) == tile(5));
-        CHECK(image.pixelColor(51, 53) == tile(5));
-        CHECK(image.pixelColor(52, 53) == background);
-        CHECK(image.pixelColor(51, 54) == background);
+        CHECK(image.pixel(11, 34) == background);
+        CHECK(image.pixel(12, 33) == background);
+        CHECK(image.pixel(12, 34) == tile(5));
+        CHECK(image.pixel(51, 53) == tile(5));
+        CHECK(image.pixel(52, 53) == background);
+        CHECK(image.pixel(51, 54) == background);
     }
     // Grass is drawn seven pixels above its cell.
     {
         const auto image = window(world, options, 10 * 64, 10 * 64 - 16, 96);
-        CHECK(image.pixelColor(5, 8) == background);
-        CHECK(image.pixelColor(5, 9) == tile(107));
-        CHECK(image.pixelColor(5, 72) == tile(107));
-        CHECK(image.pixelColor(5, 73) == background);
+        CHECK(image.pixel(5, 8) == background);
+        CHECK(image.pixel(5, 9) == tile(107));
+        CHECK(image.pixel(5, 72) == tile(107));
+        CHECK(image.pixel(5, 73) == background);
     }
     // bigDecor is two pixels below its cell and shows through a tile's
     // transparent pixels; foreground is drawn over it.
     {
         const auto image = window(world, options, 12 * 64, 10 * 64, 140);
-        CHECK(image.pixelColor(5, 5) == tile(6));
-        CHECK(image.pixelColor(25, 25) == spriteColor(2, 20)); // through the hole
-        CHECK(image.pixelColor(100, 1) == background);
-        CHECK(image.pixelColor(100, 2) == spriteColor(2, 20));
-        CHECK(image.pixelColor(127, 129) == spriteColor(2, 20));
-        CHECK(image.pixelColor(128, 129) == background);
-        CHECK(image.pixelColor(127, 130) == background);
+        CHECK(image.pixel(5, 5) == tile(6));
+        CHECK(image.pixel(25, 25) == spriteColor(2, 20)); // through the hole
+        CHECK(image.pixel(100, 1) == background);
+        CHECK(image.pixel(100, 2) == spriteColor(2, 20));
+        CHECK(image.pixel(127, 129) == spriteColor(2, 20));
+        CHECK(image.pixel(128, 129) == background);
+        CHECK(image.pixel(127, 130) == background);
     }
     // Objects: stored channel and icon; type 4 is shifted by (2, 6).
     {
         const auto item = window(world, options, 20 * 64, 80 * 64, 64);
-        CHECK(item.pixelColor(1, 4) == background);
-        CHECK(item.pixelColor(2, 4) == spriteColor(1, 3));
-        CHECK(item.pixelColor(61, 63) == spriteColor(1, 3));
-        CHECK(item.pixelColor(62, 63) == background);
+        CHECK(item.pixel(1, 4) == background);
+        CHECK(item.pixel(2, 4) == spriteColor(1, 3));
+        CHECK(item.pixel(61, 63) == spriteColor(1, 3));
+        CHECK(item.pixel(62, 63) == background);
         const auto shifted = window(world, options, 30 * 64, 80 * 64, 80);
-        CHECK(shifted.pixelColor(1, 6) == background);
-        CHECK(shifted.pixelColor(2, 5) == background);
-        CHECK(shifted.pixelColor(2, 6) == spriteColor(1, 57));
-        CHECK(shifted.pixelColor(61, 65) == spriteColor(1, 57));
-        CHECK(shifted.pixelColor(62, 65) == background);
+        CHECK(shifted.pixel(1, 6) == background);
+        CHECK(shifted.pixel(2, 5) == background);
+        CHECK(shifted.pixel(2, 6) == spriteColor(1, 57));
+        CHECK(shifted.pixel(61, 65) == spriteColor(1, 57));
+        CHECK(shifted.pixel(62, 65) == background);
     }
     // A lift is drawn after the foreground.
-    CHECK(window(world, options, 50 * 64, 50 * 64, 64).pixelColor(30, 30) == tile(153));
+    CHECK(window(world, options, 50 * 64, 50 * 64, 64).pixel(30, 30) == tile(153));
     // Starts: player sheets by slot, picture 0 facing right and 4 facing left.
     {
         const auto first = window(world, options, 80 * 64 + 2, 20 * 64 + 6, 60);
-        CHECK(first.pixelColor(30, 30) == spriteColor(3, 0));
+        CHECK(first.pixel(30, 30) == spriteColor(3, 0));
         const auto third = window(world, options, 84 * 64 + 2, 20 * 64 + 6, 60);
-        CHECK(third.pixelColor(30, 30) == spriteColor(3, 4));
+        CHECK(third.pixel(30, 30) == spriteColor(3, 4));
     }
     // Pictures the artwork lacks fall back to the schematic placeholder.
     {
         const auto missingTile = window(world, options, 60 * 64, 60 * 64, 64);
-        CHECK(missingTile.pixelColor(30, 30) == schematicTileColor(SectionKind::foreground, 300));
+        CHECK(missingTile.pixel(30, 30) == schematicTileColor(SectionKind::foreground, 300));
         const auto missingIcon = window(world, options, 25 * 64, 80 * 64, 64);
-        CHECK(missingIcon.pixelColor(30, 30) != background);
-        CHECK(missingIcon.pixelColor(30, 30) != spriteColor(1, 3));
+        CHECK(missingIcon.pixel(30, 30) != background);
+        CHECK(missingIcon.pixel(30, 30) != spriteColor(1, 3));
     }
     // Reduced scale averages pixels (dither patterns must not become a
     // checkerboard); inside a plain sprite the colour stays exact.
     {
         const auto small = renderWorldImage(world, 0.25, options); // 16 pixels per cell
-        CHECK(small.pixelColor(3 * 16 + 8, 70 * 16 + 8) == tile(9));
-        CHECK(small.pixelColor(70 * 16 + 8, 3 * 16 + 11) == tile(5));
-        CHECK(small.pixelColor(70 * 16 + 1, 3 * 16 + 1) == background);
+        CHECK(small.pixel(3 * 16 + 8, 70 * 16 + 8) == tile(9));
+        CHECK(small.pixel(70 * 16 + 8, 3 * 16 + 11) == tile(5));
+        CHECK(small.pixel(70 * 16 + 1, 3 * 16 + 1) == background);
     }
     // Without artwork the same options draw schematically.
     {
         auto schematic = options;
         schematic.artwork.reset();
         const auto image = window(world, schematic, 3 * 64, 70 * 64, 64);
-        CHECK(image.pixelColor(30, 30) == schematicTileColor(SectionKind::foreground, 9));
+        CHECK(image.pixel(30, 30) == schematicTileColor(SectionKind::foreground, 9));
     }
     // The exported picture uses the artwork and says so in its metadata.
     {
@@ -247,13 +237,13 @@ int main(int argc, char **argv) {
         {
             // Closed again before the file is written anew (a file that is
             // open cannot be replaced on every system).
-            QImageReader reader(path);
-            CHECK_EQ(reader.text("EggbertRenderer"), QString("artwork-1"));
-            CHECK(reader.read().pixelColor(3 * 16 + 8, 70 * 16 + 8) == tile(9));
+            const PngFile reader(path);
+            CHECK_EQ(reader.text("EggbertRenderer"), std::string("artwork-1"));
+            CHECK(reader.read().pixel(3 * 16 + 8, 70 * 16 + 8) == tile(9));
         }
         exportOptions.render.artwork.reset();
         CHECK(exportWorldPng(world, GameProfile::speedyBlupi1, exportOptions, path).ok);
-        CHECK_EQ(QImageReader(path).text("EggbertRenderer"), QString("schematic-1"));
+        CHECK_EQ(PngFile(path).text("EggbertRenderer"), std::string("schematic-1"));
     }
     CHECK(bytes == snapshot);
     // Loading and drawing never wrote into the game directory.
@@ -264,7 +254,7 @@ int main(int argc, char **argv) {
         // The wrong game: sprite counts differ, so no table is accepted.
         const auto wrong = GameAssets::load(game.root, GameProfile::speedyBlupi2);
         CHECK(!wrong->usable());
-        CHECK(wrong->report().join('\n').contains("not found in any executable"));
+        CHECK(wrong->report().join("\n").contains("not found in any executable"));
         CHECK(!wrong->sprite(1, 5).has_value());
         // No game chosen.
         CHECK(!GameAssets::load(game.root, GameProfile::unknown)->usable());
@@ -272,55 +262,55 @@ int main(int argc, char **argv) {
         const auto none = GameAssets::load(dir.filePath("no-such-directory"),
                                            GameProfile::speedyBlupi1);
         CHECK(!none->usable());
-        CHECK(!none->report().isEmpty());
+        CHECK(!none->report().empty());
 
         // No executable: sheets exist but positions are unknown.
         const auto noExe = makeGame(dir.filePath("no-exe"));
-        CHECK(QFile::remove(noExe.root + "/GAME.EXE"));
+        CHECK(files::remove(noExe.root + "/GAME.EXE"));
         const auto withoutTables = GameAssets::load(noExe.root, GameProfile::speedyBlupi1);
         CHECK(!withoutTables->usable());
-        CHECK(withoutTables->report().join('\n').contains("No executable"));
+        CHECK(withoutTables->report().join("\n").contains("No executable"));
 
         // A damaged tile sheet: tiles unusable, everything stays schematic.
         const auto damaged = makeGame(dir.filePath("damaged"));
-        write(damaged.root + "/IMAGE08/OBJECT.BLP", QByteArray(5000, '\x5A'));
+        write(damaged.root + "/IMAGE08/OBJECT.BLP", std::string(5000, '\x5A'));
         const auto broken = GameAssets::load(damaged.root, GameProfile::speedyBlupi1);
         CHECK(!broken->usable());
-        CHECK(broken->report().join('\n').contains("object.blp: not a readable bitmap."));
+        CHECK(broken->report().join("\n").contains("object.blp: not a readable bitmap."));
         auto brokenOptions = options;
         brokenOptions.artwork = broken;
-        CHECK(window(world, brokenOptions, 3 * 64, 70 * 64, 64).pixelColor(30, 30) ==
+        CHECK(window(world, brokenOptions, 3 * 64, 70 * 64, 64).pixel(30, 30) ==
               schematicTileColor(SectionKind::foreground, 9));
 
         // A bitmap header claiming an enormous image is refused, not allocated.
-        QByteArray huge = QByteArray::fromHex(
+        std::string huge = text::fromHex(
             "424d36000000000000003600000028000000a0860100a08601000100180000000000"
             "0000000000000000000000000000000000000000");
         write(damaged.root + "/IMAGE08/ELEMENT.BLP", huge);
         CHECK(GameAssets::load(damaged.root, GameProfile::speedyBlupi1)
                   ->report()
-                  .join('\n')
+                  .join("\n")
                   .contains("element.blp: not a readable bitmap."));
 
         // A missing element sheet: tiles are drawn, items fall back.
         const auto partial = makeGame(dir.filePath("partial"));
-        CHECK(QFile::remove(partial.root + "/IMAGE08/ELEMENT.BLP"));
+        CHECK(files::remove(partial.root + "/IMAGE08/ELEMENT.BLP"));
         const auto partly = GameAssets::load(partial.root, GameProfile::speedyBlupi1);
         CHECK(partly->usable());
-        CHECK(partly->report().join('\n').contains("element.blp: not found."));
+        CHECK(partly->report().join("\n").contains("element.blp: not found."));
         CHECK(!partly->sprite(10, 3).has_value());
         auto partialOptions = options;
         partialOptions.artwork = partly;
         // (The item on this cell now has its schematic outline, so sample
         // the tile's interior rather than its corner.)
-        CHECK(window(world, partialOptions, 3 * 64 - 16, 70 * 64 - 16).pixelColor(40, 40) ==
+        CHECK(window(world, partialOptions, 3 * 64 - 16, 70 * 64 - 16).pixel(40, 40) ==
               tile(9));
-        CHECK(window(world, partialOptions, 20 * 64, 80 * 64, 64).pixelColor(30, 30) !=
+        CHECK(window(world, partialOptions, 20 * 64, 80 * 64, 64).pixel(30, 30) !=
               spriteColor(1, 3));
 
         // A tile sheet smaller than the sprite positions need is not used.
         const auto shrunk = makeGame(dir.filePath("shrunk"));
-        saveBitmap(shrunk.tiles.image.copy(0, 0, 1024, 512), shrunk.root + "/IMAGE08/OBJECT.BLP");
+        saveBitmap(shrunk.tiles.image.top(512), shrunk.root + "/IMAGE08/OBJECT.BLP");
         CHECK(!GameAssets::load(shrunk.root, GameProfile::speedyBlupi1)->usable());
     }
 
@@ -330,7 +320,7 @@ int main(int argc, char **argv) {
     {
         const auto alike = makeGame(dir.filePath("look-alike"), false, 54);
         const auto loaded = GameAssets::load(alike.root, GameProfile::speedyBlupi1);
-        const auto report = loaded->report().join('\n');
+        const auto report = loaded->report().join("\n");
         CHECK(report.contains("Sprite positions for player: 291 sprites located in GAME.EXE"));
         CHECK(report.contains("Sprite positions for bigDecor and effects: 54 sprites located in "
                               "GAME.EXE"));
@@ -339,11 +329,11 @@ int main(int argc, char **argv) {
         const auto big = loaded->sprite(9, 20);
         CHECK(big.has_value());
         if (big) {
-            CHECK(big->source == QRect(alike.bigDecor.sprites[20].srcX,
+            CHECK(big->source == Box(alike.bigDecor.sprites[20].srcX,
                                        alike.bigDecor.sprites[20].srcY, 128, 128));
         }
         // The unambiguous game reports no such note.
-        CHECK(!assets->report().join('\n').contains("set aside"));
+        CHECK(!assets->report().join("\n").contains("set aside"));
     }
 
     // Backdrop pictures, music files and the numbered ends of a path.
@@ -355,19 +345,19 @@ int main(int argc, char **argv) {
         const auto loaded = GameAssets::load(scenic.root, GameProfile::speedyBlupi1);
         CHECK(loaded->usable());
         CHECK(loaded->backdrop(0) != nullptr);
-        CHECK(loaded->backdrop(0)->size() == QSize(640, 480));
+        CHECK(sizeOf(*loaded->backdrop(0)) == Size(640, 480));
         CHECK(loaded->backdrop(0) == loaded->backdrop(0)); // kept once read
         CHECK(loaded->backdrop(2) == nullptr);
         CHECK(loaded->backdrop(-1) == nullptr);
-        CHECK(loaded->readBackdrop(1).pixelColor(600, 10) == backdropColor(1, true));
-        CHECK(loaded->readBackdrop(7).isNull());
+        CHECK(loaded->readBackdrop(1).pixel(600, 10) == backdropColor(1, true));
+        CHECK(loaded->readBackdrop(7).empty());
         CHECK(assets->backdrop(0) == nullptr); // the plain generated game has none
         // Music n is file n - 1; only a path is returned.
-        CHECK(loaded->musicFile(1).endsWith("MUSIC000.BLP"));
-        CHECK(loaded->musicFile(2).endsWith("MUSIC001.BLP"));
-        CHECK(loaded->musicFile(3).isEmpty());
-        CHECK(loaded->musicFile(0).isEmpty());
-        CHECK(assets->musicFile(1).isEmpty());
+        CHECK(loaded->musicFile(1).ends_with("MUSIC000.BLP"));
+        CHECK(loaded->musicFile(2).ends_with("MUSIC001.BLP"));
+        CHECK(loaded->musicFile(3).empty());
+        CHECK(loaded->musicFile(0).empty());
+        CHECK(assets->musicFile(1).empty());
 
         auto scene = blankWorld(fxRevision13);
         put16(scene, 224, 1); // region 1
@@ -388,38 +378,38 @@ int main(int argc, char **argv) {
         scenicOptions.artwork = loaded;
         // The backdrop of the stored region fills the empty world, tiled
         // every 640 x 480 pixels from the world's corner.
-        CHECK(window(sceneView, scenicOptions, 128, 128).pixelColor(10, 10) == backdropColor(1, false));
-        CHECK(window(sceneView, scenicOptions, 300, 0).pixelColor(19, 5) == backdropColor(1, false));
-        CHECK(window(sceneView, scenicOptions, 300, 0).pixelColor(20, 5) == backdropColor(1, true));
-        CHECK(window(sceneView, scenicOptions, 640, 480).pixelColor(0, 0) ==
+        CHECK(window(sceneView, scenicOptions, 128, 128).pixel(10, 10) == backdropColor(1, false));
+        CHECK(window(sceneView, scenicOptions, 300, 0).pixel(19, 5) == backdropColor(1, false));
+        CHECK(window(sceneView, scenicOptions, 300, 0).pixel(20, 5) == backdropColor(1, true));
+        CHECK(window(sceneView, scenicOptions, 640, 480).pixel(0, 0) ==
               backdropColor(1, false));
-        CHECK(window(sceneView, scenicOptions, 6400 - 96, 6400 - 96).pixelColor(95, 95) ==
+        CHECK(window(sceneView, scenicOptions, 6400 - 96, 6400 - 96).pixel(95, 95) ==
               backdropColor(1, true));
         // With parallax it is shifted by a third of the view position.
         auto parallax = scenicOptions;
         parallax.backdropParallax = true;
-        CHECK(window(sceneView, parallax, 128, 128).pixelColor(10, 10) == backdropColor(1, false));
+        CHECK(window(sceneView, parallax, 128, 128).pixel(10, 10) == backdropColor(1, false));
         // View at x = 900: shift 300, so the picture's middle is at world 620.
-        CHECK(window(sceneView, parallax, 900, 0).pixelColor(15, 5) == backdropColor(1, true));
-        CHECK(window(sceneView, parallax, 900, 0).pixelColor(40, 5) == backdropColor(1, false));
+        CHECK(window(sceneView, parallax, 900, 0).pixel(15, 5) == backdropColor(1, true));
+        CHECK(window(sceneView, parallax, 900, 0).pixel(40, 5) == backdropColor(1, false));
         // Switched off, transparent or without a picture: the plain colour.
         auto plain = scenicOptions;
         plain.showBackdrop = false;
-        CHECK(window(sceneView, plain, 128, 128).pixelColor(10, 10) == background);
+        CHECK(window(sceneView, plain, 128, 128).pixel(10, 10) == background);
         auto clear = scenicOptions;
         clear.transparentBackground = true;
-        CHECK_EQ(window(sceneView, clear, 128, 128).pixelColor(10, 10).alpha(), 0);
+        CHECK_EQ(window(sceneView, clear, 128, 128).pixel(10, 10).alpha, 0);
         put16(scene, 224, 9);
-        CHECK(window(WorldView(scene), scenicOptions, 128, 128).pixelColor(10, 10) == background);
+        CHECK(window(WorldView(scene), scenicOptions, 128, 128).pixel(10, 10) == background);
         put16(scene, 224, 1);
-        CHECK(window(sceneView, RenderOptions{}, 128, 128).pixelColor(10, 10) == background);
+        CHECK(window(sceneView, RenderOptions{}, 128, 128).pixel(10, 10) == background);
 
         // The ends of the path are marked as in the games' own editors: with
         // artwork by the games' two pictures (tile sheet entries 30 and 31,
         // drawn over the object), without it by badges 1 and 2.
         // (Sampled left of the digit, inside the badge.)
         const auto badgeAt = [&](const RenderOptions &with, int cellX) {
-            return window(sceneView, with, cellX * 64, 20 * 64).pixelColor(6, 13);
+            return window(sceneView, with, cellX * 64, 20 * 64).pixel(6, 13);
         };
         CHECK_EQ(pathMarkerChannel, 1);
         CHECK(badgeAt(scenicOptions, 20) == tile(pathStartIcon));
@@ -458,7 +448,7 @@ int main(int argc, char **argv) {
         put(4, 12, 50 * 64, 30 * 64, 1, 32); // an ordinary crate
         const WorldView sceneView(scene);
         const auto at = [&](const RenderOptions &with, int cellX, int px = 30, int py = 30) {
-            return window(sceneView, with, cellX * 64, 30 * 64, 64).pixelColor(px, py);
+            return window(sceneView, with, cellX * 64, 30 * 64, 64).pixel(px, py);
         };
         // Stored state: lava is drawn after lifts, a plain tile before them.
         CHECK(at(options, 30) == tile(68));
@@ -514,14 +504,14 @@ int main(int argc, char **argv) {
         secondOptions.showLabels = false;
         secondOptions.artwork = secondAssets;
         const auto raised = window(secondWorld, secondOptions, 5 * 64, 5 * 64 - 8, 80);
-        CHECK(raised.pixelColor(5, 5) == background);
-        CHECK(raised.pixelColor(5, 6) == spriteColor(0, 364)); // two pixels up
+        CHECK(raised.pixel(5, 5) == background);
+        CHECK(raised.pixel(5, 6) == spriteColor(0, 364)); // two pixels up
         const auto big67 = window(secondWorld, secondOptions, 20 * 64, 20 * 64 - 16, 64);
-        CHECK(big67.pixelColor(5, 4) == background);
-        CHECK(big67.pixelColor(5, 5) == spriteColor(2, 67)); // 2 down, 13 up
+        CHECK(big67.pixel(5, 4) == background);
+        CHECK(big67.pixel(5, 5) == spriteColor(2, 67)); // 2 down, 13 up
         const auto big88 = window(secondWorld, secondOptions, 30 * 64, 20 * 64 - 16, 64);
-        CHECK(big88.pixelColor(5, 15) == background);
-        CHECK(big88.pixelColor(5, 16) == spriteColor(2, 88)); // 2 down, 2 up
+        CHECK(big88.pixel(5, 15) == background);
+        CHECK(big88.pixel(5, 16) == spriteColor(2, 88)); // 2 down, 2 up
 
         // The second game draws tiles 384 and 385 before the objects: an
         // item on such a tile stays visible, on any other tile it is hidden.
@@ -540,11 +530,11 @@ int main(int argc, char **argv) {
         item(0, 40);
         item(1, 42);
         const WorldView layered(secondBytes);
-        CHECK(window(layered, secondOptions, 40 * 64, 40 * 64, 64).pixelColor(30, 30) ==
+        CHECK(window(layered, secondOptions, 40 * 64, 40 * 64, 64).pixel(30, 30) ==
               spriteColor(1, 3));
-        CHECK(window(layered, secondOptions, 40 * 64, 40 * 64, 64).pixelColor(62, 62) ==
+        CHECK(window(layered, secondOptions, 40 * 64, 40 * 64, 64).pixel(62, 62) ==
               spriteColor(0, 384)); // the tile shows around the 60-pixel item
-        CHECK(window(layered, secondOptions, 42 * 64, 40 * 64, 64).pixelColor(30, 30) ==
+        CHECK(window(layered, secondOptions, 42 * 64, 40 * 64, 64).pixel(30, 30) ==
               spriteColor(0, 9));
         // In the first game 384 is an ordinary number.
         CHECK(!stillTileFrame(GameProfile::speedyBlupi1, SectionKind::foreground, 384).early);
@@ -567,10 +557,10 @@ int main(int argc, char **argv) {
         RenderOptions overview;
         overview.showLabels = false;
         const auto picture = renderWorldImage(WorldView(small), 0.125, overview); // 8 px per cell
-        const auto hasMarker = [&](int cellX, const QImage &image) {
+        const auto hasMarker = [&](int cellX, const Picture &image) {
             for (int y = 40 * 8; y < 40 * 8 + 12; ++y) {
                 for (int x = cellX * 8; x < cellX * 8 + 12; ++x) {
-                    if (image.pixelColor(x, y) == pathMarkerColor()) {
+                    if (image.pixel(x, y) == pathMarkerColor()) {
                         return true;
                     }
                 }
@@ -585,7 +575,7 @@ int main(int argc, char **argv) {
         bool any = false;
         for (int y = 0; y < tiny.height() && !any; ++y) {
             for (int x = 0; x < tiny.width() && !any; ++x) {
-                any = tiny.pixelColor(x, y) == pathMarkerColor();
+                any = tiny.pixel(x, y) == pathMarkerColor();
             }
         }
         CHECK(!any);

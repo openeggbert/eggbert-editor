@@ -5,34 +5,27 @@
 // sheets drawn here on the port's grid (solid colours, one per picture),
 // backdrops, and a text world. Nothing in it comes from the port.
 
+#include <string>
+
 #include "check.hpp"
 #include "generated_game.hpp"
-
-#include <QDir>
-#include <QFile>
-#include <QImage>
-#include <QPainter>
-
-#include <string>
 
 namespace eggbert::test {
 
 // Colour of picture `index` of a generated port sheet (0 tiles, 1 elements,
 // 2 bigDecor, 3 player, 4 the second player sheet).
-inline QColor portColor(int sheet, int index) {
-    return QColor(30 + (index * 53 + sheet * 17) % 210, 20 + (index * 29) % 220,
+inline Colour portColor(int sheet, int index) {
+    return colour(30 + (index * 53 + sheet * 17) % 210, 20 + (index * 29) % 220,
                   10 + (index * 71 + sheet * 90) % 230);
 }
 
 // A sheet of `columns` x `rows` pictures of `cell` pixels, each preceded by
 // a `frame` of transparent pixels, as the port lays its sheets out.
-inline QImage portSheet(int sheet, int columns, int rows, int cell, int frame) {
+inline Image portSheet(int sheet, int columns, int rows, int cell, int frame) {
     const int pitch = cell + frame;
-    QImage image(frame + columns * pitch, frame + rows * pitch, QImage::Format_ARGB32);
-    image.fill(Qt::transparent);
-    QPainter painter(&image);
+    Image image(frame + columns * pitch, frame + rows * pitch, {0, 0, 0, 0});
     for (int index = 0; index < columns * rows; ++index) {
-        painter.fillRect(frame + index % columns * pitch, frame + index / columns * pitch, cell,
+        image.fillRect(frame + index % columns * pitch, frame + index / columns * pitch, cell,
                          cell, portColor(sheet, index));
     }
     return image;
@@ -69,33 +62,29 @@ inline std::string portWorldText() {
 }
 
 struct Port {
-    QString root;
-    QString content;
-    QString worldPath;
+    std::string root;
+    std::string content;
+    std::string worldPath;
 };
 
 // `root`/Content/icons, `root`/Content/backgrounds and `root`/worlds.
-inline Port makePort(const QString &root) {
+inline Port makePort(const std::string &root) {
     Port port;
     port.root = root;
     port.content = root + "/Content";
-    QDir().mkpath(port.content + "/icons");
-    QDir().mkpath(port.content + "/backgrounds");
-    QDir().mkpath(root + "/worlds");
+    files::createDirectories(port.content + "/icons");
+    files::createDirectories(port.content + "/backgrounds");
+    files::createDirectories(root + "/worlds");
     // Sizes as the port's own sheets have them: tiles 20 x 22 with a frame,
     // elements and players 10 columns of 60, bigDecor 10 x 10 of 144.
-    CHECK(portSheet(0, 20, 22, 64, 1).save(port.content + "/icons/object-m.png"));
-    CHECK(portSheet(1, 10, 29, 60, 0).save(port.content + "/icons/element.png"));
-    CHECK(portSheet(2, 10, 10, 144, 0).save(port.content + "/icons/explo.png"));
-    CHECK(portSheet(3, 10, 34, 60, 0).save(port.content + "/icons/blupi.png"));
-    CHECK(portSheet(4, 10, 34, 60, 0).save(port.content + "/icons/blupi1.png"));
-    QImage backdrop(640, 480, QImage::Format_RGB32);
-    backdrop.fill(QColor(12, 90, 160));
-    CHECK(backdrop.save(port.content + "/backgrounds/decor007.png"));
+    write(port.content + "/icons/object-m.png", portSheet(0, 20, 22, 64, 1).png());
+    write(port.content + "/icons/element.png", portSheet(1, 10, 29, 60, 0).png());
+    write(port.content + "/icons/explo.png", portSheet(2, 10, 10, 144, 0).png());
+    write(port.content + "/icons/blupi.png", portSheet(3, 10, 34, 60, 0).png());
+    write(port.content + "/icons/blupi1.png", portSheet(4, 10, 34, 60, 0).png());
+    write(port.content + "/backgrounds/decor007.png", Image(640, 480, colour(12, 90, 160)).png());
     port.worldPath = root + "/worlds/world011.txt";
-    QFile file(port.worldPath);
-    CHECK(file.open(QIODevice::WriteOnly));
-    file.write(QByteArray::fromStdString(portWorldText()));
+    write(port.worldPath, portWorldText());
     return port;
 }
 

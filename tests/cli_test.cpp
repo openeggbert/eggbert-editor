@@ -12,22 +12,18 @@
 #include "world/revision_convert.hpp"
 #include "world/world_view.hpp"
 
+#include "base/files.hpp"
+#include "base/xml.hpp"
+
 #include "check.hpp"
 #include "fixture.hpp"
 #include "generated_port.hpp"
 
 #include <algorithm>
 #include <filesystem>
+#include <sstream>
 #include <tuple>
 
-#include <QDir>
-#include <QFile>
-#include <QFileInfo>
-#include <QGuiApplication>
-#include <QImage>
-#include <QImageReader>
-#include <QTemporaryDir>
-#include <QXmlStreamReader>
 
 using namespace eggbert;
 using namespace eggbert::test;
@@ -36,34 +32,52 @@ namespace {
 
 struct Run {
     int code = 0;
-    QString out;
-    QString err;
+    std::string out;
+    std::string err;
 };
 
-Run run(const QStringList &arguments) {
+Run run(const StringList &arguments) {
     Run result;
-    QTextStream out(&result.out);
-    QTextStream err(&result.err);
+    std::ostringstream out;
+    std::ostringstream err;
     result.code = runCommandLine(arguments, out, err);
+    result.out = out.str();
+    result.err = err.str();
     return result;
 }
 
-void writeAll(const QString &path, const Bytes &bytes) {
-    QFile file(path);
-    CHECK(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
-    file.write(reinterpret_cast<const char *>(bytes.data()), static_cast<qint64>(bytes.size()));
+void writeAll(const std::string &path, const Bytes &bytes) {
+    CHECK(files::write(path, stringOf(bytes)));
 }
 
-QByteArray readAll(const QString &path) {
-    QFile file(path);
-    return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+std::string readAll(const std::string &path) {
+    return files::read(path).value_or(std::string());
+}
+
+std::string fromBase64(std::string_view text) {
+    std::string result;
+    std::uint32_t bits = 0;
+    int count = 0;
+    for (const char each : text) {
+        static constexpr std::string_view digits =
+            "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        const auto value = digits.find(each);
+        if (value == std::string_view::npos) {
+            break;
+        }
+        bits = bits << 6 | static_cast<std::uint32_t>(value);
+        if ((count += 6) >= 8) {
+            count -= 8;
+            result += static_cast<char>(bits >> count & 0xFF);
+        }
+    }
+    return result;
 }
 
 } // namespace
 
-int main(int argc, char **argv) {
-    QGuiApplication app(argc, argv);
-    QTemporaryDir dir;
+int main() {
+    const TemporaryDirectory dir;
     auto world = blankWorld(fxRevision13);
     put16(world, fxCellOffset(fxForegroundOffset, 3, 70), 9);
     put16(world, fxCellOffset(fxForegroundOffset, 40, 40), 30);
@@ -84,7 +98,6 @@ int main(int argc, char **argv) {
 
     CHECK(isCommandLineCommand("info") && isCommandLineCommand("export-png"));
     CHECK(!isCommandLineCommand("--version") && !isCommandLineCommand("open"));
-    CHECK(commandNeedsGraphics("export-png") && !commandNeedsGraphics("validate"));
     CHECK(commandLineUsage().contains("export-png") && commandLineUsage().contains("Exit codes"));
 
     // info
@@ -94,7 +107,7 @@ int main(int argc, char **argv) {
         CHECK(result.out.contains("a.blp"));
         CHECK(result.out.contains("1.3"));
         CHECK(result.out.contains("50468") || result.out.contains("50,468"));
-        CHECK(result.err.isEmpty());
+        CHECK(result.err.empty());
         CHECK_EQ(run({"info"}).code, 2);
         CHECK_EQ(run({"info", path, otherPath}).code, 2);
         const auto missing = run({"info", dir.filePath("missing.blp")});
@@ -144,8 +157,7 @@ int main(int argc, char **argv) {
     {
         const auto alias = dir.filePath("alias.blp");
         std::error_code error;
-        std::filesystem::create_hard_link(QFileInfo(path).filesystemAbsoluteFilePath(),
-                                          QFileInfo(alias).filesystemAbsoluteFilePath(), error);
+        std::filesystem::create_hard_link(files::native(path), files::native(alias), error);
         if (!error) {
             const auto before = readAll(path);
             CHECK_EQ(run({"export-svg", path, alias}).code, 2);
@@ -165,7 +177,7 @@ int main(int argc, char **argv) {
         const WorldView view(world);
         CHECK(exportWorldPng(view, GameProfile::unknown, options, reference).ok);
         CHECK(readAll(out) == readAll(reference));
-        CHECK(!readAll(out).isEmpty());
+        CHECK(!readAll(out).empty());
 
         // A crop: four by three cells around the tile at (40, 40).
         const auto cropped = dir.filePath("crop.png");
@@ -173,29 +185,29 @@ int main(int argc, char **argv) {
                                "16", "--game", "1", "--no-starts", "--grid"});
         CHECK_EQ(crop.code, 0);
         CHECK(crop.out.contains("64 x 48 pixels"));
-        QImageReader reader(cropped);
-        CHECK(reader.size() == QSize(64, 48));
+        const PngFile reader(cropped);
+        CHECK(sizeOf(reader) == Size(64, 48));
         CHECK(reader.text("EggbertSettings").contains("crop=39,39,4,3"));
         CHECK(reader.text("EggbertSettings").contains("starts=0"));
         CHECK(reader.text("EggbertSettings").contains("grid=1"));
-        CHECK_EQ(reader.text("EggbertProfile"), QString("speedy-blupi-1"));
+        CHECK_EQ(reader.text("EggbertProfile"), std::string("speedy-blupi-1"));
         const auto image = reader.read();
         // Cell (40, 40) is the second cell of the crop in both directions.
-        const auto whole = QImage(out);
-        CHECK(image.pixelColor(16 + 8, 16 + 8) != image.pixelColor(2 * 16 + 8, 8));
+        const auto whole = PngFile(out).read();
+        CHECK(image.pixel(16 + 8, 16 + 8) != image.pixel(2 * 16 + 8, 8));
         // The crop equals that part of a whole export at the same scale.
         options.pixelsPerCell = 16;
         const auto full = renderWorldForExport(view, options);
         PngExportOptions cropOptions = options;
         cropOptions.crop = CellRect{{39, 39}, {42, 41}};
         const auto part = renderWorldForExport(view, cropOptions);
-        CHECK(part.size() == QSize(64, 48));
-        CHECK(part == full.copy(39 * 16, 39 * 16, 64, 48));
-        CHECK(!whole.isNull());
+        CHECK(sizeOf(part) == Size(64, 48));
+        CHECK(samePixels(part, full.cut({39 * 16, 39 * 16, 64, 48})));
+        CHECK(!whole.empty());
         // A crop reaching past the map is clamped by the library, refused by
         // the command.
         cropOptions.crop = CellRect{{98, 98}, {150, 150}};
-        CHECK(renderWorldForExport(view, cropOptions).size() == QSize(32, 32));
+        CHECK(sizeOf(renderWorldForExport(view, cropOptions)) == Size(32, 32));
         CHECK_EQ(run({"export-png", path, cropped, "--crop", "98,98,5,5"}).code, 2);
         CHECK_EQ(run({"export-png", path, cropped, "--crop", "1,2,3"}).code, 2);
         CHECK_EQ(run({"export-png", path, cropped, "--scale", "0"}).code, 2);
@@ -209,7 +221,7 @@ int main(int argc, char **argv) {
     }
     // convert
     {
-        CHECK(isCommandLineCommand("convert") && !commandNeedsGraphics("convert"));
+        CHECK(isCommandLineCommand("convert"));
         CHECK(commandLineUsage().contains("convert FILE OUT --to"));
         // Up: the output is exactly what the library produces.
         const auto oldWorld = blankWorld(fxRevision10);
@@ -223,7 +235,7 @@ int main(int argc, char **argv) {
         const auto expected = convertRevision(oldWorld, FormatRevision::v1_3);
         CHECK(expected.has_value());
         const auto written = readAll(upPath);
-        CHECK_EQ(written.size(), qsizetype{50'468});
+        CHECK_EQ(written.size(), std::size_t{50'468});
         CHECK(std::equal(written.begin(), written.end(),
                          reinterpret_cast<const char *>(expected->bytes.data())));
         CHECK_EQ(run({"validate", upPath}).code, 0);
@@ -243,11 +255,11 @@ int main(int argc, char **argv) {
         CHECK_EQ(refused.code, 1);
         CHECK(refused.err.contains("slots 100 to 199"));
         CHECK(refused.err.contains("--allow-loss"));
-        CHECK(!QFile::exists(downPath));
+        CHECK(!files::exists(downPath));
         const auto forced = run({"convert", fullPath, downPath, "--to", "1.1", "--allow-loss"});
         CHECK_EQ(forced.code, 0);
         CHECK(forced.out.contains("Lost:"));
-        CHECK_EQ(readAll(downPath).size(), qsizetype{45'668});
+        CHECK_EQ(readAll(downPath).size(), std::size_t{45'668});
         // Usage and file errors.
         const auto unused = dir.filePath("unused.blp");
         CHECK_EQ(run({"convert", path, unused}).code, 2);
@@ -256,24 +268,23 @@ int main(int argc, char **argv) {
         CHECK_EQ(run({"convert", brokenPath, unused, "--to", "1.2"}).code, 2);
         CHECK_EQ(run({"convert", dir.filePath("missing.blp"), unused, "--to", "1.2"}).code, 2);
         CHECK_EQ(run({"convert", path, dir.filePath("no/such/dir/x.blp"), "--to", "1.2"}).code, 2);
-        CHECK(!QFile::exists(unused));
-        CHECK(readAll(oldPath) == QByteArray(reinterpret_cast<const char *>(oldWorld.data()),
-                                              static_cast<qsizetype>(oldWorld.size())));
+        CHECK(!files::exists(unused));
+        CHECK(readAll(oldPath) == stringOf(oldWorld));
     }
     // new
     {
-        CHECK(isCommandLineCommand("new") && !commandNeedsGraphics("new"));
+        CHECK(isCommandLineCommand("new"));
         CHECK(commandLineUsage().contains("new OUT --game"));
         for (const auto &[flag, profile, revision] :
              {std::tuple{"1", GameProfile::speedyBlupi1, "1.2"},
               std::tuple{"2", GameProfile::speedyBlupi2, "1.3"}}) {
-            const auto created = dir.filePath(QStringLiteral("new%1.blp").arg(flag));
+            const auto created = dir.filePath(Phrase("new%1.blp").arg(flag));
             const auto result = run({"new", created, "--game", flag});
             CHECK_EQ(result.code, 0);
-            CHECK(result.out.contains(QStringLiteral("revision %1, 50468 bytes").arg(revision)));
+            CHECK(result.out.contains(Phrase("revision %1, 50468 bytes").arg(revision)));
             const auto expected = newWorld(profile);
             const auto written = readAll(created);
-            CHECK_EQ(written.size(), static_cast<qsizetype>(expected.size()));
+            CHECK_EQ(written.size(), static_cast<std::size_t>(expected.size()));
             CHECK(std::equal(written.begin(), written.end(),
                              reinterpret_cast<const char *>(expected.data())));
             CHECK_EQ(run({"validate", created, "--game", flag}).code, 0);
@@ -288,11 +299,11 @@ int main(int argc, char **argv) {
         CHECK_EQ(run({"new", unused, "--game", "3"}).code, 2);
         CHECK_EQ(run({"new", "--game", "1"}).code, 2);
         CHECK_EQ(run({"new", dir.filePath("no/such/dir/x.blp"), "--game", "1"}).code, 2);
-        CHECK(!QFile::exists(unused));
+        CHECK(!files::exists(unused));
     }
     // convert-game
     {
-        CHECK(isCommandLineCommand("convert-game") && !commandNeedsGraphics("convert-game"));
+        CHECK(isCommandLineCommand("convert-game"));
         CHECK(commandLineUsage().contains("convert-game FILE OUT --from"));
         // A world of the second game with one tile and one object the first
         // game does not have.
@@ -308,7 +319,7 @@ int main(int argc, char **argv) {
         CHECK(refused.err.contains("[unknown] foreground tile 300 (1 place(s), first at cell 7,7)"));
         CHECK(refused.err.contains("[unknown] object type 44 (1 place(s), first in slot 2)"));
         CHECK(refused.err.contains("--unknown keep"));
-        CHECK(!QFile::exists(outPath));
+        CHECK(!files::exists(outPath));
         // Kept: the library's bytes, the notes on standard output.
         const auto kept = run({"convert-game", modernPath, outPath, "--from", "2", "--to", "1",
                                "--unknown", "keep"});
@@ -321,7 +332,7 @@ int main(int argc, char **argv) {
         const auto keptBytes = readAll(outPath);
         CHECK(std::equal(keptBytes.begin(), keptBytes.end(),
                          reinterpret_cast<const char *>(expectedKept->bytes.data())));
-        CHECK_EQ(keptBytes.size(), qsizetype{50'468});
+        CHECK_EQ(keptBytes.size(), std::size_t{50'468});
         // Removed, to another file (the first is never replaced).
         CHECK_EQ(run({"convert-game", modernPath, outPath, "--from", "2", "--to", "1",
                       "--unknown", "remove"})
@@ -356,26 +367,23 @@ int main(int argc, char **argv) {
                       "1"})
                      .code,
                  2);
-        CHECK(!QFile::exists(unused));
+        CHECK(!files::exists(unused));
         CHECK(readAll(modernPath).size() == 50'468 && readAll(modernPath)[2] == 3);
     }
     // info on a Mobile Eggbert text world: described as such, not as BLP.
     {
-        QByteArray text = "DescFile: posDecor=0;0 dimDecor=100;100 world=0 music=2 region=5 "
+        std::string text = "DescFile: posDecor=0;0 dimDecor=100;100 world=0 music=2 region=5 "
                           "blupiPos=194;198 blupiDir=2 \n";
         for (const auto *section : {"Decor: \n", "BigDecor: \n"}) {
             text += section;
             for (int x = 0; x < 100; ++x) {
-                text += QByteArray(100, ',') + "\n";
+                text += std::string(100, ',') + "\n";
             }
         }
         text += "MoveObject: type=7 posStart=322;196 posEnd=322;196 posCurrent=322;196 "
                 "channel=10 icon=29 \n";
         const auto textPath = dir.filePath("world001.txt");
-        QFile file(textPath);
-        CHECK(file.open(QIODevice::WriteOnly));
-        file.write(text);
-        file.close();
+        CHECK(files::write(textPath, text));
         const auto result = run({"info", textPath});
         CHECK_EQ(result.code, 0);
         CHECK(result.out.contains("world001.txt"));
@@ -389,15 +397,15 @@ int main(int argc, char **argv) {
         const auto unused = dir.filePath("never.blp");
         CHECK_EQ(run({"convert", textPath, unused, "--to", "1.3"}).code, 2);
         CHECK_EQ(run({"convert-game", textPath, unused, "--from", "1", "--to", "2"}).code, 2);
-        CHECK(!QFile::exists(unused));
+        CHECK(!files::exists(unused));
     }
     // export-svg: a well-formed schematic picture with one rectangle per
     // occupied cell, the same bytes every time, never game artwork.
     {
-        CHECK(isCommandLineCommand("export-svg") && commandNeedsGraphics("export-svg"));
+        CHECK(isCommandLineCommand("export-svg"));
         const auto svgPath = dir.filePath("a.svg");
         CHECK_EQ(run({"export-svg", path, svgPath}).code, 2);
-        CHECK(!QFileInfo::exists(svgPath));
+        CHECK(!files::exists(svgPath));
         const auto result = run({"export-svg", "--schematic", path, svgPath, "--scale", "10"});
         CHECK_EQ(result.code, 0);
         CHECK(result.out.contains("schematic SVG"));
@@ -405,32 +413,32 @@ int main(int argc, char **argv) {
         SvgExportOptions options;
         options.cellSize = 10;
         CHECK(svg == renderWorldSvg(WorldView(world), options));
-        QXmlStreamReader xml(svg);
+        XmlReader xml(svg);
         int tiles = 0;
         int starts = 0;
         bool sawCell = false;
-        QString width;
-        while (!xml.atEnd()) {
-            xml.readNext();
-            if (!xml.isStartElement()) {
+        std::string width;
+        for (auto token = xml.next();
+             token != XmlReader::Token::finished && token != XmlReader::Token::error;
+             token = xml.next()) {
+            if (token != XmlReader::Token::start) {
                 continue;
             }
-            const auto attributes = xml.attributes();
-            if (xml.name() == QLatin1String("svg")) {
-                width = attributes.value("width").toString();
-            } else if (xml.name() == QLatin1String("rect") && attributes.hasAttribute("data-tile")) {
+            if (xml.name() == "svg") {
+                width = xml.attribute("width");
+            } else if (xml.name() == "rect" && !xml.attribute("data-tile").empty()) {
                 ++tiles;
                 // The tile at cell (3, 70) holds 9: at x 30, y 700, 10 wide.
-                sawCell = sawCell || (attributes.value("x") == QLatin1String("30") &&
-                                      attributes.value("y") == QLatin1String("700") &&
-                                      attributes.value("data-tile") == QLatin1String("9") &&
-                                      attributes.value("width") == QLatin1String("10"));
-            } else if (xml.name() == QLatin1String("polygon")) {
+                sawCell = sawCell || (xml.attribute("x") == "30" &&
+                                      xml.attribute("y") == "700" &&
+                                      xml.attribute("data-tile") == "9" &&
+                                      xml.attribute("width") == "10");
+            } else if (xml.name() == "polygon") {
                 ++starts;
             }
         }
-        CHECK(!xml.hasError());
-        CHECK_EQ(width, QString("1000"));
+        CHECK(!xml.failed());
+        CHECK_EQ(width, std::string("1000"));
         CHECK_EQ(tiles, 2); // the two foreground tiles of this world
         CHECK(sawCell);
         CHECK_EQ(starts, 4);
@@ -457,8 +465,8 @@ int main(int argc, char **argv) {
             CHECK_EQ(run({"export-svg", "--schematic", movingPath, movingSvg}).code, 0);
             const auto picture = readAll(movingSvg);
             CHECK(picture.contains("data-slot=\"2\" data-type=\"1\""));
-            CHECK_EQ(picture.count("data-path-of=\"2\""), qsizetype{1});
-            CHECK_EQ(picture.count("<line"), qsizetype{1});
+            CHECK_EQ(occurrences(picture, "data-path-of=\"2\""), std::size_t{1});
+            CHECK_EQ(occurrences(picture, "<line"), std::size_t{1});
         }
         CHECK_EQ(run({"export-svg", "--schematic", path}).code, 2);
         CHECK_EQ(run({"export-svg", "--schematic", path, svgPath, "--scale", "0"}).code, 2);
@@ -472,21 +480,21 @@ int main(int argc, char **argv) {
         const auto refusedSvg = run({"export-svg", "--schematic", stubPath, dir.filePath("stub.svg")});
         CHECK_EQ(refusedSvg.code, 2);
         CHECK(refusedSvg.err.contains("complete tile layer"));
-        CHECK(!QFile::exists(dir.filePath("stub.svg")));
+        CHECK(!files::exists(dir.filePath("stub.svg")));
         CHECK_EQ(run({"export-svg", "--schematic", path, dir.filePath("no/such/dir/x.svg")}).code, 2);
     }
     // export-batch: one picture per world, each equal to export-png's.
     {
-        CHECK(isCommandLineCommand("export-batch") && commandNeedsGraphics("export-batch"));
+        CHECK(isCommandLineCommand("export-batch"));
         const auto outDir = dir.filePath("pictures");
-        CHECK(QDir().mkpath(outDir));
+        CHECK(files::createDirectories(outDir));
         const auto result = run({"export-batch", outDir, path, otherPath, "--scale", "4"});
         CHECK_EQ(result.code, 0);
         CHECK(result.out.contains("2 of 2 picture(s) written"));
         const auto single = dir.filePath("single.png");
         CHECK_EQ(run({"export-png", path, single, "--scale", "4"}).code, 0);
-        CHECK(readAll(QDir(outDir).filePath("a.png")) == readAll(single));
-        CHECK(!readAll(QDir(outDir).filePath("b.png")).isEmpty());
+        CHECK(readAll(files::join(outDir, "a.png")) == readAll(single));
+        CHECK(!readAll(files::join(outDir, "b.png")).empty());
         // A file that is not a world: the others are still written, exit 1.
         const auto mixed = run({"export-batch", outDir, path, dir.filePath("missing.blp")});
         CHECK_EQ(mixed.code, 1);
@@ -494,27 +502,27 @@ int main(int argc, char **argv) {
         // A wrong option is a usage error, reported once, and nothing is written.
         {
             const auto emptyDir = dir.filePath("no-pictures");
-            CHECK(QDir().mkpath(emptyDir));
-            for (const auto &bad : {QStringList{"--scale", "100"}, QStringList{"--frobnicate"},
-                                    QStringList{"--scale"}}) {
-                const auto wrong = run(QStringList{"export-batch", emptyDir, path, otherPath} + bad);
+            CHECK(files::createDirectories(emptyDir));
+            for (const auto &bad : {StringList{"--scale", "100"}, StringList{"--frobnicate"},
+                                    StringList{"--scale"}}) {
+                const auto wrong = run(StringList{"export-batch", emptyDir, path, otherPath} + bad);
                 CHECK_EQ(wrong.code, 2);
-                CHECK_EQ(wrong.err.count("eggbert-editor: "), qsizetype{1});
+                CHECK_EQ(occurrences(wrong.err, "eggbert-editor: "), std::size_t{1});
                 CHECK(!wrong.out.contains("picture(s) written"));
             }
-            CHECK(QDir(emptyDir).entryList(QDir::Files).isEmpty());
+            CHECK(files::list(emptyDir, files::Kind::files).empty());
         }
         // Two inputs with the same name, a missing directory, too few arguments.
         const auto twinDir = dir.filePath("twin");
-        CHECK(QDir().mkpath(twinDir));
-        writeAll(QDir(twinDir).filePath("a.blp"), world);
-        CHECK_EQ(run({"export-batch", outDir, path, QDir(twinDir).filePath("a.blp")}).code, 2);
+        CHECK(files::createDirectories(twinDir));
+        writeAll(files::join(twinDir, "a.blp"), world);
+        CHECK_EQ(run({"export-batch", outDir, path, files::join(twinDir, "a.blp")}).code, 2);
         CHECK_EQ(run({"export-batch", dir.filePath("nowhere"), path}).code, 2);
         CHECK_EQ(run({"export-batch", outDir}).code, 2);
     }
     // merge
     {
-        CHECK(isCommandLineCommand("merge") && !commandNeedsGraphics("merge"));
+        CHECK(isCommandLineCommand("merge"));
         CHECK(commandLineUsage().contains("merge BASE MINE THEIRS OUT"));
         const auto base = blankWorld(fxRevision13);
         auto mine = base;
@@ -535,7 +543,7 @@ int main(int argc, char **argv) {
         const auto expected = mergeWorlds(base, mine, theirs, MergePreference::none);
         CHECK(expected.has_value());
         const auto written = readAll(outPath);
-        CHECK_EQ(written.size(), qsizetype{50'468});
+        CHECK_EQ(written.size(), std::size_t{50'468});
         CHECK(std::equal(written.begin(), written.end(),
                          reinterpret_cast<const char *>(expected->bytes.data())));
         // Never over an existing file.
@@ -550,14 +558,13 @@ int main(int argc, char **argv) {
         CHECK(refused.err.contains("conflict at offset 1070, 2 byte(s)"));
         CHECK(refused.err.contains("mine 1e 00 | theirs 2c 00"));
         CHECK(refused.err.contains("1 conflict(s); nothing was written"));
-        CHECK(!QFile::exists(conflictPath));
+        CHECK(!files::exists(conflictPath));
         const auto preferred = run({"merge", basePath, minePath, theirsPath, conflictPath,
                                     "--prefer", "theirs"});
         CHECK_EQ(preferred.code, 0);
         CHECK(preferred.out.contains("1 conflict(s) resolved for theirs"));
         CHECK(readAll(conflictPath) ==
-              QByteArray(reinterpret_cast<const char *>(theirs.data()),
-                         static_cast<qsizetype>(theirs.size())));
+              stringOf(theirs));
         // Usage and file errors.
         const auto unused = dir.filePath("unused-merge.blp");
         CHECK_EQ(run({"merge", basePath, minePath, theirsPath}).code, 2);
@@ -565,7 +572,7 @@ int main(int argc, char **argv) {
                  2);
         CHECK_EQ(run({"merge", basePath, minePath, dir.filePath("missing.blp"), unused}).code, 2);
         CHECK_EQ(run({"merge", basePath, minePath, brokenPath, unused}).code, 2);
-        CHECK(!QFile::exists(unused));
+        CHECK(!files::exists(unused));
     }
     // info on a demo recording of the games: described as what it is, not
     // as a damaged revision 1.0 world.
@@ -580,7 +587,7 @@ int main(int argc, char **argv) {
         writeAll(demoPath, demo);
         const auto described = run({"info", demoPath});
         CHECK_EQ(described.code, 0);
-        CHECK(described.out.startsWith("demo200.blp\n220 bytes\n"));
+        CHECK(described.out.starts_with("demo200.blp\n220 bytes\n"));
         CHECK(described.out.contains("Demo recording, revision 1.0: 4 event(s) over 300 game "
                                      "step(s)."));
         CHECK(described.out.contains("Right: pressed 1 time(s), held for 290 step(s)"));
@@ -598,7 +605,6 @@ int main(int argc, char **argv) {
     // scenario-record and scenario-check
     {
         CHECK(isCommandLineCommand("scenario-record") && isCommandLineCommand("scenario-check"));
-        CHECK(!commandNeedsGraphics("scenario-check"));
         CHECK(commandLineUsage().contains("scenario-record FILE OUT.txt"));
         CHECK(commandLineUsage().contains("scenario-check FILE SCENARIO.txt"));
         auto subject = blankWorld(fxRevision13);
@@ -631,16 +637,12 @@ int main(int argc, char **argv) {
         // A hand-written scenario.
         const auto ownPath = dir.filePath("own-scenario.txt");
         {
-            QFile own(ownPath);
-            CHECK(own.open(QIODevice::WriteOnly));
-            own.write("# at least one treasure\nobjects.type.5 >= 1\n");
+            CHECK(files::write(ownPath, "# at least one treasure\nobjects.type.5 >= 1\n"));
         }
         CHECK_EQ(run({"scenario-check", changedPath, ownPath}).code, 0);
         // Usage and file errors.
         {
-            QFile bad(dir.filePath("bad-scenario.txt"));
-            CHECK(bad.open(QIODevice::WriteOnly));
-            bad.write("objects.type.5 about 2\n");
+            CHECK(files::write(dir.filePath("bad-scenario.txt"), "objects.type.5 about 2\n"));
         }
         const auto malformed = run({"scenario-check", changedPath, dir.filePath("bad-scenario.txt")});
         CHECK_EQ(malformed.code, 2);
@@ -652,7 +654,7 @@ int main(int argc, char **argv) {
         CHECK_EQ(run({"scenario-record", subjectPath}).code, 2);
         const auto unusedScenario = dir.filePath("unused-scenario.txt");
         CHECK_EQ(run({"scenario-record", dir.filePath("missing.blp"), unusedScenario}).code, 2);
-        CHECK(!QFile::exists(unusedScenario));
+        CHECK(!files::exists(unusedScenario));
         // A damaged world is still described: what World Doctor says is a fact too.
         const auto damagedScenario = dir.filePath("damaged-scenario.txt");
         CHECK_EQ(run({"scenario-record", brokenPath, damagedScenario}).code, 0);
@@ -677,43 +679,42 @@ int main(int argc, char **argv) {
         // port does not, so nothing is said about it here.
         {
             auto withTile = text;
-            withTile.replace(",,,,40", ",,,,50");
-            QFile file(dir.filePath("tile50.txt"));
-            CHECK(file.open(QIODevice::WriteOnly));
-            file.write(withTile);
-            file.close();
+            withTile = eggbert::text::replaced(withTile, ",,,,40", ",,,,50");
+            CHECK(files::write(dir.filePath("tile50.txt"), withTile));
             CHECK(!run({"validate", dir.filePath("tile50.txt")}).out.contains("TILE-SB2-REMAP"));
         }
         const auto pngPath = dir.filePath("port.png");
         const auto png = run({"export-png", port.worldPath, pngPath, "--game-data", port.root,
                               "--scale", "64", "--crop", "3,4,1,1", "--no-backdrop"});
         CHECK_EQ(png.code, 0);
-        CHECK(QImage(pngPath).pixelColor(32, 32) == portColor(0, 40));
+        CHECK(PngFile(pngPath).read().pixel(32, 32) == portColor(0, 40));
         // Pictures of another game are refused in both directions.
         const auto wrong = run({"export-png", path, dir.filePath("wrong.png"), "--game-data",
                                 port.root});
         CHECK_EQ(wrong.code, 2);
         CHECK(wrong.err.contains("for its text worlds"));
-        CHECK(!QFileInfo::exists(dir.filePath("wrong.png")));
+        CHECK(!files::exists(dir.filePath("wrong.png")));
         const auto svg = run({"export-svg", port.worldPath, dir.filePath("port.svg")});
         CHECK_EQ(svg.code, 0);
         CHECK(svg.out.contains("artwork SVG"));
-        QXmlStreamReader xml(readAll(dir.filePath("port.svg")));
+        const auto document = readAll(dir.filePath("port.svg"));
+        XmlReader xml(document);
         bool foundTile = false;
-        while (!xml.atEnd()) {
-            xml.readNext();
-            if (xml.isStartElement() && xml.name() == QLatin1String("image") &&
-                xml.attributes().value("y") == QLatin1String("0")) {
-                const auto url = xml.attributes().value("http://www.w3.org/1999/xlink", "href").toString();
-                const QString prefix = QStringLiteral("data:image/png;base64,");
-                CHECK(url.startsWith(prefix));
-                const auto image = QImage::fromData(QByteArray::fromBase64(url.mid(prefix.size()).toLatin1()), "PNG");
-                CHECK(!image.isNull());
-                CHECK(image.pixelColor(3 * 64 + 32, 4 * 64 + 32) == portColor(0, 40));
+        for (auto token = xml.next();
+             token != XmlReader::Token::finished && token != XmlReader::Token::error;
+             token = xml.next()) {
+            if (token == XmlReader::Token::start && xml.name() == "image" &&
+                xml.attribute("y") == "0") {
+                const auto url = xml.attribute("xlink:href");
+                const std::string prefix = "data:image/png;base64,";
+                CHECK(url.starts_with(prefix));
+                const auto image = Picture::decoded(fromBase64(url.substr(prefix.size())));
+                CHECK(!image.empty());
+                CHECK(image.pixel(3 * 64 + 32, 4 * 64 + 32) == portColor(0, 40));
                 foundTile = true;
             }
         }
-        CHECK(foundTile && !xml.hasError());
+        CHECK(foundTile && !xml.failed());
         const auto scenarioPath = dir.filePath("port.scenario");
         CHECK_EQ(run({"scenario-record", port.worldPath, scenarioPath}).code, 0);
         CHECK_EQ(run({"scenario-check", port.worldPath, scenarioPath}).code, 0);
@@ -724,20 +725,18 @@ int main(int argc, char **argv) {
                       "--to", "1"})
                      .code,
                  2);
-        CHECK(!QFileInfo::exists(dir.filePath("t.blp")));
+        CHECK(!files::exists(dir.filePath("t.blp")));
         CHECK(readAll(port.worldPath) == text);
         // Three text worlds merge into a text world: MINE's text with the
         // values THEIRS changed.
-        const auto put = [&](const QString &name, QByteArray content) {
-            QFile file(dir.filePath(name));
-            CHECK(file.open(QIODevice::WriteOnly));
-            file.write(content);
+        const auto put = [&](const std::string &name, std::string content) {
+            CHECK(files::write(dir.filePath(name), content));
             return dir.filePath(name);
         };
         auto mineText = text;
-        mineText.replace("music=3", "music=5");
+        mineText = eggbert::text::replaced(mineText, "music=3", "music=5");
         auto theirsText = text;
-        theirsText.replace(",,,,40,", ",,,,40,42");
+        theirsText = eggbert::text::replaced(theirsText, ",,,,40,", ",,,,40,42");
         const auto minePath = put("mine.txt", mineText);
         const auto theirsPath = put("theirs.txt", theirsText);
         const auto mergedPath = dir.filePath("merged.txt");
@@ -745,17 +744,17 @@ int main(int argc, char **argv) {
         CHECK_EQ(merged.code, 0);
         CHECK(merged.out.contains("1 element(s) from mine, 1 from theirs"));
         auto expected = text;
-        expected.replace("music=3", "music=5");
-        expected.replace(",,,,40,", ",,,,40,42");
+        expected = eggbert::text::replaced(expected, "music=3", "music=5");
+        expected = eggbert::text::replaced(expected, ",,,,40,", ",,,,40,42");
         CHECK(readAll(mergedPath) == expected);
         // Both sides changing one value differently is a conflict here too.
         auto otherMusic = text;
-        otherMusic.replace("music=3", "music=6");
+        otherMusic = eggbert::text::replaced(otherMusic, "music=3", "music=6");
         const auto otherPath = put("other.txt", otherMusic);
         const auto conflict = run({"merge", port.worldPath, minePath, otherPath,
                                    dir.filePath("conflict.txt")});
         CHECK_EQ(conflict.code, 1);
-        CHECK(!QFileInfo::exists(dir.filePath("conflict.txt")));
+        CHECK(!files::exists(dir.filePath("conflict.txt")));
         const auto preferred = run({"merge", port.worldPath, minePath, otherPath,
                                     dir.filePath("conflict.txt"), "--prefer", "theirs"});
         CHECK_EQ(preferred.code, 0);
@@ -764,12 +763,12 @@ int main(int argc, char **argv) {
         const auto created = run({"new", dir.filePath("fresh.txt"), "--game", "mobile"});
         CHECK_EQ(created.code, 0);
         CHECK(created.out.contains("Mobile Eggbert text world"));
-        CHECK(readAll(dir.filePath("fresh.txt")).startsWith("DescFile: "));
+        CHECK(readAll(dir.filePath("fresh.txt")).starts_with("DescFile: "));
         CHECK_EQ(run({"validate", dir.filePath("fresh.txt")}).code, 0);
         CHECK_EQ(run({"new", dir.filePath("fresh.txt"), "--game", "mobile"}).code, 2);
         // A text world and .blp worlds do not mix.
         CHECK_EQ(run({"merge", path, minePath, otherPath, dir.filePath("mixed.txt")}).code, 2);
-        CHECK(!QFileInfo::exists(dir.filePath("mixed.txt")));
+        CHECK(!files::exists(dir.filePath("mixed.txt")));
     }
     return test::finish("cli");
 }

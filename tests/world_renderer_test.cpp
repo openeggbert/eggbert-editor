@@ -4,9 +4,6 @@
 #include "check.hpp"
 #include "fixture.hpp"
 
-#include <QGuiApplication>
-#include <QPainter>
-
 using namespace eggbert;
 using namespace eggbert::test;
 
@@ -14,14 +11,13 @@ namespace {
 
 // Screen pixel at the centre of a cell when the world is rendered at
 // `cellPixels` screen pixels per cell.
-QColor at(const QImage &image, int cellPixels, int x, int y) {
-    return image.pixelColor(x * cellPixels + cellPixels / 2, y * cellPixels + cellPixels / 2);
+Colour at(const Picture &image, int cellPixels, int x, int y) {
+    return image.pixel(x * cellPixels + cellPixels / 2, y * cellPixels + cellPixels / 2);
 }
 
 } // namespace
 
-int main(int argc, char **argv) {
-    QGuiApplication app(argc, argv);
+int main() {
 
     auto bytes = blankWorld(fxRevision13);
     // Asymmetric scene. Foreground ids 5 at (3,70) and 9 at (70,3); bigDecor
@@ -83,13 +79,13 @@ int main(int argc, char **argv) {
     CHECK(at(image, px, 39, 10) == background);
     CHECK(at(image, px, 10, 40) == background); // not transposed either
     // A value below -1 is flagged, -1 is empty.
-    CHECK(at(image, px, 50, 50) == QColor(255, 0, 200));
+    CHECK(at(image, px, 50, 50) == Colour(255, 0, 200));
     CHECK(at(image, px, 51, 50) == background);
     // The start marker and the object are visible.
     CHECK(at(image, px, 90, 20) != background);
     CHECK(at(image, px, 20, 80) != background);
     // The path end handle is drawn at the end cell.
-    CHECK(image.pixelColor(24 * px + 1, 80 * px + 1) != background);
+    CHECK(image.pixel(24 * px + 1, 80 * px + 1) != background);
 
     // Visibility flags.
     {
@@ -114,13 +110,13 @@ int main(int argc, char **argv) {
         const auto render = renderWorldImage(world, px / 64.0, hidden);
         CHECK(at(render, px, 90, 20) == background);
         CHECK(at(render, px, 20, 80) == background);
-        CHECK(render.pixelColor(24 * px + 1, 80 * px + 1) == background);
+        CHECK(render.pixel(24 * px + 1, 80 * px + 1) == background);
     }
     {
         auto transparent = options;
         transparent.transparentBackground = true;
         const auto render = renderWorldImage(world, px / 64.0, transparent);
-        CHECK_EQ(at(render, px, 99, 0).alpha(), 0);
+        CHECK_EQ(at(render, px, 99, 0).alpha, 0);
         CHECK(at(render, px, 3, 70) == fg(5));
     }
     // Grid lines appear on cell boundaries only when enabled.
@@ -128,9 +124,9 @@ int main(int argc, char **argv) {
         auto grid = options;
         grid.showGrid = true;
         const auto render = renderWorldImage(world, px / 64.0, grid);
-        CHECK(render.pixelColor(60 * px, 60 * px + 3) != background);
+        CHECK(render.pixel(60 * px, 60 * px + 3) != background);
         CHECK(at(render, px, 60, 60) == background);
-        CHECK(image.pixelColor(60 * px, 60 * px + 3) == background);
+        CHECK(image.pixel(60 * px, 60 * px + 3) == background);
     }
 
     // The same scene at 64 pixels per cell maps cells to exact 64-pixel
@@ -140,16 +136,14 @@ int main(int argc, char **argv) {
         transform.scale = 1.0;
         transform.originX = 3 * 64 - 10;
         transform.originY = 70 * 64 - 10;
-        QImage window(100, 100, QImage::Format_ARGB32_Premultiplied);
-        window.fill(Qt::transparent);
-        QPainter painter(&window);
-        renderWorld(painter, world, transform, QRectF(0, 0, 100, 100), options);
-        painter.end();
-        CHECK(window.pixelColor(9, 9) == background);
-        CHECK(window.pixelColor(10, 10) == fg(5));
-        CHECK(window.pixelColor(72, 72) == fg(5));
-        CHECK(window.pixelColor(74, 74) == background);
-        CHECK(window.pixelColor(74, 40) == background);
+        const auto window = Picture::drawn(100, 100, [&](auto &graphics, const Area &) {
+            renderWorld(graphics, world, transform, Area(0, 0, 100, 100), options);
+        });
+        CHECK(window.pixel(9, 9) == background);
+        CHECK(window.pixel(10, 10) == fg(5));
+        CHECK(window.pixel(72, 72) == fg(5));
+        CHECK(window.pixel(74, 74) == background);
+        CHECK(window.pixel(74, 40) == background);
     }
 
     // Revision 1.0 has no bigDecor layer; truncated input renders what exists.

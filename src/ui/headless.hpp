@@ -17,7 +17,7 @@ namespace eggbert::ui {
 // The user interface without a window on the screen: it is laid out, takes
 // input and is painted into memory, frame by frame. For the self check and
 // the tests; needs neither a display nor a graphics card. Only one at a time.
-class Headless final : private cnaui::detail::HostPlatform {
+class Headless : private cnaui::detail::HostPlatform {
 public:
     using Point = cnaui::geometry::Point2D;
     using Button = cnaui::scene::input::MouseButton;

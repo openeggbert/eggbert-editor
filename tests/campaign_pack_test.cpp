@@ -6,39 +6,37 @@
 #include "app/campaign_pack.hpp"
 #include "world/text_world_image.hpp"
 
+#include <filesystem>
+
+#include "base/files.hpp"
+#include "base/hash.hpp"
+
 #include "check.hpp"
 #include "fixture.hpp"
-
-#include <QCoreApplication>
-#include <QCryptographicHash>
-#include <QDir>
-#include <QFile>
-#include <QTemporaryDir>
 
 using namespace eggbert;
 using namespace eggbert::test;
 
 namespace {
 
-QByteArray raw(const Bytes &bytes) {
-    return QByteArray(reinterpret_cast<const char *>(bytes.data()),
-                      static_cast<qsizetype>(bytes.size()));
+std::string raw(const Bytes &bytes) {
+    return stringOf(bytes);
 }
 
-void put16(QByteArray &out, quint32 value) {
-    out.append(static_cast<char>(value & 0xFF));
-    out.append(static_cast<char>((value >> 8) & 0xFF));
+void put16(std::string &out, std::uint32_t value) {
+    out.push_back(static_cast<char>(value & 0xFF));
+    out.push_back(static_cast<char>((value >> 8) & 0xFF));
 }
 
-void put32(QByteArray &out, quint32 value) {
+void put32(std::string &out, std::uint32_t value) {
     put16(out, value & 0xFFFF);
     put16(out, value >> 16);
 }
 
-quint32 crcOf(const QByteArray &bytes) {
-    quint32 crc = 0xFFFFFFFFu;
+std::uint32_t crcOf(const std::string &bytes) {
+    std::uint32_t crc = 0xFFFFFFFFu;
     for (const char byte : bytes) {
-        crc ^= static_cast<quint8>(byte);
+        crc ^= static_cast<std::uint8_t>(byte);
         for (int bit = 0; bit < 8; ++bit) {
             crc = (crc & 1u) != 0 ? 0xEDB88320u ^ (crc >> 1) : crc >> 1;
         }
@@ -76,39 +74,39 @@ const char *const deflatedZip =
     "656d7074792e62696e504b01021403140000000000000021500f36a2260d0000000d0000000800000000000000000000"
     "008001b80300006b6570742e62696e504b05060000000003000300a4000000eb0300000000";
 
-QByteArray worldList() {
-    QByteArray text;
+std::string worldList() {
+    std::string text;
     for (int index = 0; index < 900; ++index) {
-        text += QByteArray("world") +
-                QByteArray::number((index * index) % 1000).rightJustified(3, '0') + ";";
+        text += std::string("world") +
+                text::padded((index * index) % 1000, 3) + ";";
     }
     return text;
 }
 
 // An archive member as a hostile or foreign tool might write it.
 struct RawMember {
-    QByteArray name;
-    QByteArray data;
-    quint32 method = 0;
-    quint32 flags = 0;
+    std::string name;
+    std::string data;
+    std::uint32_t method = 0;
+    std::uint32_t flags = 0;
     // Added to the true checksum.
-    quint32 crcError = 0;
+    std::uint32_t crcError = 0;
     // Declared size; -1 for the real one.
-    qint64 declaredSize = -1;
+    std::int64_t declaredSize = -1;
 };
 
 // Builds a ZIP with exactly these members, written independently of the
 // editor's writer.
-QByteArray rawZip(const std::vector<RawMember> &members, quint32 countOverride = 0,
-                  const QByteArray &comment = {}) {
-    QByteArray archive;
-    QByteArray central;
+std::string rawZip(const std::vector<RawMember> &members, std::uint32_t countOverride = 0,
+                  const std::string &comment = {}) {
+    std::string archive;
+    std::string central;
     for (const auto &member : members) {
         const auto size =
-            member.declaredSize < 0 ? static_cast<quint32>(member.data.size())
-                                    : static_cast<quint32>(member.declaredSize);
+            member.declaredSize < 0 ? static_cast<std::uint32_t>(member.data.size())
+                                    : static_cast<std::uint32_t>(member.declaredSize);
         const auto crc = crcOf(member.data) + member.crcError;
-        const auto offset = static_cast<quint32>(archive.size());
+        const auto offset = static_cast<std::uint32_t>(archive.size());
         put32(archive, 0x04034B50u);
         put16(archive, 20);
         put16(archive, member.flags);
@@ -117,7 +115,7 @@ QByteArray rawZip(const std::vector<RawMember> &members, quint32 countOverride =
         put32(archive, crc);
         put32(archive, size);
         put32(archive, size);
-        put16(archive, static_cast<quint32>(member.name.size()));
+        put16(archive, static_cast<std::uint32_t>(member.name.size()));
         put16(archive, 0);
         archive.append(member.name);
         archive.append(member.data);
@@ -130,7 +128,7 @@ QByteArray rawZip(const std::vector<RawMember> &members, quint32 countOverride =
         put32(central, crc);
         put32(central, size);
         put32(central, size);
-        put16(central, static_cast<quint32>(member.name.size()));
+        put16(central, static_cast<std::uint32_t>(member.name.size()));
         put16(central, 0);
         put16(central, 0);
         put16(central, 0);
@@ -139,34 +137,33 @@ QByteArray rawZip(const std::vector<RawMember> &members, quint32 countOverride =
         put32(central, offset);
         central.append(member.name);
     }
-    const auto centralOffset = static_cast<quint32>(archive.size());
+    const auto centralOffset = static_cast<std::uint32_t>(archive.size());
     archive.append(central);
-    const auto count = countOverride != 0 ? countOverride : static_cast<quint32>(members.size());
+    const auto count = countOverride != 0 ? countOverride : static_cast<std::uint32_t>(members.size());
     put32(archive, 0x06054B50u);
     put16(archive, 0);
     put16(archive, 0);
     put16(archive, count);
     put16(archive, count);
-    put32(archive, static_cast<quint32>(central.size()));
+    put32(archive, static_cast<std::uint32_t>(central.size()));
     put32(archive, centralOffset);
-    put16(archive, static_cast<quint32>(comment.size()));
+    put16(archive, static_cast<std::uint32_t>(comment.size()));
     archive.append(comment);
     return archive;
 }
 
-QString errorOf(const std::expected<std::vector<PackFile>, QString> &result) {
-    return result ? QString() : result.error();
+std::string errorOf(const std::expected<std::vector<PackFile>, std::string> &result) {
+    return result ? std::string() : result.error();
 }
 
-QString errorOf(const std::expected<CampaignPack, QString> &result) {
-    return result ? QString() : result.error();
+std::string errorOf(const std::expected<CampaignPack, std::string> &result) {
+    return result ? std::string() : result.error();
 }
 
 } // namespace
 
-int main(int argc, char **argv) {
-    QCoreApplication app(argc, argv);
-    QTemporaryDir dir;
+int main() {
+    const TemporaryDirectory dir;
 
     auto titled = blankWorld(fxRevision13);
     putText(titled, 376, "The cellar");
@@ -187,7 +184,7 @@ int main(int argc, char **argv) {
     CHECK(pack.campaign.entries[1].title.empty()); // revision 1.2 stores none the games read
     CHECK_EQ(pack.campaign.entries[2].size, std::uint64_t{50'473});
     CHECK_EQ(pack.campaign.entries[1].sha256,
-             QCryptographicHash::hash(worldB, QCryptographicHash::Sha256).toHex().toStdString());
+             text::toHex(sha256(worldB)));
     CHECK(pack.worlds[1].bytes == worldB);
 
     // The manifest round-trips and is stable.
@@ -202,11 +199,11 @@ int main(int argc, char **argv) {
 
     // Manifests that are refused.
     {
-        const auto refuse = [&](QByteArray text, const char *from, const char *to) {
+        const auto refuse = [&](std::string text, const char *from, const char *to) {
             CHECK(text.contains(from));
-            text.replace(from, to);
+            text = eggbert::text::replaced(text, from, to);
             const auto result = readPackManifest(text);
-            return result ? QString() : result.error();
+            return result ? std::string() : result.error();
         };
         CHECK(!readPackManifest("not json").has_value());
         CHECK(!readPackManifest("[1, 2]").has_value());
@@ -221,7 +218,7 @@ int main(int argc, char **argv) {
         CHECK(refuse(manifest, "\"kind\": \"designed\"", "\"kind\": \"secret\"")
                   .contains("no valid kind"));
         CHECK(refuse(manifest, "\"size\": 50473", "\"size\": 99999999").contains("size or checksum"));
-        CHECK(refuse(manifest, QByteArray(pack.campaign.entries[0].sha256.c_str()).constData(),
+        CHECK(refuse(manifest, pack.campaign.entries[0].sha256.c_str(),
                      "zz")
                   .contains("size or checksum"));
         CHECK(readPackManifest("{\"format\":\"eggbert-campaign\",\"version\":1,"
@@ -236,9 +233,9 @@ int main(int argc, char **argv) {
     }
     for (const auto *bad : {"", ".hidden", "../x", "a/b", "a\\b", "C:x", "/etc/passwd", "a..b",
                             "name with space", "café.blp", "a\nb"}) {
-        CHECK(!validPackMemberName(QString::fromUtf8(bad)));
+        CHECK(!validPackMemberName(bad));
     }
-    CHECK(!validPackMemberName(QString(65, 'a')));
+    CHECK(!validPackMemberName(std::string(65, 'a')));
 
     // The archive: written, read back exactly, and readable when produced by
     // another writer (with a comment after the end record).
@@ -253,7 +250,7 @@ int main(int argc, char **argv) {
     {
         std::vector<RawMember> rawMembers;
         for (const auto &file : files) {
-            rawMembers.push_back({file.name.toLatin1(), file.bytes});
+            rawMembers.push_back({file.name, file.bytes});
         }
         const auto foreign = readZip(rawZip(rawMembers, 0, "made elsewhere"));
         CHECK(foreign.has_value());
@@ -267,21 +264,21 @@ int main(int argc, char **argv) {
 
     // A ZIP compressed by another program is read.
     {
-        const auto foreign = QByteArray::fromHex(deflatedZip);
+        const auto foreign = text::fromHex(deflatedZip);
         const auto members = readZip(foreign);
         CHECK(members.has_value());
         CHECK_EQ(members->size(), std::size_t{3});
         CHECK((*members)[0].name == "notes.txt" && (*members)[0].bytes == worldList());
-        CHECK((*members)[1].name == "empty.bin" && (*members)[1].bytes.isEmpty());
+        CHECK((*members)[1].name == "empty.bin" && (*members)[1].bytes.empty());
         CHECK((*members)[2].name == "kept.bin" && (*members)[2].bytes == "kept as it is");
         // The directory entry of notes.txt: its stated size is what may be
         // produced. A smaller one stops the decompression, a larger one is
         // not reached, and a changed byte of the data fails the checksum or
         // the decompression.
-        const auto entry = foreign.indexOf(QByteArray::fromHex("504b0102"));
-        CHECK(entry > 0);
-        CHECK(static_cast<quint8>(foreign[entry + 24]) == 0xA4 &&
-              static_cast<quint8>(foreign[entry + 25]) == 0x1F); // 8100
+        const auto entry = foreign.find(text::fromHex("504b0102"));
+        CHECK(entry != std::string::npos);
+        CHECK(static_cast<std::uint8_t>(foreign[entry + 24]) == 0xA4 &&
+              static_cast<std::uint8_t>(foreign[entry + 25]) == 0x1F); // 8100
         auto smaller = foreign;
         smaller[entry + 24] = static_cast<char>(0xA3);
         CHECK(errorOf(readZip(smaller)).contains("more than its stated size"));
@@ -292,7 +289,7 @@ int main(int argc, char **argv) {
         huge[entry + 26] = static_cast<char>(0x7F); // about 8 MiB stated
         CHECK(errorOf(readZip(huge)).contains("too large"));
         int refused = 0;
-        for (qsizetype offset = 39; offset < 39 + 852; offset += 7) {
+        for (std::size_t offset = 39; offset < 39 + 852; offset += 7) {
             auto changed = foreign;
             changed[offset] = static_cast<char>(changed[offset] ^ 0x10);
             const auto result = readZip(changed);
@@ -304,9 +301,9 @@ int main(int argc, char **argv) {
 
     // Archives that are refused, each for its reason.
     {
-        const QByteArray data("0123456789");
+        const std::string data("0123456789");
         CHECK(errorOf(readZip("not a zip at all")).contains("not a ZIP"));
-        CHECK(errorOf(readZip(QByteArray())).contains("not a ZIP"));
+        CHECK(errorOf(readZip(std::string())).contains("not a ZIP"));
         for (const auto *name : {"../escape.blp", "/abs.blp", "dir/inner.blp", "back\\slash.blp",
                                  "C:evil.blp", ".profile", "trailing ", ""}) {
             CHECK(errorOf(readZip(rawZip({{name, data}}))).contains("not allowed"));
@@ -330,8 +327,8 @@ int main(int argc, char **argv) {
         CHECK(errorOf(readZip(rawZip({{"a.blp", data}}, 3))).contains("damaged"));
         // Cut anywhere, the archive is refused (never read past its end).
         const auto whole = rawZip({{"a.blp", data}, {"b.blp", data}});
-        for (qsizetype length = 0; length < whole.size(); ++length) {
-            CHECK(!readZip(whole.left(length)).has_value());
+        for (std::size_t length = 0; length < whole.size(); ++length) {
+            CHECK(!readZip(whole.substr(0, length)).has_value());
         }
         // A directory offset pointing outside.
         auto moved = whole;
@@ -345,7 +342,7 @@ int main(int argc, char **argv) {
 
     // Packs that are refused when assembled.
     {
-        const auto without = [&](const QString &name) {
+        const auto without = [&](const std::string &name) {
             auto copy = files;
             std::erase_if(copy, [&](const PackFile &file) { return file.name == name; });
             return copy;
@@ -359,7 +356,7 @@ int main(int argc, char **argv) {
         changed[2].bytes[1000] = 'x';
         CHECK(errorOf(assemblePack(changed)).contains("size or checksum differs"));
         auto shorter = files;
-        shorter[2].bytes.chop(1);
+        shorter[2].bytes.pop_back();
         CHECK(errorOf(assemblePack(shorter)).contains("size or checksum differs"));
         auto upper = files;
         upper[1].name = "WORLD001.BLP"; // the manifest says world001.blp
@@ -369,10 +366,10 @@ int main(int argc, char **argv) {
         CHECK(errorOf(assemblePack(badName)).contains("not a name a pack may contain"));
         // A file that is not a world, correctly listed, is still refused.
         const auto junk = makePack("Junk", GameProfile::speedyBlupi1, {{true, 1, 1}},
-                                   {QByteArray(300, 'j')});
+                                   {std::string(300, 'j')});
         CHECK(errorOf(junk).contains("not a complete world"));
         CHECK(errorOf(makePack("Cut", GameProfile::speedyBlupi1, {{true, 1, 1}},
-                               {worldA.left(40'000)}))
+                               {worldA.substr(0, 40'000)}))
                   .contains("not a complete world"));
         CHECK(!makePack("None", GameProfile::speedyBlupi1, {}, {}).has_value());
         CHECK(!makePack("Bad slot", GameProfile::speedyBlupi1, {{true, 9, 1}}, {worldA})
@@ -392,13 +389,13 @@ int main(int argc, char **argv) {
         CHECK(!writePack(pack, zipPath, true).has_value()); // never over an existing file
 
         auto damaged = pack;
-        damaged.worlds.back().bytes.append('x');
+        damaged.worlds.back().bytes.push_back('x');
         const auto incomplete = dir.filePath("incomplete-pack");
         CHECK(!writePack(damaged, incomplete, false));
-        CHECK(!QFileInfo::exists(incomplete));
+        CHECK(!files::exists(incomplete));
         const auto folder = dir.filePath("pack-folder");
         CHECK(writePack(pack, folder, false).has_value());
-        CHECK_EQ(QDir(folder).entryList(QDir::Files).size(), qsizetype{4});
+        CHECK_EQ(files::list(folder, files::Kind::files).size(), std::size_t{4});
         const auto fromFolder = readPack(folder);
         CHECK(fromFolder.has_value());
         CHECK(fromFolder && fromFolder->campaign == pack.campaign &&
@@ -406,38 +403,34 @@ int main(int argc, char **argv) {
         CHECK(!writePack(pack, folder, false).has_value());
 
         // A directory with a stray file or a link is not a pack.
-        QFile stray(QDir(folder).filePath("stray.txt"));
-        CHECK(stray.open(QIODevice::WriteOnly));
-        stray.write("x");
-        stray.close();
+        CHECK(files::write(files::join(folder, "stray.txt"), "x"));
         CHECK(errorOf(readPack(folder)).contains("does not list"));
-        stray.remove();
+        CHECK(files::remove(files::join(folder, "stray.txt")));
         CHECK(readPack(folder).has_value());
-        // A link is refused as a link where the system has symbolic links;
-        // elsewhere what QFile::link makes is at least not accepted.
-        const auto linkPath = QDir(folder).filePath("link.blp");
-        if (QFile::link(zipPath, linkPath)) {
+        // A link is refused as a link where the system lets one be made.
+        const auto linkPath = files::join(folder, "link.blp");
+        std::error_code error;
+        std::filesystem::create_symlink(files::native(zipPath), files::native(linkPath), error);
+        if (!error) {
             CHECK(!readPack(folder).has_value());
-            if (QFileInfo(linkPath).isSymLink()) {
-                CHECK(errorOf(readPack(folder)).contains("a link"));
-            }
-            QFile::remove(linkPath);
+            CHECK(errorOf(readPack(folder)).contains("a link"));
+            files::remove(linkPath);
         }
         CHECK(!readPack(dir.filePath("missing.zip")).has_value());
         CHECK(!readPack(dir.filePath("missing-folder")).has_value());
     }
     // A pack of Mobile Eggbert worlds: text files under the port's names.
     {
-        const auto text = QByteArray::fromStdString(newTextWorld());
+        const auto text = newTextWorld();
         auto other = text;
-        other.replace("music=1", "music=4");
+        other = eggbert::text::replaced(other, "music=1", "music=4");
         const auto port = makePack("Port", GameProfile::mobileEggbert,
                                    {{false, 1, 1}, {false, 1, 10}}, {text, other});
         CHECK(port.has_value());
         if (port) {
             CHECK(port->campaign.game == GameProfile::mobileEggbert);
             CHECK_EQ(port->worlds.size(), std::size_t{2});
-            CHECK_EQ(port->worlds[1].name, QString("world010.txt"));
+            CHECK_EQ(port->worlds[1].name, std::string("world010.txt"));
             CHECK(port->worlds[1].bytes == other);
             CHECK(port->campaign.entries[0].title.empty());
             const auto manifest = writePackManifest(port->campaign);
@@ -461,7 +454,7 @@ int main(int argc, char **argv) {
         CHECK(errorOf(makePack("Port", GameProfile::mobileEggbert, {{false, 1, 1}}, {worldA}))
                   .contains("not a Mobile Eggbert world"));
         CHECK(errorOf(makePack("Port", GameProfile::mobileEggbert, {{false, 1, 1}},
-                               {QByteArray("DescFile: nothing \n")}))
+                               {std::string("DescFile: nothing \n")}))
                   .contains("not a Mobile Eggbert world"));
         // And a text world is not a world of the Windows games.
         CHECK(errorOf(makePack("Two", GameProfile::speedyBlupi2, {{false, 1, 1}}, {text}))

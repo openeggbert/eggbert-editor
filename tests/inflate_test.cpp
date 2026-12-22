@@ -4,10 +4,9 @@
 // raw streams; the bytes below are test data, not code), and against
 // damaged input: it must refuse, never read or write out of bounds.
 #include "app/inflate.hpp"
+#include "base/text.hpp"
 
 #include "check.hpp"
-
-#include <QByteArray>
 
 using namespace eggbert;
 
@@ -55,83 +54,82 @@ const char *const fixedStream =
     "a81a4333a82e434ba8394630938d4c6122165035c646505dc66650734c60269b98c0442ca06a4c8da0ba4ccda1e698c1"
     "4c36838998c3d498c37459c0ccb184996c09b3cb00623b00";
 
-
-QByteArray bytesOf(const char *hex) { return QByteArray::fromHex(hex); }
+std::string bytesOfHex(const char *hex) { return text::fromHex(hex); }
 
 // The text the dynamic and fixed streams were made from.
-QByteArray worldList(int entries) {
-    QByteArray text;
+std::string worldList(int entries) {
+    std::string result;
     for (int index = 0; index < entries; ++index) {
-        text += QByteArray("world") +
-                QByteArray::number((index * index) % 1000).rightJustified(3, '0') + ";";
+        result += std::string("world") +
+                text::padded((index * index) % 1000, 3) + ";";
     }
-    return text;
+    return result;
 }
 
-bool refuses(const QByteArray &stream, qint64 size) { return !inflateRaw(stream, size); }
+bool refuses(const std::string &stream, std::int64_t size) { return !inflateRaw(stream, size); }
 
 } // namespace
 
 int main() {
     // One stream per block type and feature.
     {
-        const auto empty = inflateRaw(bytesOf(emptyStream), 0);
-        CHECK(empty.has_value() && empty->isEmpty());
-        const auto hello = inflateRaw(bytesOf(helloStream), 23);
+        const auto empty = inflateRaw(bytesOfHex(emptyStream), 0);
+        CHECK(empty.has_value() && empty->empty());
+        const auto hello = inflateRaw(bytesOfHex(helloStream), 23);
         CHECK(hello.has_value() && *hello == "hello hello hello hello");
-        const auto stored = inflateRaw(bytesOf(storedStream), 30);
+        const auto stored = inflateRaw(bytesOfHex(storedStream), 30);
         CHECK(stored.has_value() && *stored == "stored bytes, kept as they are");
         // A match that overlaps what it writes (distance 1).
-        const auto run = inflateRaw(bytesOf(runStream), 1000);
-        CHECK(run.has_value() && *run == QByteArray(1000, 'a'));
+        const auto run = inflateRaw(bytesOfHex(runStream), 1000);
+        CHECK(run.has_value() && *run == std::string(1000, 'a'));
         const auto text = worldList(900);
-        CHECK_EQ(text.size(), qsizetype{8100});
-        const auto dynamic = inflateRaw(bytesOf(dynamicStream), text.size());
+        CHECK_EQ(text.size(), std::size_t{8100});
+        const auto dynamic = inflateRaw(bytesOfHex(dynamicStream), text.size());
         CHECK(dynamic.has_value() && *dynamic == text);
-        const auto fixed = inflateRaw(bytesOf(fixedStream), 300);
-        CHECK(fixed.has_value() && *fixed == text.left(300));
+        const auto fixed = inflateRaw(bytesOfHex(fixedStream), 300);
+        CHECK(fixed.has_value() && *fixed == text.substr(0, 300));
         // Several blocks, an empty stored one among them.
-        const auto multi = inflateRaw(bytesOf(multiStream), 312);
-        CHECK(multi.has_value() && *multi == "first part, " + text.left(300));
+        const auto multi = inflateRaw(bytesOfHex(multiStream), 312);
+        CHECK(multi.has_value() && *multi == "first part, " + text.substr(0, 300));
     }
     // The stated size is exact: neither more nor less is accepted, and
     // nothing may follow the stream.
     {
-        const auto hello = bytesOf(helloStream);
+        const auto hello = bytesOfHex(helloStream);
         CHECK(refuses(hello, 22));
         CHECK(refuses(hello, 24));
         CHECK(refuses(hello, 0));
         CHECK(refuses(hello, -1));
-        CHECK(refuses(hello + QByteArray(1, '\0'), 23));
-        CHECK(refuses(bytesOf(storedStream), 29));
-        CHECK(refuses(bytesOf(runStream), 999));
-        const auto more = inflateRaw(bytesOf(runStream), 999);
+        CHECK(refuses(hello + std::string(1, '\0'), 23));
+        CHECK(refuses(bytesOfHex(storedStream), 29));
+        CHECK(refuses(bytesOfHex(runStream), 999));
+        const auto more = inflateRaw(bytesOfHex(runStream), 999);
         CHECK(!more.has_value() && more.error().contains("more than its stated size"));
-        const auto fewer = inflateRaw(bytesOf(runStream), 1001);
+        const auto fewer = inflateRaw(bytesOfHex(runStream), 1001);
         CHECK(!fewer.has_value() && fewer.error().contains("less than its stated size"));
     }
     // Damaged streams, each refused for its own reason.
     {
-        CHECK(refuses(QByteArray(), 0));
-        const auto farBack = inflateRaw(QByteArray::fromHex("030200"), 3);
+        CHECK(refuses(std::string(), 0));
+        const auto farBack = inflateRaw(text::fromHex("030200"), 3);
         CHECK(!farBack.has_value() && farBack.error().contains("damaged"));
-        CHECK(refuses(QByteArray::fromHex("07"), 0)); // block type 3
-        CHECK(refuses(QByteArray::fromHex("010500fafe0102030405"), 5)); // length check
-        const auto cut = inflateRaw(QByteArray::fromHex("010500faff010203"), 5);
+        CHECK(refuses(text::fromHex("07"), 0)); // block type 3
+        CHECK(refuses(text::fromHex("010500fafe0102030405"), 5)); // length check
+        const auto cut = inflateRaw(text::fromHex("010500faff010203"), 5);
         CHECK(!cut.has_value() && cut.error().contains("ends too early"));
-        CHECK(inflateRaw(QByteArray::fromHex("010500faff0102030405"), 5).has_value());
+        CHECK(inflateRaw(text::fromHex("010500faff0102030405"), 5).has_value());
     }
     // Every proper prefix of a stream is refused as ending too early.
     {
         const struct {
             const char *hex;
-            qint64 size;
+            std::int64_t size;
         } streams[] = {{helloStream, 23}, {storedStream, 30}, {dynamicStream, 8100},
                        {multiStream, 312}, {runStream, 1000}};
         for (const auto &stream : streams) {
-            const auto whole = bytesOf(stream.hex);
-            for (qsizetype length = 0; length < whole.size(); ++length) {
-                const auto result = inflateRaw(whole.left(length), stream.size);
+            const auto whole = bytesOfHex(stream.hex);
+            for (std::size_t length = 0; length < whole.size(); ++length) {
+                const auto result = inflateRaw(whole.substr(0, length), stream.size);
                 CHECK(!result.has_value());
                 if (result.has_value() || !result.error().contains("ends too early")) {
                     CHECK(!"a prefix was not reported as ending too early");
@@ -146,20 +144,20 @@ int main() {
     {
         const struct {
             const char *hex;
-            qint64 size;
+            std::int64_t size;
         } streams[] = {{helloStream, 23}, {runStream, 1000}, {fixedStream, 300},
                        {dynamicStream, 8100}, {multiStream, 312}, {storedStream, 30}};
         int refused = 0;
         int accepted = 0;
         for (const auto &stream : streams) {
-            const auto whole = bytesOf(stream.hex);
-            for (qsizetype index = 0; index < whole.size(); ++index) {
+            const auto whole = bytesOfHex(stream.hex);
+            for (std::size_t index = 0; index < whole.size(); ++index) {
                 for (int bit = 0; bit < 8; ++bit) {
                     auto changed = whole;
                     changed[index] = static_cast<char>(changed[index] ^ (1 << bit));
                     const auto result = inflateRaw(changed, stream.size);
                     if (result) {
-                        CHECK_EQ(result->size(), qsizetype{stream.size});
+                        CHECK_EQ(result->size(), static_cast<std::size_t>(stream.size));
                         ++accepted;
                     } else {
                         ++refused;

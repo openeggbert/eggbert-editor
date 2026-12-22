@@ -31,6 +31,15 @@ void reportEqual(const Left &left, const Right &right, std::string_view expressi
     }
 }
 
+// How often a text holds another one.
+inline std::size_t occurrences(std::string_view text, std::string_view part) {
+    std::size_t count = 0;
+    for (auto at = text.find(part); at != text.npos; at = text.find(part, at + part.size())) {
+        ++count;
+    }
+    return count;
+}
+
 inline int finish(std::string_view name) {
     if (failureCount != 0) {
         std::cerr << name << ": " << failureCount << " failed check(s)\n";
