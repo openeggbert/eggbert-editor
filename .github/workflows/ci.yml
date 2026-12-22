@@ -167,6 +167,7 @@ jobs:
 
       # Everything that fails is wanted in one run.
       - name: Build
+        id: build
         run: cmake --build D:/b --parallel 4 -- -k 0
 
       # Also after errors, so that the next run goes on from here.
@@ -183,10 +184,11 @@ jobs:
         run: ctest --test-dir D:/b --output-on-failure --parallel 3
 
       - name: Package
+        if: always() && steps.build.outcome == 'success'
         run: cd D:/b && cpack -G ZIP -B D:/packages
 
       - name: Look at what the program needs beside it
-        if: always()
+        if: always() && steps.build.outcome == 'success'
         run: |
           mkdir -p /d/try && cd /d/try && unzip -q /d/packages/*.zip
           find . -name "*.exe" -o -name "*.dll" | while read -r file; do
@@ -195,7 +197,7 @@ jobs:
           ! find . -name "*.exe" -o -name "*.dll" | xargs objdump -p | grep -E "DLL Name: (lib|zlib|msys)"
 
       - name: Try the window
-        if: always()
+        if: always() && steps.build.outcome == 'success'
         shell: pwsh
         run: openeggbert/eggbert-editor/tools/try_window.ps1 D:/try D:/shots
 
@@ -282,6 +284,7 @@ jobs:
             -DCMAKE_POLICY_VERSION_MINIMUM=3.5
 
       - name: Build
+        id: build
         run: cmake --build build --parallel 3 -- -k 0
 
       # Also after errors, so that the next run goes on from here.
@@ -298,10 +301,11 @@ jobs:
         run: ctest --test-dir build --output-on-failure --parallel 3
 
       - name: Package
+        if: always() && steps.build.outcome == 'success'
         run: cd build && cpack -G DragNDrop -B "$PWD/packages"
 
       - name: Look at what the program needs beside it
-        if: always()
+        if: always() && steps.build.outcome == 'success'
         run: |
           mkdir -p try && hdiutil attach build/packages/*.dmg -nobrowse -mountpoint "$PWD/image"
           cp -R image/. try/ && hdiutil detach image
@@ -313,7 +317,7 @@ jobs:
           ! find "$app" -type f -perm +111 | xargs otool -L | grep -E "/opt/|/usr/local|/Users/.*\(compat"
 
       - name: Try the window
-        if: always()
+        if: always() && steps.build.outcome == 'success'
         run: openeggbert/eggbert-editor/tools/try_window.sh try shots
 
       - name: Keep the pictures

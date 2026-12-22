@@ -9,6 +9,7 @@
 #include "ui/file_dialog.hpp"
 
 #include "check.hpp"
+#include "hidden_file.hpp"
 #include "desk.hpp"
 
 using namespace eggbert;
@@ -59,6 +60,7 @@ int main() {
     for (const auto *name : {"b.blp", "A.BLP", "c.xch", "notes.txt", ".secret.blp"}) {
         CHECK(files::write(dir.filePath(name), "x"));
     }
+    CHECK(test::hide(dir.filePath(".secret.blp")));
     CHECK(files::createDirectories(dir.filePath("Žába/inner")));
     CHECK(files::write(dir.filePath("Žába/deep.blp"), "x"));
 

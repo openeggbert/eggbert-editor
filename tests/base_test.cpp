@@ -17,6 +17,7 @@
 #include <thread>
 
 #include "check.hpp"
+#include "hidden_file.hpp"
 
 using namespace eggbert;
 
@@ -82,8 +83,13 @@ void paths() {
     CHECK_EQ(files::extension("/a/b.c.blp"), std::string("blp"));
     CHECK_EQ(files::extension("/a.b/c"), std::string());
     CHECK_EQ(files::join("/a", "b"), std::string("/a/b"));
-    CHECK_EQ(files::join("/a", "/b"), std::string("/b"));
-    CHECK_EQ(files::absolute("/a/./b/../c"), std::string("/a/c"));
+#ifdef _WIN32
+    const std::string root = "C:/";
+#else
+    const std::string root = "/";
+#endif
+    CHECK_EQ(files::join(root + "a", root + "b"), root + "b");
+    CHECK_EQ(files::absolute(root + "a/./b/../c"), root + "a/c");
 
     const auto path = dir.filePath("Žába 1.txt");
     CHECK(files::write(path, "one"));
@@ -112,7 +118,7 @@ void paths() {
     CHECK(files::write(dir.filePath("b.BLP"), ""));
     CHECK(!files::rename(path, dir.filePath("b.BLP")));
     CHECK(files::rename(path, dir.filePath("a.txt")));
-    CHECK(files::write(dir.filePath(".hidden"), ""));
+    CHECK(files::write(dir.filePath(".hidden"), "") && test::hide(dir.filePath(".hidden")));
     CHECK(files::createDirectories(dir.filePath("C/deep")));
     CHECK(files::list(dir.path(), files::Kind::files) == (StringList{"a.txt", "b.BLP"}));
     CHECK(files::list(dir.path(), files::Kind::files, false, {"blp"}) == (StringList{"b.BLP"}));
