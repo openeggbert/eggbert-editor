@@ -69,6 +69,7 @@ byFrequency(const std::map<std::int16_t, std::size_t> &counts) {
 
 StatisticsPanel::StatisticsPanel() {
     setContentsMargins(0, 0, 0, 0);
+    setMinWidth(340);
     tree_ = makeStretched<ui::TreeBox>();
     tree_->setObjectName("statisticsTree");
     tree_->setAccessibleName(tr("World statistics"));

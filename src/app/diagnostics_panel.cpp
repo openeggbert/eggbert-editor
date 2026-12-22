@@ -93,6 +93,7 @@ std::string formatFix(const WorldDocument &document, const DoctorFix &fix) {
 
 DiagnosticsPanel::DiagnosticsPanel() {
     setContentsMargins(4, 4, 4, 4);
+    setMinHeight(180);
 
     summary_ = make<ui::Label>();
     summary_->setObjectName("diagnosticsSummary");

@@ -163,8 +163,9 @@ int main() {
     CHECK(!tab->canvas()->renderOptions().showLabels);
 
     // Layouts.
+    // Open; it may be behind another tab.
     const auto visible = [&](const char *name) {
-        return window.docks()->dock(name)->isVisible();
+        return window.docks()->dock(name)->isOpen();
     };
     window.action("viewLayoutValidation")->trigger();
     CHECK(visible("diagnosticsDock"));
@@ -218,7 +219,7 @@ int main() {
         const auto bundlePath = dir.filePath("bundle.txt");
         window.prompts.saveTextPath = [&](const std::string &) { return bundlePath; };
         window.action("helpDiagnosticsBundle")->trigger();
-                CHECK(files::read(bundlePath).value_or(std::string())) == bundle);
+        CHECK(files::read(bundlePath).value_or(std::string()) == bundle);
         CHECK(!window.saveDiagnosticsBundle(bundlePath + "/nope.txt"));
     }
 

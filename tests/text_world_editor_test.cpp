@@ -252,8 +252,17 @@ int main() {
         // Dragging: a line shows what it would write and writes on release.
         auto *canvas = editor->canvas();
         const auto at = [&](int x, int y) {
-            return Spot(x * canvas->cellSize() + 2, y * canvas->cellSize() + 2);
+            return Spot(x * canvas->cellSize() + 2 - canvas->horizontalBar()->getValue(),
+                        y * canvas->cellSize() + 2 - canvas->verticalBar()->getValue());
         };
+        const auto scrollTo = [&](int x, int y) {
+            for (const auto &[bar, cell] : {std::pair(canvas->horizontalBar(), x),
+                                            std::pair(canvas->verticalBar(), y)}) {
+                bar->setValue(std::min<double>(cell * canvas->cellSize(), bar->getMax()));
+            }
+            desk.settle();
+        };
+        scrollTo(48, 48);
         editor->setTool(TextTool::line);
         desk.mousePress(canvas, at(50, 50));
         desk.mouseMove(canvas, at(53, 50));
@@ -273,6 +282,7 @@ int main() {
         editor->undoButton()->click();
         CHECK(textOf(editor) == before);
         editor->setTool(TextTool::select);
+        scrollTo(56, 58);
         desk.mousePress(canvas, at(60, 60));
         desk.mouseMove(canvas, at(58, 61));
         desk.mouseRelease(canvas, at(58, 61));
@@ -280,6 +290,7 @@ int main() {
         CHECK(textOf(editor) == before); // selecting writes nothing
         // Paint still follows the pointer, without gaps on a fast drag.
         editor->setTool(TextTool::paint);
+        scrollTo(68, 8);
         desk.mousePress(canvas, at(70, 10));
         desk.mouseMove(canvas, at(74, 10));
         desk.mouseRelease(canvas, at(74, 10));

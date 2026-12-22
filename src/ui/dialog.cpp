@@ -197,12 +197,21 @@ Window *windowOf(const Node &node) {
 
 // ---- Dialog
 
+void takeIcons(Stage &stage, const Window *owner) {
+    if (const auto *other = dynamic_cast<const Stage *>(owner)) {
+        for (const auto &icon : other->getIcons()) {
+            stage.getIcons().add(icon);
+        }
+    }
+}
+
 Dialog::Dialog(Window *owner, const std::string &title)
     : layout_(std::make_shared<Column>()), stage_(std::make_unique<Stage>()) {
     layout_->setSpacing(8);
     layout_->setPadding(cnaui::geometry::Insets(10));
     stage_->setTitle(title);
     stage_->initOwner(owner);
+    takeIcons(*stage_, owner);
     const auto scene = std::make_shared<cnaui::scene::Scene>(layout_);
     dress(scene);
     stage_->setScene(scene);
@@ -290,9 +299,6 @@ void Dialog::activate() {
 }
 
 void Dialog::done(bool accepted) {
-    if (!stage_->isShowing()) {
-        return;
-    }
     accepted_ = accepted;
     stage_->hide();
     finished(accepted);

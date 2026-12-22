@@ -23,6 +23,7 @@ Phrase tr(std::string_view text, int count = -1) {
 
 InspectorPanel::InspectorPanel() {
     setContentsMargins(4, 4, 4, 4);
+    setMinHeight(220);
 
     auto *jumpRow = make<ui::Row>();
     jumpEdit_ = jumpRow->makeStretched<ui::LineEdit>();

@@ -358,7 +358,7 @@ int main() {
         if (minimap != nullptr) {
             minimap->setPrefSize(300, 300);
             minimap->resize(300, 300);
-            desk.settle();
+            minimap->layout(); // the stage shows the last window
             const auto picture = minimap->picture();
             bool found = false;
             for (int y = 0; y < picture.height() && !found; ++y) {

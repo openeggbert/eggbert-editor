@@ -64,8 +64,22 @@ public:
         Base::setVisible(visible);
         this->setManaged(visible);
     }
-    void show() { setVisible(true); }
-    void hide() { setVisible(false); }
+    // Of a control that opens something, like the list of a choice, these are
+    // its own functions; they must not be replaced.
+    void show() {
+        if constexpr (requires(Base &base) { base.show(); }) {
+            Base::show();
+        } else {
+            setVisible(true);
+        }
+    }
+    void hide() {
+        if constexpr (requires(Base &base) { base.hide(); }) {
+            Base::hide();
+        } else {
+            setVisible(false);
+        }
+    }
     [[nodiscard]] bool isHidden() const { return !Base::isVisible(); }
     [[nodiscard]] bool isShown() const { return isOnScreen(*this); }
     [[nodiscard]] bool hasFocus() const { return this->isFocused() || this->isFocusWithin(); }

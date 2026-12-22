@@ -55,6 +55,7 @@ std::string fieldLabel(ObjectField field) {
 
 ObjectsPanel::ObjectsPanel() {
     setContentsMargins(4, 4, 4, 4);
+    setMinWidth(340);
 
     capacity_ = make<ui::Label>();
     capacity_->setObjectName("capacityLabel");

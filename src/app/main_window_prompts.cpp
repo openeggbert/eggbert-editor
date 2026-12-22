@@ -161,7 +161,11 @@ void MainWindow::installDefaultPrompts() {
                 const auto count = bytes ? static_cast<std::size_t>(bytes->size()) : 4u;
                 StringList now;
                 for (std::size_t index = 0; index < count && *at + index < size; ++index) {
-                    now << text::replaced(formatHex(current.subspan(*at + index, 1)), " ", "");
+                    auto digits = formatHex(current.subspan(*at + index, 1));
+                    std::ranges::transform(digits, digits.begin(), [](char digit) {
+                        return digit >= 'a' ? static_cast<char>(digit - 'a' + 'A') : digit;
+                    });
+                    now << digits;
                 }
                 text = tr("Stored there now: %1").arg(now.join(" "));
                 if (!bytes) {

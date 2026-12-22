@@ -60,6 +60,7 @@ private:
     Action toggle_;
     std::shared_ptr<Panel> panel_;
     std::unique_ptr<Window> window_; // while it floats and is shown
+    double leastWidth_ = 0, leastHeight_ = 0; // of the content
     bool open_ = true;
     bool floating_ = false;
     bool seen_ = false;
@@ -150,6 +151,8 @@ private:
     // Gives the floating docks their windows and takes back the others.
     void arrangeWindows();
     void arrangeWindowsSoon();
+    // The least extent of a side at which its docks can be used.
+    [[nodiscard]] double needed(Side side) const;
     void tellSeen();
     void moveHandle(Side side, std::size_t at, double x, double y);
 

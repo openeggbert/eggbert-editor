@@ -101,6 +101,11 @@ MainWindow::MainWindow(ui::Stage &stage) : stage_(&stage), root_(std::make_share
     dress(scene);
     stage_->setScene(scene);
     stage_->setTitle(tr("Eggbert Editor"));
+    if (stage_->getIcons().isEmpty()) {
+        for (const int size : {16, 24, 32, 48, 64, 128, 256}) {
+            stage_->getIcons().add(applicationIcon(size).image());
+        }
+    }
     stage_->addEventHandler(cnaui::stage::WindowEvent::WINDOW_CLOSE_REQUEST,
                             [this](cnaui::stage::WindowEvent &event) {
                                 if (!closing()) {

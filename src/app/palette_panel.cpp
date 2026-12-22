@@ -130,6 +130,7 @@ std::vector<int> allTileValues(const ProfileInfo *info, SectionKind layer) {
 
 PalettePanel::PalettePanel() {
     setContentsMargins(4, 4, 4, 4);
+    setMinWidth(260);
 
     hint_ = make<ui::Label>();
     hint_->setObjectName("paletteHint");
@@ -161,7 +162,7 @@ PalettePanel::PalettePanel() {
     appearance_->setAccessibleName(tr("Object appearance"));
     appearance_->setToolTip(tr("Choose the appearance to use when placing this object."));
     appearance_->setIconSize(32);
-    appearance_->hide();
+    appearance_->setVisible(false);
     appearance_->activated.connect([this](int row) {
         const auto *preset = findObjectPreset(profile_, appearanceId_);
         if (!preset || row < 0) {
@@ -332,7 +333,7 @@ void PalettePanel::setCurrentPreset(const std::string &id, std::optional<std::in
     selectByData(objects_, id);
     const auto *preset = objects_->currentItem() ? findObjectPreset(profile_, id) : nullptr;
     if (!preset || (!preset->iconIsChoice && !preset->hasColourVariants())) {
-        appearance_->hide();
+        appearance_->setVisible(false);
         return;
     }
     if (appearanceId_ != id) {
@@ -352,7 +353,7 @@ void PalettePanel::setCurrentPreset(const std::string &id, std::optional<std::in
     }
     const int value = appearance.value_or(preset->iconIsChoice ? preset->icon : preset->channel);
     appearance_->setCurrentIndex(appearance_->findData(value));
-    appearance_->show();
+    appearance_->setVisible(true);
 }
 
 void PalettePanel::setCurrentBrush(const std::string &id) {
@@ -666,7 +667,7 @@ void PalettePanel::rebuildObjects() {
     const ui::Quiet quiet(objects_);
     objects_->clear();
     appearanceId_.clear();
-    appearance_->hide();
+    appearance_->setVisible(false);
     std::vector<const ObjectPreset *> shown;
     bool editorGroup = false;
     for (const auto &group : editorGroups(profile_)) {

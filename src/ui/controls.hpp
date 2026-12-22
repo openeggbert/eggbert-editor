@@ -207,6 +207,13 @@ public:
     Signal<int> valueChanged;
     Signal<> editingFinished;
 
+protected:
+    // The widest value and the arrows beside it.
+    [[nodiscard]] double computePrefWidth(double height) const override {
+        constexpr double leastText = 20; // what cna-ui leaves for the text at least
+        return computeMinWidth(height) - leastText + getEditor()->prefWidth(-1);
+    }
+
 private:
     class Converter;
     [[nodiscard]] std::string shown(int value) const;

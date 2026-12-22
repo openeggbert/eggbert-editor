@@ -36,7 +36,7 @@ ui::ListItem *itemWith(ui::ListBox *list, const ui::Data &data) {
     return nullptr;
 }
 
-Colour iconPixel(const ui::ListItem *item, int size, int x, int y) {
+Colour iconPixel(const ui::ListItem *item, int, int x, int y) {
     return item->picture().pixel(x, y);
 }
 
@@ -109,7 +109,8 @@ int main() {
 
     // The panel alone.
     {
-        PalettePanel panel;
+        const auto own = std::make_shared<PalettePanel>();
+        auto &panel = *own;
         CHECK(panel.hintVisible());
         CHECK(panel.hintText().contains("Choose the game"));
         CHECK_EQ(panel.tileList()->count(), 1 + 256);
@@ -153,7 +154,7 @@ int main() {
 
         // Marking the current choice emits nothing.
         int emitted = 0;
-        panel.tileChosen.connect([&](int) { ++emitted; });
+        panel.tileChosen.connect([&](int, int) { ++emitted; });
         panel.presetChosen.connect([&](const std::string &) { ++emitted; });
         panel.setCurrentTile(12);
         panel.setCurrentPreset("treasure");
@@ -180,8 +181,10 @@ int main() {
             chosenValue = value;
         });
         panel.brushChosen.connect([&](const std::string &id) { chosenBrush = id; });
-        panel.resize(320, 800);
-        panel.show();
+        cnaui::stage::Stage beside;
+        beside.initOwner(&desk.stage());
+        beside.setScene(std::make_shared<cnaui::scene::Scene>(own, 320, 700));
+        beside.show();
         desk.settle();
         // A bigDecor group: its seven kinds, 29 pictures, after the empty cell.
         CHECK(panel.showTileGroup("scenery"));
@@ -317,8 +320,8 @@ int main() {
             CHECK(itemWith(panel.tileList(), 404)->toolTip().contains("Dripping trap"));
             CHECK(itemWith(panel.tileList(), 384)->toolTip().contains("Floor switch"));
             CHECK(panel.showTileGroup(PalettePanel::allForegroundGroup));
-            CHECK(hiddenIn(panel, panel.musicList()) == (game == GameProfile::mobileEggbert));
-            CHECK(hiddenIn(panel, panel.sizeButton(true, true)) == (game == GameProfile::mobileEggbert));
+            CHECK(panel.musicList()->getParent()->isVisible() != (game == GameProfile::mobileEggbert));
+            CHECK(panel.sizeButton(true, true)->getParent()->isVisible() != (game == GameProfile::mobileEggbert));
         }
         panel.setContext(GameProfile::speedyBlupi2, SectionKind::foreground, nullptr);
         CHECK_EQ(panel.objectList()->count(),
@@ -388,7 +391,7 @@ int main() {
         auto *presetCombo = find<ui::ComboBox>(window, "objectPresetCombo");
         CHECK(presetCombo != nullptr && !presetCombo->itemPicture(0).empty());
         CHECK(!window.action("objectCreate_treasure")->icon().empty());
-        const auto comboIconBefore = presetCombo->itemPicture(0);
+        const auto comboIconBefore = presetCombo->itemPicture(0).png();
 
         // The button in the hint asks for the game directory.
         auto *choose = find<ui::Button>(*palette, "paletteChooseDirectory");
@@ -421,11 +424,11 @@ int main() {
         click(palette->objectList(), itemWith(palette->objectList(), "treasure"));
         CHECK(tab->placePreset() != nullptr && tab->placePreset()->id == "treasure");
         CHECK(tab->tool() == Tool::placeObject);
-        CHECK_EQ(presetCombo->currentData().toString(), std::string("treasure"));
+        CHECK_EQ(presetCombo->currentData().toText(), std::string("treasure"));
         // Choosing in the tool bar marks the palette entry.
         presetCombo->setCurrentIndex(presetCombo->findData("egg"));
         desk.settle();
-        CHECK_EQ(palette->objectList()->currentItem()->data().toString(),
+        CHECK_EQ(palette->objectList()->currentItem()->data().toText(),
                  std::string("egg"));
 
         auto *appearance = find<ui::ComboBox>(*palette, "paletteObjectAppearance");
@@ -458,7 +461,7 @@ int main() {
         desk.settle();
         auto *brush = palette->brushList()->item(0);
         click(palette->brushList(), brush);
-        CHECK_EQ(tab->adaptiveBrush(), brush->data().toString());
+        CHECK_EQ(tab->adaptiveBrush(), brush->data().toText());
         CHECK(tab->tool() == Tool::adaptive);
 
         // The tile list follows the active layer.
@@ -476,14 +479,14 @@ int main() {
         CHECK(palette->showsArtwork());
         CHECK(!palette->hintVisible());
         CHECK(iconPixel(itemWith(palette->tileList(), 9), 48, 2, 2) == spriteColor(0, 9));
-        CHECK(presetCombo->itemPicture(0) != comboIconBefore);
+        CHECK(presetCombo->itemPicture(0).png() != comboIconBefore);
         // ... and switching artwork off returns to the swatches.
         window.setArtworkEnabled(false);
         desk.settle();
         CHECK(!palette->showsArtwork());
         CHECK(iconPixel(itemWith(palette->tileList(), 9), 48, 2, 2) ==
               schematicTileColor(SectionKind::foreground, 9));
-        CHECK(presetCombo->itemPicture(0) == comboIconBefore);
+        CHECK(presetCombo->itemPicture(0).png() == comboIconBefore);
         window.setArtworkEnabled(true);
 
         // Nothing above touched the document.

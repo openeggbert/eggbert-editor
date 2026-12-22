@@ -469,6 +469,31 @@ int main() {
     CHECK(!section->moveSection({9,8},{99,8}));
     CHECK(!section->moveSection({9,8},{97,8})); // path end would be outside
     CHECK(snapshot == toVector(section->document().currentBytes()));
+    // Every choice opens its list by a click, takes a key and closes again.
+    window.openPath(path);
+    desk.settle();
+    int opened = 0;
+    for (auto *combo : all<ui::ComboBox>(window)) {
+        if (!combo->isShown() || !combo->isEnabled() || combo->count() < 2) {
+            continue;
+        }
+        ++opened;
+        desk.mouseClick(combo, Spot(12, combo->getHeight() / 2));
+        CHECK(combo->isShowing());
+        desk.settle();
+        CHECK(combo->isShowing());
+        desk.key(Key::ESCAPE);
+        CHECK(!combo->isShowing());
+    }
+    CHECK(opened >= 4);
+    auto *layers = find<ui::ComboBox>(window, "layerCombo");
+    CHECK_EQ(layers->currentIndex(), 0);
+    desk.mouseClick(layers, Spot(12, layers->getHeight() / 2));
+    desk.settle();
+    desk.key(Key::DOWN);
+    desk.key(Key::ENTER);
+    CHECK(!layers->isShowing());
+    CHECK_EQ(layers->currentIndex(), 1);
     CHECK(window.close());
     return test::finish("tools");
 }

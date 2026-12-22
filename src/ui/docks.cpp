@@ -208,6 +208,7 @@ public:
         });
         stage_.initStyle(cnaui::stage::StageStyle::UNDECORATED);
         stage_.initOwner(owner);
+        takeIcons(stage_, owner);
         stage_.setTitle(dock.title_);
         stage_.setScene(scene);
         stage_.addEventHandler(cnaui::stage::WindowEvent::WINDOW_CLOSE_REQUEST,
@@ -325,6 +326,9 @@ Dock::Dock(DockArea &area, std::string name, std::string title, NodePtr content)
     : area_(area), name_(std::move(name)), title_(std::move(title)), content_(std::move(content)),
       toggle_(title_, name_ + "Toggle") {
     if (auto *region = dynamic_cast<Region *>(content_.get())) {
+        // The dock takes care of it: in a small window the panel is cut.
+        leastWidth_ = std::max(0.0, region->getMinWidth());
+        leastHeight_ = std::max(0.0, region->getMinHeight());
         region->setMinSize(0, 0);
     }
     panel_ = std::make_shared<Panel>(*this);
@@ -630,6 +634,28 @@ void DockArea::tellSeen() {
     }
 }
 
+double DockArea::needed(Side side) const {
+    double extent = 0;
+    for (const auto &group : sides_[index(side)].groups) {
+        if (group->front == nullptr) {
+            continue;
+        }
+        const auto shown = std::ranges::count_if(
+            group->docks, [](const Dock *dock) { return dock->open_ && !dock->floating_; });
+        for (const auto *dock : group->docks) {
+            if (!dock->open_ || dock->floating_) {
+                continue;
+            }
+            // Of all its tabs, so that nothing moves when another one is chosen.
+            const double tabs = shown > 1 && group->tabs ? group->tabs->getHeight() : 0;
+            extent = std::max(extent, isUpright(side) ? dock->leastWidth_
+                              : dock->leastHeight_ > 0 ? dock->leastHeight_ + titleHeight + tabs
+                                                       : 0);
+        }
+    }
+    return extent;
+}
+
 void DockArea::layoutChildren() {
     if (layingOut_) {
         return;
@@ -659,8 +685,8 @@ void DockArea::layoutChildren() {
         }
         const bool upright = isUpright(side);
         const double room = upright ? rest.width : rest.height;
-        // The middle always keeps some room.
-        const double extent = std::clamp(place.extent, std::min(least, room / 2),
+        // The docks get what they need, but the middle always keeps some room.
+        const double extent = std::clamp(std::max(place.extent, needed(side)), std::min(least, room / 2),
                                          std::max(std::min(least, room / 2), room - 160));
         switch (side) {
         case Side::left:
@@ -767,7 +793,7 @@ void DockArea::moveHandle(Side side, std::size_t at, double x, double y) {
                               : side == Side::top   ? y - area.y
                                                     : area.bottom() - y;
         const double room = isUpright(side) ? getWidth() : getHeight();
-        place.extent = std::clamp(extent, least, std::max(least, room - 160));
+        place.extent = std::clamp(std::max(extent, needed(side)), least, std::max(least, room - 160));
         requestLayout();
         return;
     }

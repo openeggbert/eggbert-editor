@@ -58,6 +58,9 @@ template <typename T>
 // The window a node is in; nullptr when it is in none.
 [[nodiscard]] Window *windowOf(const Node &node);
 
+// Gives a window the icons of the one it belongs to.
+void takeIcons(Stage &stage, const Window *owner);
+
 // A window that belongs to another one.
 class Dialog {
 public:
