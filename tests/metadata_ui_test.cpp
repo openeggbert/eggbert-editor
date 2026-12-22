@@ -3,56 +3,30 @@
 #include "app/main_window.hpp"
 #include "app/metadata_dialog.hpp"
 
+#include "base/files.hpp"
+
 #include "check.hpp"
+#include "desk.hpp"
 #include "fixture.hpp"
 #include "generated_game.hpp"
-
-#include <QAction>
-#include <QApplication>
-#include <QCheckBox>
-#include <QComboBox>
-#include <QDialogButtonBox>
-#include <QFile>
-#include <QLabel>
-#include <QLineEdit>
-#include <QListWidget>
-#include <QPushButton>
-#include <QSettings>
-#include <QSpinBox>
-#include <QStandardPaths>
-#include <QTemporaryDir>
-#include <QTest>
 
 using namespace eggbert;
 using namespace eggbert::test;
 
 namespace {
 
-void writeWorld(const QString &path, const Bytes &bytes) {
-    QFile file(path);
-    CHECK(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
-    file.write(reinterpret_cast<const char *>(bytes.data()), static_cast<qsizetype>(bytes.size()));
-}
-
-QPoint cellCentre(const WorldCanvas *canvas, std::size_t x, std::size_t y) {
-    const auto &transform = canvas->transform();
-    return QPoint(static_cast<int>(transform.toScreenX(static_cast<double>(x) * 64 + 32)),
-                  static_cast<int>(transform.toScreenY(static_cast<double>(y) * 64 + 32)));
+void writeWorld(const std::string &path, const Bytes &bytes) {
+    CHECK(files::write(path, stringOf(bytes)));
 }
 
 bool okEnabled(const MetadataDialog &dialog) {
-    return dialog.findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok)->isEnabled();
+    return find<ui::ButtonBox>(dialog)->button(ui::Standard::ok)->isEnabled();
 }
 
 } // namespace
 
-int main(int argc, char **argv) {
-    QStandardPaths::setTestModeEnabled(true);
-    QApplication app(argc, argv);
-    QApplication::setOrganizationName("eggbert-editor-tests");
-    QApplication::setApplicationName("metadata-ui-test");
-    QSettings().clear();
-
+int main() {
+    Desk desk("metadata-ui-test");
     auto bytes = blankWorld(fxRevision13);
     putText(bytes, 376, "Caf\xE9");
     put16(bytes, 222, 3);
@@ -70,8 +44,8 @@ int main(int argc, char **argv) {
         MetadataDialog dialog(world, GameProfile::mobileEggbert);
         dialog.setTextWorld(true);
         dialog.setGame(nullptr, nullptr);
-        auto *music = dialog.findChild<QSpinBox *>("musicSpin");
-        auto *scroll = dialog.findChild<QCheckBox *>("scrollXCheck");
+        auto *music = find<ui::SpinBox>(dialog, "musicSpin");
+        auto *scroll = find<ui::CheckBox>(dialog, "scrollXCheck");
         CHECK(music->isHidden() && dialog.musicList()->isHidden() && scroll->isHidden());
         music->setValue(7);
         scroll->setChecked(!scroll->isChecked());
@@ -83,9 +57,9 @@ int main(int argc, char **argv) {
     {
         const WorldView world(bytes);
         MetadataDialog dialog(world, GameProfile::speedyBlupi1);
-        auto *name = dialog.findChild<QLineEdit *>("nameEdit");
-        auto *music = dialog.findChild<QSpinBox *>("musicSpin");
-        auto *region = dialog.findChild<QSpinBox *>("regionSpin");
+        auto *name = find<ui::LineEdit>(dialog, "nameEdit");
+        auto *music = find<ui::SpinBox>(dialog, "musicSpin");
+        auto *region = find<ui::SpinBox>(dialog, "regionSpin");
         CHECK_EQ(name->text(), QString::fromUtf8("Café"));
         CHECK_EQ(music->value(), 3);
         CHECK_EQ(region->value(), 40);
@@ -96,10 +70,10 @@ int main(int argc, char **argv) {
         CHECK(dialog.metadata().value() == readMetadata(world).value());
         CHECK(dialog.messages().contains("stored region 40"));
         // The unusual stored direction stays selectable.
-        auto *direction4 = dialog.findChild<QComboBox *>("start4Direction");
+        auto *direction4 = find<ui::ComboBox>(dialog, "start4Direction");
         CHECK_EQ(direction4->count(), 3);
         CHECK_EQ(direction4->currentData().toInt(), 9);
-        CHECK_EQ(dialog.findChild<QComboBox *>("start1Direction")->count(), 2);
+        CHECK_EQ(find<ui::ComboBox>(dialog, "start1Direction")->count(), 2);
 
         // A changed region must be in the profile's range.
         region->setValue(24);
@@ -117,9 +91,9 @@ int main(int argc, char **argv) {
         name->setText(QString::fromUtf8("Čaj")); // not in Windows-1252
         CHECK(!dialog.isValid());
         CHECK(dialog.messages().contains("cannot be stored"));
-        name->setText(QString(100, 'x'));
+        name->setText(std::string(100, 'x'));
         CHECK(!dialog.isValid());
-        name->setText(QString(60, 'x'));
+        name->setText(std::string(60, 'x'));
         CHECK(dialog.isValid());
         CHECK(dialog.messages().contains("at most 40 characters"));
         name->setText(QString::fromUtf8("€ 5"));
@@ -127,9 +101,9 @@ int main(int argc, char **argv) {
         CHECK((dialog.metadata()->name ==
                Bytes{std::byte{0x80}, std::byte{' '}, std::byte{'5'}}));
 
-        dialog.findChild<QCheckBox *>("scrollYCheck")->setChecked(false);
-        dialog.findChild<QSpinBox *>("start2X")->setValue(642);
-        dialog.findChild<QComboBox *>("start2Direction")->setCurrentIndex(0);
+        find<ui::CheckBox>(dialog, "scrollYCheck")->setChecked(false);
+        find<ui::SpinBox>(dialog, "start2X")->setValue(642);
+        find<ui::ComboBox>(dialog, "start2Direction")->setCurrentIndex(0);
         const auto edited = dialog.metadata().value();
         CHECK(!edited.scrollsVertically);
         CHECK(edited.scrollsHorizontally);
@@ -142,14 +116,14 @@ int main(int argc, char **argv) {
     {
         const WorldView world(bytes);
         MetadataDialog sb2(world, GameProfile::speedyBlupi2);
-        sb2.findChild<QSpinBox *>("regionSpin")->setValue(31);
+        find<ui::SpinBox>(sb2, "regionSpin")->setValue(31);
         CHECK(sb2.isValid());
-        sb2.findChild<QSpinBox *>("regionSpin")->setValue(32);
+        find<ui::SpinBox>(sb2, "regionSpin")->setValue(32);
         CHECK(!sb2.isValid());
         MetadataDialog unknown(world, GameProfile::unknown);
-        CHECK(!unknown.findChild<QSpinBox *>("musicSpin")->isEnabled());
-        CHECK(!unknown.findChild<QSpinBox *>("regionSpin")->isEnabled());
-        CHECK(unknown.findChild<QLineEdit *>("nameEdit")->isEnabled());
+        CHECK(!find<ui::SpinBox>(unknown, "musicSpin")->isEnabled());
+        CHECK(!find<ui::SpinBox>(unknown, "regionSpin")->isEnabled());
+        CHECK(find<ui::LineEdit>(unknown, "nameEdit")->isEnabled());
         CHECK(unknown.isValid());
         CHECK(unknown.messages().contains("choose a game profile"));
         // A revision 1.2 file gets the "title is ignored" note.
@@ -171,27 +145,27 @@ int main(int argc, char **argv) {
         MetadataDialog dialog(world, GameProfile::speedyBlupi1);
         CHECK(dialog.isValid());
         CHECK(dialog.messages().contains("without a terminator"));
-        dialog.findChild<QSpinBox *>("musicSpin")->setValue(5);
+        find<ui::SpinBox>(dialog, "musicSpin")->setValue(5);
         const auto edited = dialog.metadata().value();
         CHECK_EQ(edited.name.size(), std::size_t{100});
         CHECK_EQ(edited.music, std::int16_t{5});
         // Typing a different over-long title is refused; a short one is fine.
-        dialog.findChild<QLineEdit *>("nameEdit")->setText(QString(100, 'U'));
+        find<ui::LineEdit>(dialog, "nameEdit")->setText(std::string(100, 'U'));
         CHECK(!dialog.isValid());
-        dialog.findChild<QLineEdit *>("nameEdit")->setText("Short");
+        find<ui::LineEdit>(dialog, "nameEdit")->setText("Short");
         CHECK(dialog.isValid());
         CHECK_EQ(dialog.metadata()->name.size(), std::size_t{5});
     }
 
     // Through the window.
-    QTemporaryDir dir;
+    const TemporaryDirectory dir;
     const auto path = dir.filePath("meta.blp");
     writeWorld(path, bytes);
     const auto oldPath = dir.filePath("old.blp");
     writeWorld(oldPath, blankWorld(fxRevision10));
 
-    MainWindow window;
-    window.prompts.error = [](const QString &, const QString &) {};
+    MainWindow window(desk.stage());
+    window.prompts.error = [](const std::string &, const std::string &) {};
     window.prompts.unsavedChanges = [](DocumentTab *) { return UnsavedChoice::discard; };
     std::optional<Metadata> answer;
     int lastPage = -1;
@@ -199,14 +173,14 @@ int main(int argc, char **argv) {
         lastPage = page;
         return answer;
     };
-    window.resize(1100, 900);
+    desk.resize(1100, 900);
     window.show();
-    CHECK(QTest::qWaitForWindowExposed(&window));
+    desk.settle();
     CHECK(!window.action("worldMetadata")->isEnabled());
 
     auto *tab = window.openPath(path);
     CHECK(tab != nullptr);
-    QApplication::processEvents();
+    desk.settle();
     const auto current = [&] {
         return Bytes(tab->document().currentBytes().begin(), tab->document().currentBytes().end());
     };
@@ -247,9 +221,9 @@ int main(int argc, char **argv) {
     auto *canvas = tab->canvas();
     window.action("toolStart")->trigger();
     CHECK(tab->tool() == Tool::start);
-    window.findChild<QSpinBox *>("startSpin")->setValue(2);
+    find<ui::SpinBox>(window, "startSpin")->setValue(2);
     CHECK_EQ(tab->activeStart(), std::size_t{1});
-    QTest::mouseClick(canvas, Qt::LeftButton, {}, cellCentre(canvas, 10, 20));
+    desk.mouseClick(canvas, cellCentre(canvas, 10, 20));
     {
         const auto header = tab->document().view().header().value();
         CHECK((header.blupiPos(1).value() == Point{642, 1286}));
@@ -260,15 +234,15 @@ int main(int argc, char **argv) {
         }
         CHECK_EQ(tab->document().undoLabel(), std::string_view("Move Start 2"));
     }
-    QTest::mouseClick(canvas, Qt::LeftButton, {}, cellCentre(canvas, 10, 20));
+    desk.mouseClick(canvas, cellCentre(canvas, 10, 20));
     CHECK_EQ(tab->document().view().header()->blupiDir(1).value(), 1);
     CHECK_EQ(tab->document().undoLabel(), std::string_view("Turn Start 2"));
-    QTest::mouseClick(canvas, Qt::LeftButton, {}, cellCentre(canvas, 10, 20));
+    desk.mouseClick(canvas, cellCentre(canvas, 10, 20));
     CHECK_EQ(tab->document().view().header()->blupiDir(1).value(), 2);
     // A drag does not smear the start across cells.
-    QTest::mousePress(canvas, Qt::LeftButton, {}, cellCentre(canvas, 30, 30));
-    QTest::mouseMove(canvas, cellCentre(canvas, 35, 30));
-    QTest::mouseRelease(canvas, Qt::LeftButton, {}, cellCentre(canvas, 35, 30));
+    desk.mousePress(canvas, cellCentre(canvas, 30, 30));
+    desk.mouseMove(canvas, cellCentre(canvas, 35, 30));
+    desk.mouseRelease(canvas, cellCentre(canvas, 35, 30));
     CHECK((tab->document().view().header()->blupiPos(1).value() == Point{30 * 64 + 2, 30 * 64 + 6}));
 
     // Copy the selected start to all four.
@@ -289,7 +263,7 @@ int main(int argc, char **argv) {
     // Read-only revision: metadata commands are unavailable and refuse.
     auto *old = window.openPath(oldPath);
     CHECK(old != nullptr);
-    QApplication::processEvents();
+    desk.settle();
     CHECK(!window.action("worldMetadata")->isEnabled());
     CHECK(!window.action("worldStarts")->isEnabled());
     CHECK(!window.action("toolStart")->isEnabled());
@@ -303,35 +277,33 @@ int main(int argc, char **argv) {
     // Background and music are chosen by picture and from a list, with the
     // numbers following, and the music can be listened to.
     {
-        QTemporaryDir gameDir;
+        const TemporaryDirectory gameDir;
         const auto game = makeGame(gameDir.filePath("game"));
         addBackdrops(game, 3);
         addMusic(game);
         // Music 2 is a real tune: a note of half a second.
         {
-            QFile tune(game.root + "/SOUND/MUSIC001.BLP");
-            CHECK(tune.open(QIODevice::WriteOnly | QIODevice::Truncate));
-            tune.write(QByteArray("MThd\0\0\0\x06\0\0\0\x01\x01\xE0MTrk\0\0\0\x0D"
+            CHECK(files::write(game.root + "/SOUND/MUSIC001.BLP", std::string("MThd\0\0\0\x06\0\0\0\x01\x01\xE0MTrk\0\0\0\x0D"
                                   "\0\x90\x3C\x50\x83\x60\x80\x3C\0\0\xFF\x2F\0",
-                                  35));
+                                  35)));
         }
         const auto assets = GameAssets::load(game.root, GameProfile::speedyBlupi1);
         const WorldView world(bytes);
         MetadataDialog dialog(world, GameProfile::speedyBlupi1);
-        auto *music = dialog.findChild<QSpinBox *>("musicSpin");
-        auto *region = dialog.findChild<QSpinBox *>("regionSpin");
+        auto *music = find<ui::SpinBox>(dialog, "musicSpin");
+        auto *region = find<ui::SpinBox>(dialog, "regionSpin");
         // Without a game directory: numbered swatches and plain names.
         CHECK_EQ(dialog.backgroundList()->count(), 24); // regions 0 to 23
         CHECK_EQ(dialog.musicList()->count(), 11);      // none and 1 to 10
-        CHECK_EQ(dialog.musicList()->item(0)->text(), QString("No music"));
-        CHECK_EQ(dialog.musicList()->item(2)->text(), QString("Music 2"));
+        CHECK_EQ(dialog.musicList()->item(0)->text(), std::string("No music"));
+        CHECK_EQ(dialog.musicList()->item(2)->text(), std::string("Music 2"));
         dialog.setGame(assets, assets);
-        CHECK_EQ(dialog.musicList()->item(2)->text(), QString("Music 2 - 0:01"));
-        CHECK_EQ(dialog.musicList()->item(3)->text(), QString("Music 3"));
+        CHECK_EQ(dialog.musicList()->item(2)->text(), std::string("Music 2 - 0:01"));
+        CHECK_EQ(dialog.musicList()->item(3)->text(), std::string("Music 3"));
         // The picture of region 1 is the game's backdrop, scaled.
         const auto picture = dialog.backgroundList()->item(1)->icon().pixmap(96, 72).toImage();
-        CHECK(picture.pixelColor(10, 36) == backdropColor(1, false));
-        CHECK(picture.pixelColor(86, 36) == backdropColor(1, true));
+        CHECK(picture.pixel(10, 36) == backdropColor(1, false));
+        CHECK(picture.pixel(86, 36) == backdropColor(1, true));
         // The lists show the stored numbers and set them.
         // The stored region (40) is outside the game's range: no picture is chosen.
         CHECK_EQ(region->value(), 40);
@@ -348,8 +320,8 @@ int main(int argc, char **argv) {
         CHECK(dialog.metadata().has_value() && dialog.metadata()->region == 3 &&
               dialog.metadata()->music == 5);
         // Listening: Play asks for the chosen number, Stop and closing end it.
-        auto *play = dialog.findChild<QPushButton *>("metadataMusicPlay");
-        auto *stop = dialog.findChild<QPushButton *>("metadataMusicStop");
+        auto *play = find<ui::Button>(dialog, "metadataMusicPlay");
+        auto *stop = find<ui::Button>(dialog, "metadataMusicStop");
         CHECK(play != nullptr && !play->isEnabled());
         std::vector<int> played;
         int stopped = 0;
@@ -358,12 +330,12 @@ int main(int argc, char **argv) {
                 played.push_back(number);
                 return true;
             },
-            [&] { ++stopped; }, [&] { return QString("line %1").arg(played.size()); });
+            [&] { ++stopped; }, [&] { return Phrase("line %1").arg(played.size()); });
         CHECK(play->isEnabled() && stop->isEnabled());
         dialog.musicList()->setCurrentRow(2);
         play->click();
         CHECK((played == std::vector<int>{2}));
-        CHECK_EQ(dialog.findChild<QLabel *>("metadataMusicLine")->text(), QString("line 1"));
+        CHECK_EQ(find<ui::Label>(dialog, "metadataMusicLine")->text(), std::string("line 1"));
         stop->click();
         CHECK_EQ(stopped, 1);
         dialog.musicList()->setCurrentRow(0); // no music: Play only stops

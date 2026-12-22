@@ -8,6 +8,7 @@
 #include "CNAUI/scene/input/InputEvents.hpp"
 
 #include "app/geometry.hpp"
+#include "app/picture.hpp"
 #include "ui/widget.hpp"
 
 namespace eggbert::ui {
@@ -30,6 +31,9 @@ public:
     [[nodiscard]] double viewHeight() const { return viewHeight_; }
     [[nodiscard]] cnaui::scene::control::ScrollBar *verticalBar() const { return vertical_.get(); }
     [[nodiscard]] cnaui::scene::control::ScrollBar *horizontalBar() const { return horizontal_.get(); }
+
+    // What is drawn, as a picture of the same size.
+    [[nodiscard]] Picture picture();
 
     // The hint for the place under the pointer changes with it.
     void setHint(const std::string &text);

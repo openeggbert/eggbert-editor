@@ -8,63 +8,52 @@
 #include "app/main_window.hpp"
 #include "world/new_world.hpp"
 
-#include "check.hpp"
-#include "fixture.hpp"
+#include "base/files.hpp"
 
-#include <QAction>
-#include <QApplication>
-#include <QFile>
-#include <QPushButton>
-#include <QStandardPaths>
-#include <QTemporaryDir>
-#include <QTest>
+#include "check.hpp"
+#include "desk.hpp"
+#include "fixture.hpp"
 
 using namespace eggbert;
 using namespace eggbert::test;
 
 namespace {
 
-QByteArray raw(const Bytes &bytes) {
-    return QByteArray(reinterpret_cast<const char *>(bytes.data()),
-                      static_cast<qsizetype>(bytes.size()));
+std::string raw(const Bytes &bytes) {
+    return stringOf(bytes);
 }
 
-QByteArray readAll(const QString &path) {
-    QFile file(path);
-    return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+std::string readAll(const std::string &path) {
+    return files::read(path).value_or(std::string());
 }
 
 } // namespace
 
-int main(int argc, char **argv) {
-    QStandardPaths::setTestModeEnabled(true);
-    QApplication app(argc, argv);
-    QCoreApplication::setOrganizationName("eggbert-editor-test");
-    QCoreApplication::setApplicationName("new-world-ui");
-    QTemporaryDir dir;
+int main() {
+    Desk desk("new-world-ui-test");    const TemporaryDirectory dir;
 
-    MainWindow window;
-    QStringList errors;
-    window.prompts.error = [&](const QString &, const QString &text) { errors << text; };
+    MainWindow window(desk.stage());
+    StringList errors;
+    window.prompts.error = [&](const std::string &, const std::string &text) { errors << text; };
     window.prompts.unsavedChanges = [](DocumentTab *) { return UnsavedChoice::discard; };
-    window.resize(1100, 800);
+    desk.resize(1100, 800);
     window.show();
 
-    auto *action = window.findChild<QAction *>("fileNew");
+    auto *action = window.action("fileNew");
     CHECK(action != nullptr && action->isEnabled()); // works with nothing open
-    auto *button = window.findChild<QPushButton *>("welcomeNew");
+    auto *button = find<ui::Button>(window, "welcomeNew");
     CHECK(button != nullptr);
     CHECK(window.welcomeVisible());
 
     // From the welcome page, for the first game.
     GameProfile suggestedGame = GameProfile::unknown;
-    QString suggestedPath;
+    std::string suggestedPath;
     const auto firstPath = dir.filePath("first.blp");
     window.prompts.newWorldGame = [&](GameProfile suggested) {
         suggestedGame = suggested;
         return std::optional(GameProfile::speedyBlupi1);
     };
-    window.prompts.saveAsPath = [&](const QString &suggested) {
+    window.prompts.saveAsPath = [&](const std::string &suggested) {
         suggestedPath = suggested;
         return firstPath;
     };
@@ -88,7 +77,7 @@ int main(int argc, char **argv) {
         suggestedGame = suggested;
         return std::optional(GameProfile::speedyBlupi2);
     };
-    window.prompts.saveAsPath = [&](const QString &suggested) {
+    window.prompts.saveAsPath = [&](const std::string &suggested) {
         suggestedPath = suggested;
         return secondPath;
     };
@@ -112,31 +101,31 @@ int main(int argc, char **argv) {
 
     // A file that is open in the editor is not replaced.
     const auto before = readAll(firstPath);
-    window.prompts.saveAsPath = [&](const QString &) { return firstPath; };
+    window.prompts.saveAsPath = [&](const std::string &) { return firstPath; };
     errors.clear();
     CHECK(window.createWorld() == nullptr);
-    CHECK_EQ(errors.size(), qsizetype{1});
+    CHECK_EQ(errors.size(), std::size_t{1});
     CHECK(errors[0].contains("is open in the editor"));
     CHECK(readAll(firstPath) == before);
 
     // Cancelling either question creates nothing.
     const auto thirdPath = dir.filePath("third.blp");
     window.prompts.newWorldGame = [](GameProfile) { return std::optional<GameProfile>(); };
-    window.prompts.saveAsPath = [&](const QString &) { return thirdPath; };
+    window.prompts.saveAsPath = [&](const std::string &) { return thirdPath; };
     CHECK(window.createWorld() == nullptr);
     window.prompts.newWorldGame = [](GameProfile) {
         return std::optional(GameProfile::speedyBlupi2);
     };
-    window.prompts.saveAsPath = [](const QString &) { return QString(); };
+    window.prompts.saveAsPath = [](const std::string &) { return std::string(); };
     CHECK(window.createWorld() == nullptr);
-    CHECK(!QFile::exists(thirdPath));
+    CHECK(!files::exists(thirdPath));
     CHECK_EQ(window.tabCount(), 2);
 
     // A destination that cannot be written.
-    window.prompts.saveAsPath = [&](const QString &) { return dir.filePath("no/such/dir/x.blp"); };
+    window.prompts.saveAsPath = [&](const std::string &) { return dir.filePath("no/such/dir/x.blp"); };
     errors.clear();
     CHECK(window.createWorld() == nullptr);
-    CHECK_EQ(errors.size(), qsizetype{1});
+    CHECK_EQ(errors.size(), std::size_t{1});
     CHECK(errors[0].contains("was not written"));
 
     return test::finish("new_world_ui");

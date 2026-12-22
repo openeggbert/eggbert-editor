@@ -1,17 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "app/main_window.hpp"
 
-#include "check.hpp"
-#include "fixture.hpp"
+#include "base/files.hpp"
 
-#include <QAction>
-#include <QApplication>
-#include <QComboBox>
-#include <QFile>
-#include <QSettings>
-#include <QStandardPaths>
-#include <QTemporaryDir>
-#include <QTest>
+#include "check.hpp"
+#include "desk.hpp"
+#include "fixture.hpp"
 
 #include <set>
 
@@ -20,16 +14,8 @@ using namespace eggbert::test;
 
 namespace {
 
-void writeWorld(const QString &path, const Bytes &bytes) {
-    QFile file(path);
-    CHECK(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
-    file.write(reinterpret_cast<const char *>(bytes.data()), static_cast<qsizetype>(bytes.size()));
-}
-
-QPoint cellCentre(const WorldCanvas *canvas, std::size_t x, std::size_t y) {
-    const auto &transform = canvas->transform();
-    return QPoint(static_cast<int>(transform.toScreenX(static_cast<double>(x) * 64 + 32)),
-                  static_cast<int>(transform.toScreenY(static_cast<double>(y) * 64 + 32)));
+void writeWorld(const std::string &path, const Bytes &bytes) {
+    CHECK(files::write(path, stringOf(bytes)));
 }
 
 std::int16_t fg(const DocumentTab *tab, std::size_t x, std::size_t y) {
@@ -47,14 +33,9 @@ CellSet asSet(const std::vector<CellPos> &cells) {
 
 } // namespace
 
-int main(int argc, char **argv) {
-    QStandardPaths::setTestModeEnabled(true);
-    QApplication app(argc, argv);
-    QApplication::setOrganizationName("eggbert-editor-tests");
-    QApplication::setApplicationName("adaptive-ui-test");
-    QSettings().clear();
-
-    QTemporaryDir dir;
+int main() {
+    Desk desk("adaptive-ui-test");
+    const TemporaryDirectory dir;
     auto bytes = blankWorld(fxRevision13);
     put32(bytes, 212, 100);
     put32(bytes, 216, 100);
@@ -66,22 +47,21 @@ int main(int argc, char **argv) {
     const auto oldPath = dir.filePath("old.blp");
     writeWorld(oldPath, blankWorld(fxRevision11));
 
-    MainWindow window;
-    window.prompts.error = [](const QString &, const QString &) {};
+    MainWindow window(desk.stage());
+    window.prompts.error = [](const std::string &, const std::string &) {};
     window.prompts.unsavedChanges = [](DocumentTab *) { return UnsavedChoice::discard; };
-    window.resize(1400, 950);
+    desk.resize(1400, 950);
     window.show();
-    CHECK(QTest::qWaitForWindowExposed(&window));
+    desk.settle();
 
     auto *tab = window.openPath(path);
     CHECK(tab != nullptr);
     tab->setVariantSource(std::make_unique<NoVariants>());
-    QStringList status;
-    QObject::connect(tab, &DocumentTab::statusMessage,
-                     [&](const QString &message) { status << message; });
-    QApplication::processEvents();
+    StringList status;
+    tab->statusMessage.connect([&](const std::string &message) { status << message; });
+    desk.settle();
     auto *canvas = tab->canvas();
-    auto *combo = window.findChild<QComboBox *>("adaptiveCombo");
+    auto *combo = find<ui::ComboBox>(window, "adaptiveCombo");
     const auto enabled = [&](const char *name) { return window.action(name)->isEnabled(); };
 
     // No game chosen: the tool is unavailable and refuses with a reason.
@@ -89,7 +69,7 @@ int main(int argc, char **argv) {
     CHECK_EQ(combo->count(), 2);
     const CellPos first{20, 30};
     CHECK(!tab->adaptiveAt({&first, 1}, 0));
-    CHECK(status.join('\n').contains("Choose a game profile"));
+    CHECK(status.join("\n").contains("Choose a game profile"));
     CHECK(tab->previewAdaptive(first).changedCount() == 0);
     CHECK(!tab->document().isModified());
 
@@ -105,14 +85,15 @@ int main(int argc, char **argv) {
     window.action("toolAdaptive")->trigger();
     CHECK(tab->tool() == Tool::adaptive);
     combo->setCurrentIndex(combo->findData("rock"));
-    CHECK_EQ(tab->adaptiveBrush(), QString("rock"));
+    CHECK_EQ(tab->adaptiveBrush(), std::string("rock"));
     CHECK_EQ(tab->adaptiveValue().value(), std::int16_t{153});
-    QTest::mouseClick(canvas, Qt::LeftButton, {}, cellCentre(canvas, 20, 30));
+    desk.settle();
+    desk.mouseClick(canvas, cellCentre(canvas, 20, 30));
     CHECK_EQ(fg(tab, 20, 30), std::int16_t{153});
     CHECK_EQ(tab->document().undoLabel(), std::string_view("Adaptive Brush"));
-    QTest::mousePress(canvas, Qt::LeftButton, {}, cellCentre(canvas, 21, 30));
-    QTest::mouseMove(canvas, cellCentre(canvas, 23, 30));
-    QTest::mouseRelease(canvas, Qt::LeftButton, {}, cellCentre(canvas, 23, 30));
+    desk.mousePress(canvas, cellCentre(canvas, 21, 30));
+    desk.mouseMove(canvas, cellCentre(canvas, 23, 30));
+    desk.mouseRelease(canvas, cellCentre(canvas, 23, 30));
     CHECK_EQ(fg(tab, 20, 30), std::int16_t{40});
     CHECK_EQ(fg(tab, 21, 30), std::int16_t{38});
     CHECK_EQ(fg(tab, 22, 30), std::int16_t{38});
@@ -135,11 +116,11 @@ int main(int argc, char **argv) {
         CHECK((asSet(preview.sideEffects) == CellSet{{23, 30}}));
         // Let pending layout settle first: docks may still be adjusting the
         // canvas size, and the canvas keeps the world fitted to it.
-        QTest::qWait(50);
-        QTest::mouseMove(canvas, cellCentre(canvas, 24, 30));
+        desk.waitFor([] { return false; }, 50);
+        desk.mouseMove(canvas, cellCentre(canvas, 24, 30));
         CHECK((asSet(canvas->previewCells()) == CellSet{{24, 30}, {23, 30}}));
         CHECK_EQ(fg(tab, 24, 30), std::int16_t{-1}); // previewing writes nothing
-        QTest::mouseMove(canvas, cellCentre(canvas, 80, 80));
+        desk.mouseMove(canvas, cellCentre(canvas, 80, 80));
         CHECK((asSet(canvas->previewCells()) == CellSet{{80, 80}}));
     }
 
@@ -153,16 +134,16 @@ int main(int argc, char **argv) {
     // Erase brush: neighbours re-form.
     combo->setCurrentIndex(combo->findData(DocumentTab::adaptiveEraseBrush));
     status.clear();
-    QTest::mouseClick(canvas, Qt::LeftButton, {}, cellCentre(canvas, 22, 30));
+    desk.mouseClick(canvas, cellCentre(canvas, 22, 30));
     CHECK_EQ(fg(tab, 22, 30), std::int16_t{-1});
     CHECK_EQ(fg(tab, 21, 30), std::int16_t{39});
     CHECK_EQ(fg(tab, 23, 30), std::int16_t{153});
-    CHECK(status.join('\n').contains("2 neighbouring cell(s)"));
+    CHECK(status.join("\n").contains("2 neighbouring cell(s)"));
 
     // Tile-ID brush: an ordinary tile next to rock updates the rock.
     combo->setCurrentIndex(combo->findData(DocumentTab::adaptiveTileBrush));
     tab->setTileId(5);
-    QTest::mouseClick(canvas, Qt::LeftButton, {}, cellCentre(canvas, 23, 31));
+    desk.mouseClick(canvas, cellCentre(canvas, 23, 31));
     CHECK_EQ(fg(tab, 23, 31), std::int16_t{5});
     CHECK_EQ(fg(tab, 23, 30), std::int16_t{147}); // rock now joined below
 
@@ -183,7 +164,7 @@ int main(int argc, char **argv) {
     status.clear();
     const CellPos locked{70, 70};
     CHECK(!tab->adaptiveAt({&locked, 1}, 0));
-    CHECK(status.join('\n').contains("locked"));
+    CHECK(status.join("\n").contains("locked"));
     CHECK_EQ(tab->previewAdaptive(locked).changedCount(), std::size_t{0});
     tab->setLayerLocked(SectionKind::foreground, false);
 
@@ -195,7 +176,7 @@ int main(int argc, char **argv) {
     CHECK(tab->adaptiveAt({&cheese, 1}, 0));
     CHECK_EQ(fg(tab, 30, 61), std::int16_t{264});
     tab->setProfile(GameProfile::speedyBlupi1);
-    CHECK_EQ(tab->adaptiveBrush(), QString(DocumentTab::adaptiveTileBrush));
+    CHECK_EQ(tab->adaptiveBrush(), std::string(DocumentTab::adaptiveTileBrush));
 
     // Random looks come from the tab's variant source and are stored: redo
     // reproduces the same bytes without drawing again.
@@ -221,7 +202,7 @@ int main(int argc, char **argv) {
     auto *old = window.openPath(oldPath);
     CHECK(old != nullptr);
     old->setProfile(GameProfile::speedyBlupi1);
-    QApplication::processEvents();
+    desk.settle();
     CHECK(!enabled("toolAdaptive"));
     old->setAdaptiveBrush("rock");
     CHECK(!old->adaptiveAt({&first, 1}, 0));

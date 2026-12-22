@@ -63,6 +63,15 @@ void Painted::updateNow() {
     surface_->paintNow();
 }
 
+Picture Painted::picture() {
+    const auto width = viewWidth();
+    const auto height = viewHeight();
+    return Picture::drawn(static_cast<int>(width), static_cast<int>(height),
+                          [&](GraphicsContext &graphics, const Area &) {
+                              paint(graphics, width, height);
+                          });
+}
+
 void Painted::addVerticalBar() {
     vertical_ = std::make_shared<ScrollBar>();
     vertical_->setOrientation(cnaui::geometry::Orientation::VERTICAL);

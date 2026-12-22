@@ -119,6 +119,11 @@ private:
 class CheckBox : public Widget<cnaui::scene::control::CheckBox> {
 public:
     explicit CheckBox(const std::string &text = {});
+    [[nodiscard]] const std::string &text() const { return text_; }
+    void setText(const std::string &text) {
+        text_ = text;
+        Widget::setText(mnemonic(text));
+    }
     [[nodiscard]] bool isChecked() const { return isSelected(); }
     void setChecked(bool checked) { setSelected(checked); }
     void click() {
@@ -127,12 +132,20 @@ public:
         }
     }
     Signal<bool> toggled;
+
+private:
+    std::string text_;
 };
 
 // Of the radio buttons in one box one is chosen.
 class RadioButton : public Widget<cnaui::scene::control::RadioButton> {
 public:
     explicit RadioButton(const std::string &text = {});
+    [[nodiscard]] const std::string &text() const { return text_; }
+    void setText(const std::string &text) {
+        text_ = text;
+        Widget::setText(mnemonic(text));
+    }
     [[nodiscard]] bool isChecked() const { return isSelected(); }
     void setChecked(bool checked) { setSelected(checked); }
     void click() {
@@ -141,6 +154,9 @@ public:
         }
     }
     Signal<bool> toggled;
+
+private:
+    std::string text_;
 };
 // Puts radio buttons into one group.
 void group(const std::vector<RadioButton *> &buttons);

@@ -3,71 +3,55 @@
 #include "app/inspector_panel.hpp"
 #include "app/main_window.hpp"
 
-#include "check.hpp"
-#include "fixture.hpp"
+#include "base/files.hpp"
 
-#include <QKeySequence>
-#include <QAction>
-#include <QApplication>
-#include <QDockWidget>
-#include <QFile>
-#include <QMap>
-#include <QSettings>
-#include <QStandardPaths>
-#include <QTemporaryDir>
-#include <QTest>
+#include "check.hpp"
+#include "desk.hpp"
+#include "fixture.hpp"
 
 using namespace eggbert;
 using namespace eggbert::test;
 
-int main(int argc, char **argv) {
-    QStandardPaths::setTestModeEnabled(true);
-    QApplication app(argc, argv);
-    QApplication::setOrganizationName("eggbert-editor-tests");
-    QApplication::setApplicationName("workspace-test");
-    QSettings().clear();
-
-    QTemporaryDir dir;
+int main() {
+    Desk desk("workspace-test");
+    const TemporaryDirectory dir;
     auto bytes = blankLargeWorld(fxRevision13);
     put16(bytes, 224, 99); // a region no game offers, for a Doctor finding
     put16(bytes, fxCellOffset(fxForegroundOffset, 3, 70), 5);
     const auto path = dir.filePath("private-folder-name") + "-world.blp";
     {
-        QFile file(path);
-        CHECK(file.open(QIODevice::WriteOnly));
-        file.write(reinterpret_cast<const char *>(bytes.data()),
-                   static_cast<qsizetype>(bytes.size()));
+        CHECK(files::write(path, stringOf(bytes)));
     }
 
-    MainWindow window;
-    window.prompts.error = [](const QString &, const QString &) {};
+    MainWindow window(desk.stage());
+    window.prompts.error = [](const std::string &, const std::string &) {};
     window.prompts.unsavedChanges = [](DocumentTab *) { return UnsavedChoice::discard; };
-    QString shownTitle;
-    QString shownText;
+    std::string shownTitle;
+    std::string shownText;
     bool shownMarkdown = false;
-    window.prompts.showDocument = [&](const QString &title, const QString &text, bool markdown) {
+    window.prompts.showDocument = [&](const std::string &title, const std::string &text, bool markdown) {
         shownTitle = title;
         shownText = text;
         shownMarkdown = markdown;
     };
-    window.resize(1300, 950);
+    desk.resize(1300, 950);
     window.show();
-    CHECK(QTest::qWaitForWindowExposed(&window));
-    CHECK(!window.windowIcon().isNull());
-    CHECK(!applicationIcon().pixmap(64, 64).isNull());
+    desk.settle();
+    CHECK(!window.windowIcon().empty());
+    CHECK(!applicationIcon().pixmap(64, 64).empty());
 
     // Every command has a unique shortcut: an ambiguous one would disable both.
     {
-        QMap<QString, QString> seen;
-        for (const auto *item : window.findChildren<QAction *>()) {
-            if (item->shortcut().isEmpty()) {
+        QMap<std::string, std::string> seen;
+        for (const auto *item : all<ui::Action>(window)) {
+            if (item->shortcut().empty()) {
                 continue;
             }
             const auto key = item->shortcut().toString();
             if (seen.contains(key)) {
-                std::cerr << "shortcut " << key.toStdString() << " is used by "
-                          << seen.value(key).toStdString() << " and "
-                          << item->objectName().toStdString() << '\n';
+                std::cerr << "shortcut " << key << " is used by "
+                          << seen.value(key) << " and "
+                          << item->objectName() << '\n';
             }
             CHECK(!seen.contains(key));
             seen.insert(key, item->objectName());
@@ -80,7 +64,7 @@ int main(int argc, char **argv) {
         CHECK(MainWindow::resourceText(name).size() > 500);
     }
     window.action("helpGuide")->trigger();
-    CHECK_EQ(shownTitle, QString("User Guide"));
+    CHECK_EQ(shownTitle, std::string("User Guide"));
     CHECK(shownMarkdown);
     CHECK(shownText.contains("# Eggbert Editor user guide"));
     window.action("helpFormat")->trigger();
@@ -90,7 +74,7 @@ int main(int argc, char **argv) {
     CHECK(shownText.contains("Qt 6"));
     CHECK(!shownMarkdown);
     window.action("helpAbout")->trigger();
-    CHECK(shownText.contains(QString("Eggbert Editor %1").arg(EGGBERT_EDITOR_VERSION)));
+    CHECK(shownText.contains(Phrase("Eggbert Editor %1").arg(EGGBERT_EDITOR_VERSION)));
     CHECK(shownText.contains("no warranty"));
     window.action("helpShortcuts")->trigger();
     CHECK(shownText.contains("Save"));
@@ -129,11 +113,11 @@ int main(int argc, char **argv) {
             {"Revert", "fileRevert"},
         };
         for (const auto &[text, name] : named) {
-            CHECK(guide.contains(QLatin1String(text)));
-            auto *item = window.action(QLatin1String(name));
+            CHECK(guide.contains(text));
+            auto *item = window.action(name);
             CHECK(item != nullptr);
             if (item != nullptr) {
-                CHECK(item->text().remove('&').contains(QLatin1String(text)));
+                CHECK(ui::withoutMnemonic(item->text()).contains(text));
             }
         }
         for (const char *tool : {"toolBrowse", "toolSelect", "toolPencil", "toolEraser",
@@ -153,7 +137,7 @@ int main(int argc, char **argv) {
     CHECK(currentTheme() == Theme::dark);
     CHECK(QApplication::palette().color(QPalette::Window).lightness() < 100);
     CHECK(window.action("viewThemeDark")->isChecked());
-    CHECK_EQ(QSettings().value("appearance/theme").toString(), QString("dark"));
+    CHECK_EQ(settings::text("appearance/theme"), std::string("dark"));
     window.action("viewThemeLight")->trigger();
     CHECK(QApplication::palette().color(QPalette::Window).lightness() > 200);
     window.action("viewThemeSystem")->trigger();
@@ -177,13 +161,13 @@ int main(int argc, char **argv) {
     auto *tab = window.openPath(path);
     CHECK(tab != nullptr);
     tab->setProfile(GameProfile::speedyBlupi1);
-    QApplication::processEvents();
+    desk.settle();
     CHECK(tab->canvas()->renderOptions().showGrid);
     CHECK(!tab->canvas()->renderOptions().showLabels);
 
     // Layouts.
     const auto visible = [&](const char *name) {
-        return window.findChild<QDockWidget *>(name)->isVisible();
+        return window.docks()->dock(name)->isVisible();
     };
     window.action("viewLayoutValidation")->trigger();
     CHECK(visible("diagnosticsDock"));
@@ -214,7 +198,7 @@ int main(int argc, char **argv) {
     window.action("viewFitSelection")->trigger();
     {
         const auto shown = tab->canvas()->visibleWorldRect();
-        CHECK(shown.contains(QRectF(3 * 64, 70 * 64, 4 * 64, 3 * 64)));
+        CHECK(shown.contains(Area(3 * 64, 70 * 64, 4 * 64, 3 * 64)));
         CHECK(tab->canvas()->zoom() > 1.0); // a small selection fills the view
     }
 
@@ -225,7 +209,7 @@ int main(int argc, char **argv) {
     CHECK(tab->pencilAt({3, 70}, 0));
     {
         const auto bundle = MainWindow::diagnosticsBundleText(tab);
-        CHECK(bundle.contains(QString("Editor version: %1").arg(EGGBERT_EDITOR_VERSION)));
+        CHECK(bundle.contains(Phrase("Editor version: %1").arg(EGGBERT_EDITOR_VERSION)));
         CHECK(bundle.contains("Qt: built with"));
         CHECK(bundle.contains("Revision field: 1.3"));
         CHECK(bundle.contains("HDR-REGION-RANGE"));
@@ -234,11 +218,9 @@ int main(int argc, char **argv) {
         CHECK(!bundle.contains(dir.path()));
         CHECK(MainWindow::diagnosticsBundleText(nullptr).contains("No document is open."));
         const auto bundlePath = dir.filePath("bundle.txt");
-        window.prompts.saveTextPath = [&](const QString &) { return bundlePath; };
+        window.prompts.saveTextPath = [&](const std::string &) { return bundlePath; };
         window.action("helpDiagnosticsBundle")->trigger();
-        QFile saved(bundlePath);
-        CHECK(saved.open(QIODevice::ReadOnly));
-        CHECK(QString::fromUtf8(saved.readAll()) == bundle);
+                CHECK(files::read(bundlePath).value_or(std::string())) == bundle);
         CHECK(!window.saveDiagnosticsBundle(bundlePath + "/nope.txt"));
     }
 

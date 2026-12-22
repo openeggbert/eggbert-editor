@@ -266,7 +266,7 @@ void ToggleButton::fire() {
 
 CheckBox::CheckBox(const std::string &text) {
     setMnemonicParsing(true);
-    setText(mnemonic(text));
+    setText(text);
     selectedProperty().subscribe([this](const bool &, const bool &now) {
         if (!signalsBlocked()) {
             toggled(now);
@@ -276,7 +276,7 @@ CheckBox::CheckBox(const std::string &text) {
 
 RadioButton::RadioButton(const std::string &text) {
     setMnemonicParsing(true);
-    setText(mnemonic(text));
+    setText(text);
     selectedProperty().subscribe([this](const bool &, const bool &now) {
         if (!signalsBlocked()) {
             toggled(now);

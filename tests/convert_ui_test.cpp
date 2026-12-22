@@ -7,22 +7,11 @@
 #include "app/main_window.hpp"
 #include "world/revision_convert.hpp"
 
-#include "check.hpp"
-#include "fixture.hpp"
+#include "base/files.hpp"
 
-#include <QAction>
-#include <QApplication>
-#include <QCheckBox>
-#include <QComboBox>
-#include <QDialog>
-#include <QDialogButtonBox>
-#include <QLabel>
-#include <QPushButton>
-#include <QFile>
-#include <QStandardPaths>
-#include <QTemporaryDir>
-#include <QTest>
-#include <QTimer>
+#include "check.hpp"
+#include "desk.hpp"
+#include "fixture.hpp"
 
 #include <memory>
 
@@ -31,46 +20,37 @@ using namespace eggbert::test;
 
 namespace {
 
-QByteArray raw(const Bytes &bytes) {
-    return QByteArray(reinterpret_cast<const char *>(bytes.data()),
-                      static_cast<qsizetype>(bytes.size()));
+std::string raw(const Bytes &bytes) {
+    return stringOf(bytes);
 }
 
-QByteArray readAll(const QString &path) {
-    QFile file(path);
-    return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+std::string readAll(const std::string &path) {
+    return files::read(path).value_or(std::string());
 }
 
-void writeAll(const QString &path, const QByteArray &bytes) {
-    QFile file(path);
-    CHECK(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
-    file.write(bytes);
+void writeAll(const std::string &path, const std::string &bytes) {
+    CHECK(files::write(path, bytes));
 }
 
-QByteArray current(DocumentTab *tab) {
+std::string current(DocumentTab *tab) {
     const auto bytes = tab->document().currentBytes();
-    return QByteArray(reinterpret_cast<const char *>(bytes.data()),
-                      static_cast<qsizetype>(bytes.size()));
+    return stringOf(bytes);
 }
 
 } // namespace
 
-int main(int argc, char **argv) {
-    QStandardPaths::setTestModeEnabled(true);
-    QApplication app(argc, argv);
-    QCoreApplication::setOrganizationName("eggbert-editor-test");
-    QCoreApplication::setApplicationName("convert-ui");
-    QTemporaryDir dir;
+int main() {
+    Desk desk("convert-ui-test");    const TemporaryDirectory dir;
 
-    MainWindow window;
-    QStringList errors;
-    window.prompts.error = [&](const QString &, const QString &text) { errors << text; };
+    MainWindow window(desk.stage());
+    StringList errors;
+    window.prompts.error = [&](const std::string &, const std::string &text) { errors << text; };
     window.prompts.unsavedChanges = [](DocumentTab *) { return UnsavedChoice::discard; };
-    window.resize(1100, 800);
+    desk.resize(1100, 800);
     window.show();
 
     const auto dialogPrompt = window.prompts.convertRevision;
-    auto *action = window.findChild<QAction *>("fileConvertRevision");
+    auto *action = window.action("fileConvertRevision");
     CHECK(action != nullptr);
     CHECK(!action->isEnabled()); // nothing is open
 
@@ -84,18 +64,18 @@ int main(int argc, char **argv) {
     CHECK(!oldTab->document().isWritable());
     oldTab->setProfile(GameProfile::speedyBlupi1);
 
-    QString suggestedPath;
+    std::string suggestedPath;
     const auto newPath = dir.filePath("new.blp");
     window.prompts.convertRevision = [](DocumentTab *) {
         return std::optional(std::make_pair(FormatRevision::v1_3, false));
     };
-    window.prompts.saveAsPath = [&](const QString &suggested) {
+    window.prompts.saveAsPath = [&](const std::string &suggested) {
         suggestedPath = suggested;
         return newPath;
     };
     action->trigger();
-    CHECK(suggestedPath.endsWith("old-rev1.3.blp"));
-    CHECK(errors.isEmpty());
+    CHECK(suggestedPath.ends_with("old-rev1.3.blp"));
+    CHECK(errors.empty());
     const auto expected = convertRevision(oldWorld, FormatRevision::v1_3);
     CHECK(expected.has_value());
     CHECK(readAll(newPath) == raw(expected->bytes));
@@ -121,7 +101,7 @@ int main(int argc, char **argv) {
     window.prompts.convertRevision = [](DocumentTab *) {
         return std::optional(std::make_pair(FormatRevision::v1_2, false));
     };
-    window.prompts.saveAsPath = [&](const QString &) { return thirdPath; };
+    window.prompts.saveAsPath = [&](const std::string &) { return thirdPath; };
     auto *third = window.convertRevisionOf(newTab);
     CHECK(third != nullptr);
     auto expectedThird = editedState;
@@ -131,14 +111,14 @@ int main(int argc, char **argv) {
     CHECK(readAll(newPath) == raw(expected->bytes));
 
     // The source is never the output.
-    window.prompts.saveAsPath = [&](const QString &) { return newPath; };
+    window.prompts.saveAsPath = [&](const std::string &) { return newPath; };
     errors.clear();
     CHECK(window.convertRevisionOf(newTab) == nullptr);
-    CHECK_EQ(errors.size(), qsizetype{1});
+    CHECK_EQ(errors.size(), std::size_t{1});
     CHECK(errors[0].contains("never replaces its source"));
     CHECK(readAll(newPath) == raw(expected->bytes));
     // Nor a file open in another tab.
-    window.prompts.saveAsPath = [&](const QString &) { return oldPath; };
+    window.prompts.saveAsPath = [&](const std::string &) { return oldPath; };
     errors.clear();
     CHECK(window.convertRevisionOf(newTab) == nullptr);
     CHECK(errors.size() == 1 && errors[0].contains("is open in the editor"));
@@ -152,23 +132,23 @@ int main(int argc, char **argv) {
         CHECK(third->applyTransaction(builder.build("Edit")));
     }
     const auto lossPath = dir.filePath("loss.blp");
-    window.prompts.saveAsPath = [&](const QString &) { return lossPath; };
+    window.prompts.saveAsPath = [&](const std::string &) { return lossPath; };
     window.prompts.convertRevision = [](DocumentTab *) {
         return std::optional(std::make_pair(FormatRevision::v1_0, false));
     };
     errors.clear();
     CHECK(window.convertRevisionOf(third) == nullptr);
-    CHECK_EQ(errors.size(), qsizetype{1});
+    CHECK_EQ(errors.size(), std::size_t{1});
     CHECK(errors[0].contains("bigDecor"));
-    CHECK(!QFile::exists(lossPath));
+    CHECK(!files::exists(lossPath));
     window.prompts.convertRevision = [](DocumentTab *) {
         return std::optional(std::make_pair(FormatRevision::v1_0, true));
     };
     errors.clear();
     auto *lossy = window.convertRevisionOf(third);
     CHECK(lossy != nullptr);
-    CHECK(errors.isEmpty());
-    CHECK_EQ(readAll(lossPath).size(), qsizetype{25'668});
+    CHECK(errors.empty());
+    CHECK_EQ(readAll(lossPath).size(), std::size_t{25'668});
     CHECK(!lossy->document().isWritable()); // 1.0 stays read-only in place
 
     // Cancelling either question writes nothing.
@@ -180,7 +160,7 @@ int main(int argc, char **argv) {
     window.prompts.convertRevision = [](DocumentTab *) {
         return std::optional(std::make_pair(FormatRevision::v1_3, false));
     };
-    window.prompts.saveAsPath = [](const QString &) { return QString(); };
+    window.prompts.saveAsPath = [](const std::string &) { return std::string(); };
     CHECK(window.convertRevisionOf(third) == nullptr);
     CHECK_EQ(window.tabCount(), tabs);
     CHECK(window.convertRevisionOf(nullptr) == nullptr);
@@ -188,25 +168,25 @@ int main(int argc, char **argv) {
     // The dialog itself: `third` is a 1.2 world with one bigDecor cell.
     {
         bool seen = false;
-        QTimer::singleShot(0, &window, [&] {
-            auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+        desk.answer([&] {
+            auto *dialog = ui::Dialog::active();
             CHECK(dialog != nullptr);
             if (dialog == nullptr) {
                 return;
             }
             seen = true;
-            auto *target = dialog->findChild<QComboBox *>();
-            auto *allowLoss = dialog->findChild<QCheckBox *>();
-            auto *ok = dialog->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok);
+            auto *target = find<ui::ComboBox>(*dialog);
+            auto *allowLoss = find<ui::CheckBox>(*dialog);
+            auto *ok = find<ui::ButtonBox>(*dialog)->button(ui::Standard::ok);
             // Every revision except the world's own is offered.
             CHECK_EQ(target->count(), 3);
             CHECK(target->findData(static_cast<int>(FormatRevision::v1_2)) < 0);
             const auto outcome = [&] {
-                QStringList texts;
-                for (const auto *label : dialog->findChildren<QLabel *>()) {
+                StringList texts;
+                for (const auto *label : all<ui::Label>(*dialog)) {
                     texts << label->text();
                 }
-                return texts.join('\n');
+                return texts.join("\n");
             };
             // 1.3 loses nothing.
             target->setCurrentIndex(target->findData(static_cast<int>(FormatRevision::v1_3)));

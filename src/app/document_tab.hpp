@@ -75,6 +75,8 @@ public:
     [[nodiscard]] const DocumentFile &file() const { return *file_; }
     [[nodiscard]] WorldDocument &document() { return file_->document(); }
     [[nodiscard]] const WorldDocument &document() const { return file_->document(); }
+    // What lies at the place whose menu was asked for last; null before that.
+    [[nodiscard]] ui::PopupMenu *placeMenu() const { return menu_.get(); }
     [[nodiscard]] WorldCanvas *canvas() const { return canvas_; }
 
     // File name with a trailing asterisk while there are unsaved changes.

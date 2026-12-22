@@ -6,18 +6,11 @@
 
 #include "app/main_window.hpp"
 
-#include "check.hpp"
-#include "fixture.hpp"
+#include "base/files.hpp"
 
-#include <QAction>
-#include <QApplication>
-#include <QDir>
-#include <QFile>
-#include <QLabel>
-#include <QSettings>
-#include <QStandardPaths>
-#include <QTemporaryDir>
-#include <QTest>
+#include "check.hpp"
+#include "desk.hpp"
+#include "fixture.hpp"
 
 #include <memory>
 
@@ -26,26 +19,21 @@ using namespace eggbert::test;
 
 namespace {
 
-QByteArray raw(const Bytes &bytes) {
-    return QByteArray(reinterpret_cast<const char *>(bytes.data()),
-                      static_cast<qsizetype>(bytes.size()));
+std::string raw(const Bytes &bytes) {
+    return stringOf(bytes);
 }
 
-QByteArray readAll(const QString &path) {
-    QFile file(path);
-    return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+std::string readAll(const std::string &path) {
+    return files::read(path).value_or(std::string());
 }
 
-void writeAll(const QString &path, const QByteArray &bytes) {
-    QFile file(path);
-    CHECK(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
-    file.write(bytes);
+void writeAll(const std::string &path, const std::string &bytes) {
+    CHECK(files::write(path, bytes));
 }
 
-QByteArray current(DocumentTab *tab) {
+std::string current(DocumentTab *tab) {
     const auto bytes = tab->document().currentBytes();
-    return QByteArray(reinterpret_cast<const char *>(bytes.data()),
-                      static_cast<qsizetype>(bytes.size()));
+    return stringOf(bytes);
 }
 
 bool edit(DocumentTab *tab, std::size_t x, std::size_t y, int value) {
@@ -56,10 +44,10 @@ bool edit(DocumentTab *tab, std::size_t x, std::size_t y, int value) {
 
 std::unique_ptr<MainWindow> makeWindow() {
     auto window = std::make_unique<MainWindow>();
-    window->prompts.error = [](const QString &, const QString &) {};
+    window->prompts.error = [](const std::string &, const std::string &) {};
     window->prompts.unsavedChanges = [](DocumentTab *) { return UnsavedChoice::discard; };
     window->prompts.confirmRevert = [](DocumentTab *) { return true; };
-    window->prompts.recover = [](const RecoveryEntry &, bool, const QString &) {
+    window->prompts.recover = [](const RecoveryEntry &, bool, const std::string &) {
         return RecoveryChoice::keep;
     };
     window->resize(1100, 800);
@@ -69,33 +57,28 @@ std::unique_ptr<MainWindow> makeWindow() {
 
 } // namespace
 
-int main(int argc, char **argv) {
-    QStandardPaths::setTestModeEnabled(true);
-    QApplication app(argc, argv);
-    QApplication::setOrganizationName("eggbert-editor-tests");
-    QApplication::setApplicationName("recovery-ui-test");
-    QSettings().clear();
-    QDir(RecoveryStore::defaultDirectory()).removeRecursively();
+int main() {
+    Desk desk("recovery-ui-test");    files::removeTree(RecoveryStore::defaultDirectory());
 
-    QTemporaryDir dir;
-    QDir().mkpath(dir.filePath("worlds"));
+    const TemporaryDirectory dir;
+    files::createDirectories(dir.filePath("worlds"));
     const auto path = dir.filePath("worlds/a.blp");
     const auto base = raw(patternedWorld(fxRevision13));
     writeAll(path, base);
-    QByteArray edited;
+    std::string edited;
 
     // An unwritable recovery location is visible until a later write succeeds.
     {
         const auto store = RecoveryStore::defaultDirectory();
-        QDir().mkpath(QFileInfo(store).absolutePath());
+        files::createDirectories(files::parent(store));
         writeAll(store, "occupies the directory name");
         auto window = makeWindow();
         auto *tab = window->openPath(path);
         CHECK(edit(tab, 5, 8, 55));
         window->flushAutosave();
-        auto *warning = window->findChild<QLabel *>("autosaveWarning");
+        auto *warning = find<ui::Label>(*window, "autosaveWarning");
         CHECK(!warning->isHidden() && warning->toolTip().contains(path));
-        CHECK(QFile::remove(store));
+        CHECK(files::remove(store));
         window->flushAutosave();
         CHECK(warning->isHidden());
         CHECK(window->closeTab(tab));
@@ -111,7 +94,7 @@ int main(int argc, char **argv) {
         CHECK(tab != nullptr);
         CHECK(edit(tab, 3, 70, 153));
         CHECK(window->recoveryStore().autosaves().empty()); // not at once ...
-        CHECK(QTest::qWaitFor([&] { return !window->recoveryStore().autosaves().empty(); },
+        CHECK(desk.waitFor([&] { return !window->recoveryStore().autosaves().empty(); },
                               6000)); // ... but a few seconds after the edit
         CHECK(edit(tab, 4, 70, 7));
         window->flushAutosave();
@@ -122,7 +105,7 @@ int main(int argc, char **argv) {
         CHECK(*window->recoveryStore().read(entries[0]) == edited);
         // The world file and its folder are untouched.
         CHECK(readAll(path) == base);
-        CHECK_EQ(QDir(dir.filePath("worlds")).entryList(QDir::Files).size(), 1);
+        CHECK_EQ(files::list(dir.filePath("worlds"), files::Kind::files).size(), 1);
         // Undoing everything leaves nothing to recover.
         CHECK(tab->document().undo());
         CHECK(tab->document().undo());
@@ -141,10 +124,10 @@ int main(int argc, char **argv) {
         int asked = 0;
         bool offeredRestore = false;
         window->prompts.recover = [&](const RecoveryEntry &entry, bool canRestore,
-                                      const QString &detail) {
+                                      const std::string &detail) {
             ++asked;
             offeredRestore = canRestore;
-            CHECK(entry.originalPath.endsWith("worlds/a.blp"));
+            CHECK(entry.originalPath.ends_with("worlds/a.blp"));
             CHECK(detail.contains("unchanged"));
             return RecoveryChoice::keep;
         };
@@ -154,7 +137,7 @@ int main(int argc, char **argv) {
         CHECK_EQ(window->tabCount(), 0);
         CHECK_EQ(window->recoveryStore().autosaves().size(), std::size_t{1});
 
-        window->prompts.recover = [](const RecoveryEntry &, bool, const QString &) {
+        window->prompts.recover = [](const RecoveryEntry &, bool, const std::string &) {
             return RecoveryChoice::restore;
         };
         CHECK_EQ(window->checkRecovery(), 1);
@@ -204,8 +187,8 @@ int main(int argc, char **argv) {
 
         auto window = makeWindow();
         bool offeredRestore = true;
-        QString said;
-        window->prompts.recover = [&](const RecoveryEntry &, bool canRestore, const QString &detail) {
+        std::string said;
+        window->prompts.recover = [&](const RecoveryEntry &, bool canRestore, const std::string &detail) {
             offeredRestore = canRestore;
             said = detail;
             return RecoveryChoice::restore; // even if asked for, it must not happen
@@ -217,16 +200,16 @@ int main(int argc, char **argv) {
         CHECK(readAll(path) == onDisk);
         CHECK_EQ(window->recoveryStore().autosaves().size(), std::size_t{1});
         const auto copyPath = dir.filePath("recovered.blp");
-        QString suggested;
-        window->prompts.saveAsPath = [&](const QString &suggestion) {
+        std::string suggested;
+        window->prompts.saveAsPath = [&](const std::string &suggestion) {
             suggested = suggestion;
             return copyPath;
         };
-        window->prompts.recover = [](const RecoveryEntry &, bool, const QString &) {
+        window->prompts.recover = [](const RecoveryEntry &, bool, const std::string &) {
             return RecoveryChoice::saveCopy;
         };
         CHECK_EQ(window->checkRecovery(), 0);
-        CHECK(suggested.endsWith("a.blp.recovered"));
+        CHECK(suggested.ends_with("a.blp.recovered"));
         CHECK(readAll(copyPath) == edited);
         CHECK(window->recoveryStore().autosaves().empty());
         CHECK(readAll(path) == onDisk);
@@ -242,11 +225,11 @@ int main(int argc, char **argv) {
             CHECK(edit(window->openPath(gone), 1, 1, 2));
             window->flushAutosave();
         }
-        CHECK(QFile::remove(gone));
+        CHECK(files::remove(gone));
         auto window = makeWindow();
-        QString said;
+        std::string said;
         bool offeredRestore = true;
-        window->prompts.recover = [&](const RecoveryEntry &, bool canRestore, const QString &detail) {
+        window->prompts.recover = [&](const RecoveryEntry &, bool canRestore, const std::string &detail) {
             offeredRestore = canRestore;
             said = detail;
             return RecoveryChoice::discard;
@@ -269,11 +252,11 @@ int main(int argc, char **argv) {
         writeAll(entry.storePath, damagedBytes);
         int errors = 0;
         int asked = 0;
-        window->prompts.error = [&](const QString &, const QString &text) {
+        window->prompts.error = [&](const std::string &, const std::string &text) {
             ++errors;
             CHECK(text.contains("damaged"));
         };
-        window->prompts.recover = [&](const RecoveryEntry &, bool, const QString &) {
+        window->prompts.recover = [&](const RecoveryEntry &, bool, const std::string &) {
             ++asked;
             return RecoveryChoice::restore;
         };
@@ -282,7 +265,7 @@ int main(int argc, char **argv) {
         CHECK_EQ(asked, 0); // a damaged copy is never offered
         CHECK_EQ(window->tabCount(), 0);
         CHECK(readAll(gone) == base);
-        QFile::remove(entry.storePath);
+        files::remove(entry.storePath);
         window->close();
     }
 
@@ -292,7 +275,7 @@ int main(int argc, char **argv) {
         auto window = makeWindow();
         auto *tab = window->openPath(path);
         CHECK(!window->manageSnapshots(tab)); // none yet
-        std::optional<QString> name = QString("before the bridge");
+        std::optional<std::string> name = std::string("before the bridge");
         window->prompts.snapshotName = [&](DocumentTab *) { return name; };
         CHECK(edit(tab, 30, 30, 5));
         const auto atSnapshot = current(tab);
@@ -310,7 +293,7 @@ int main(int argc, char **argv) {
         };
         CHECK(window->manageSnapshots(tab));
         CHECK_EQ(listed.size(), std::size_t{1});
-        CHECK_EQ(listed[0].name, QString("before the bridge"));
+        CHECK_EQ(listed[0].name, std::string("before the bridge"));
         CHECK(current(tab) == atSnapshot);
         CHECK_EQ(tab->document().historySize(), before + 1); // one undo step
         CHECK(tab->document().undo());
@@ -320,7 +303,7 @@ int main(int argc, char **argv) {
         CHECK(!window->manageSnapshots(tab));
         // The file on disk is not touched by any of this.
         CHECK(readAll(path) == base);
-        CHECK_EQ(QDir(dir.filePath("worlds")).entryList(QDir::Files).size(), 2);
+        CHECK_EQ(files::list(dir.filePath("worlds"), files::Kind::files).size(), 2);
         // Cancel, then Delete.
         window->prompts.chooseSnapshot = [](DocumentTab *, const std::vector<RecoveryEntry> &)
             -> std::optional<std::pair<RecoveryEntry, SnapshotAction>> { return std::nullopt; };
@@ -335,7 +318,7 @@ int main(int argc, char **argv) {
         const auto oldPath = dir.filePath("worlds/old.blp");
         writeAll(oldPath, raw(blankWorld(fxRevision10)));
         auto *old = window->openPath(oldPath);
-        name = QString("old");
+        name = std::string("old");
         CHECK(window->takeSnapshot(old));
         window->prompts.chooseSnapshot = [](DocumentTab *, const std::vector<RecoveryEntry> &entries)
             -> std::optional<std::pair<RecoveryEntry, SnapshotAction>> {
@@ -345,6 +328,6 @@ int main(int argc, char **argv) {
         CHECK(!old->document().isModified());
         window->close();
     }
-    QDir(RecoveryStore::defaultDirectory()).removeRecursively();
+    files::removeTree(RecoveryStore::defaultDirectory());
     return test::finish("recovery_ui");
 }

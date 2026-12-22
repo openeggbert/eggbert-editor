@@ -8,41 +8,28 @@
 #include "app/stamp_thumbnail.hpp"
 #include "app/world_canvas.hpp"
 
-#include "check.hpp"
-#include "fixture.hpp"
+#include "base/files.hpp"
 
-#include <QAction>
-#include <QApplication>
-#include <QDialog>
-#include <QDir>
-#include <QFile>
-#include <QListWidget>
-#include <QSettings>
-#include <QStandardPaths>
-#include <QTemporaryDir>
-#include <QTest>
-#include <QTimer>
+#include "check.hpp"
+#include "desk.hpp"
+#include "fixture.hpp"
 
 using namespace eggbert;
 using namespace eggbert::test;
 
 namespace {
 
-QByteArray raw(const Bytes &bytes) {
-    return QByteArray(reinterpret_cast<const char *>(bytes.data()),
-                      static_cast<qsizetype>(bytes.size()));
+std::string raw(const Bytes &bytes) {
+    return stringOf(bytes);
 }
 
-QByteArray current(DocumentTab *tab) {
+std::string current(DocumentTab *tab) {
     const auto bytes = tab->document().currentBytes();
-    return QByteArray(reinterpret_cast<const char *>(bytes.data()),
-                      static_cast<qsizetype>(bytes.size()));
+    return stringOf(bytes);
 }
 
-void writeAll(const QString &path, const Bytes &bytes) {
-    QFile file(path);
-    CHECK(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
-    file.write(raw(bytes));
+void writeAll(const std::string &path, const Bytes &bytes) {
+    CHECK(files::write(path, raw(bytes)));
 }
 
 void object(Bytes &bytes, std::size_t slot, int type, int x, int y) {
@@ -66,14 +53,9 @@ CellMask rectangle(std::size_t left, std::size_t top, std::size_t right, std::si
 
 } // namespace
 
-int main(int argc, char **argv) {
-    QStandardPaths::setTestModeEnabled(true);
-    QApplication app(argc, argv);
-    QCoreApplication::setOrganizationName("eggbert-editor-test");
-    QCoreApplication::setApplicationName("stamps-ui");
-    QSettings().clear();
-    QDir(MainWindow::stampDirectory()).removeRecursively();
-    QTemporaryDir dir;
+int main() {
+    Desk desk("stamps-ui-test");    files::removeTree(MainWindow::stampDirectory());
+    const TemporaryDirectory dir;
 
     auto worldA = blankLargeWorld(fxRevision13);
     put16(worldA, fxCellOffset(fxForegroundOffset, 10, 20), 30);
@@ -98,23 +80,22 @@ int main(int argc, char **argv) {
     put16(oldWorld, fxCellOffset(fxForegroundOffset, 4, 4), 30);
     writeAll(pathOld, oldWorld);
 
-    MainWindow window;
-    QStringList errors;
-    window.prompts.error = [&](const QString &, const QString &text) { errors << text; };
+    MainWindow window(desk.stage());
+    StringList errors;
+    window.prompts.error = [&](const std::string &, const std::string &text) { errors << text; };
     window.prompts.unsavedChanges = [](DocumentTab *) { return UnsavedChoice::discard; };
     window.prompts.confirmBroadEdit = [](DocumentTab *, const BroadEditPreview &) { return true; };
-    window.resize(1200, 800);
+    desk.resize(1200, 800);
     window.show();
     auto *a = window.openPath(pathA);
     CHECK(a != nullptr);
     a->setProfile(GameProfile::speedyBlupi1);
-    QStringList statusMessages;
-    QObject::connect(a, &DocumentTab::statusMessage,
-                     [&](const QString &message) { statusMessages << message; });
+    StringList statusMessages;
+    a->statusMessage.connect([&](const std::string &message) { statusMessages << message; });
 
     // --- Stamps ---------------------------------------------------------
-    auto *save = window.findChild<QAction *>("editSaveStamp");
-    auto *place = window.findChild<QAction *>("editPlaceStamp");
+    auto *save = window.action("editSaveStamp");
+    auto *place = window.action("editPlaceStamp");
     CHECK(save != nullptr && place != nullptr && save->isEnabled() && place->isEnabled());
     CHECK(window.stamps().empty());
     // Nothing selected, nothing stored.
@@ -127,15 +108,15 @@ int main(int argc, char **argv) {
 
     a->setSelection(rectangle(10, 20, 11, 21));
     window.prompts.stampName = [](DocumentTab *) {
-        return std::optional(std::make_pair(QString("Corner piece"), true));
+        return std::optional(std::make_pair(std::string("Corner piece"), true));
     };
     save->trigger();
-    CHECK(errors.isEmpty());
+    CHECK(errors.empty());
     const auto stored = window.stamps();
     CHECK_EQ(stored.size(), std::size_t{1});
     CHECK(stored[0].name == "Corner piece" && stored[0].game == GameProfile::speedyBlupi1);
     CHECK(stored[0].width == 2 && stored[0].height == 2 && stored[0].objects.size() == 2);
-    CHECK(QFile::exists(QDir(MainWindow::stampDirectory()).filePath("Corner-piece.stamp")));
+    CHECK(files::exists(files::join(MainWindow::stampDirectory(), "Corner-piece.stamp")));
     // The same name again is refused, not overwritten.
     CHECK(!window.saveSelectionAsStamp(a));
     CHECK(errors.size() == 1 && errors[0].contains("already stored"));
@@ -146,16 +127,16 @@ int main(int argc, char **argv) {
     // stamp centred with whole pixels per cell.
     {
         const auto picture = stampThumbnail(stored[0], 96);
-        CHECK(picture.size() == QSize(96, 96));
+        CHECK(sizeOf(picture) == Size(96, 96));
         // 2 x 2 cells of 48 pixels: tile 30 top-left, tile 31 bottom-right,
         // the back tile bottom-left, a hole top-right (with an object in it).
-        CHECK(picture.pixelColor(40, 40) == schematicTileColor(SectionKind::foreground, 30));
-        CHECK(picture.pixelColor(90, 90) == schematicTileColor(SectionKind::foreground, 31));
-        CHECK(picture.pixelColor(4, 90) == schematicTileColor(SectionKind::bigDecor, 20));
-        CHECK_EQ(picture.pixelColor(52, 4).alpha(), 0);
+        CHECK(picture.pixel(40, 40) == schematicTileColor(SectionKind::foreground, 30));
+        CHECK(picture.pixel(90, 90) == schematicTileColor(SectionKind::foreground, 31));
+        CHECK(picture.pixel(4, 90) == schematicTileColor(SectionKind::bigDecor, 20));
+        CHECK_EQ(picture.pixel(52, 4).alpha, 0);
         // The object starting at (2, 4) of the first cell is a dot around its centre.
-        CHECK(picture.pixelColor(25, 27) == schematicObjectColor(5));
-        CHECK(stampThumbnail(Stamp{}, 96).pixelColor(48, 48).alpha() == 0);
+        CHECK(picture.pixel(25, 27) == schematicObjectColor(5));
+        CHECK(stampThumbnail(Stamp{}, 96).pixel(48, 48).alpha == 0);
         // A stamp larger than the picture still shows its tiles.
         Stamp wide;
         wide.width = 100;
@@ -163,27 +144,27 @@ int main(int argc, char **argv) {
         wide.foreground.assign(100, 30);
         wide.bigDecor.assign(100, -1);
         const auto small = stampThumbnail(wide, 48);
-        CHECK(small.pixelColor(24, 24) == schematicTileColor(SectionKind::foreground, 30));
-        CHECK_EQ(small.pixelColor(24, 2).alpha(), 0);
+        CHECK(small.pixel(24, 24) == schematicTileColor(SectionKind::foreground, 30));
+        CHECK_EQ(small.pixel(24, 2).alpha, 0);
     }
     // The chooser shows every stored stamp with its picture.
     {
         std::optional<std::size_t> answer;
         int rows = -1;
         bool hasIcon = false;
-        QString tip;
-        QString accessible;
-        QTimer::singleShot(0, [&] {
-            auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+        std::string tip;
+        std::string accessible;
+        desk.answer([&] {
+            auto *dialog = ui::Dialog::active();
             CHECK(dialog != nullptr);
             if (dialog == nullptr) {
                 return;
             }
-            auto *stampList = dialog->findChild<QListWidget *>("stampList");
+            auto *stampList = find<ui::ListBox>(*dialog, "stampList");
             CHECK(stampList != nullptr);
             if (stampList != nullptr) {
                 rows = stampList->count();
-                hasIcon = !stampList->item(0)->icon().isNull();
+                hasIcon = !stampList->item(0)->icon().empty();
                 tip = stampList->item(0)->toolTip();
                 accessible = stampList->accessibleName();
             }
@@ -192,11 +173,11 @@ int main(int argc, char **argv) {
         answer = window.prompts.chooseStamp(a, stored);
         CHECK_EQ(rows, 1);
         CHECK(hasIcon);
-        CHECK_EQ(tip, QString("Corner piece (2 x 2 cells, 2 object(s))"));
-        CHECK(!accessible.isEmpty());
+        CHECK_EQ(tip, std::string("Corner piece (2 x 2 cells, 2 object(s))"));
+        CHECK(!accessible.empty());
         CHECK(answer == std::optional(std::size_t{0}));
-        QTimer::singleShot(0, [] {
-            if (auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget())) {
+        desk.answer([] {
+            if (auto *dialog = ui::Dialog::active()) {
                 dialog->reject();
             }
         });
@@ -226,18 +207,18 @@ int main(int argc, char **argv) {
     // places the stamp where the outline is.
     {
         const auto &transform = a->canvas()->transform();
-        const QPoint resting(static_cast<int>(transform.toScreenX(20 * 64 + 32)),
+        const Spot resting(static_cast<int>(transform.toScreenX(20 * 64 + 32)),
                              static_cast<int>(transform.toScreenY(30 * 64 + 32)));
-        QTest::mouseMove(a->canvas(), resting);
+        desk.mouseMove(a->canvas(), resting);
         CHECK(a->canvas()->hoveredCell() == std::optional(CellPos{20, 30}));
         CHECK(a->canvas()->previewCells().front() == (CellPos{20, 30}));
-        QTest::keyClick(a->canvas(), Qt::Key_Right);
+        desk.keyClick(a->canvas(), Key::RIGHT);
         CHECK(a->canvas()->cursorCell() == (CellPos{41, 50}));
         CHECK(a->canvas()->previewCells().front() == (CellPos{41, 50}));
         a->canvas()->setCursorCell({40, 50});
     }
     // Esc gives it up; so does choosing a tool.
-    QTest::keyClick(a->canvas(), Qt::Key_Escape);
+    desk.keyClick(a->canvas(), Key::ESCAPE);
     CHECK(a->pendingStamp() == nullptr);
     CHECK(a->canvas()->previewCells().empty());
     CHECK(current(a) == raw(worldA));
@@ -254,7 +235,7 @@ int main(int argc, char **argv) {
     // Too close to the edge for its objects: refused, and it stays armed.
     CHECK(window.placeStamp(a));
     a->canvas()->setCursorCell({99, 99});
-    QTest::keyClick(a->canvas(), Qt::Key_Return);
+    desk.keyClick(a->canvas(), Key::ENTER);
     CHECK(current(a) == raw(worldA));
     CHECK(a->pendingStamp() != nullptr);
     CHECK(statusMessages.last().contains("outside the world"));
@@ -262,7 +243,7 @@ int main(int argc, char **argv) {
     // Enter at the cursor cell places it as one undo step, even with the
     // Browse tool chosen, and disarms it.
     a->canvas()->setCursorCell({40, 50});
-    QTest::keyClick(a->canvas(), Qt::Key_Return);
+    desk.keyClick(a->canvas(), Key::ENTER);
     CHECK(a->pendingStamp() == nullptr);
     CHECK(a->canvas()->previewCells().empty());
     {
@@ -277,19 +258,19 @@ int main(int argc, char **argv) {
     CHECK(a->undo());
     CHECK(current(a) == raw(worldA));
     // After placing, Enter does nothing more with the Browse tool.
-    QTest::keyClick(a->canvas(), Qt::Key_Return);
+    desk.keyClick(a->canvas(), Key::ENTER);
     CHECK(current(a) == raw(worldA));
     // A click places it too, at the cell under the pointer.
     {
         CHECK(window.placeStamp(a));
         const auto &transform = a->canvas()->transform();
-        const QPoint corner(static_cast<int>(transform.toScreenX(20 * 64 + 32)),
+        const Spot corner(static_cast<int>(transform.toScreenX(20 * 64 + 32)),
                             static_cast<int>(transform.toScreenY(30 * 64 + 32)));
         CHECK(a->canvas()->rect().contains(corner));
-        QTest::mouseMove(a->canvas(), corner);
+        desk.mouseMove(a->canvas(), corner);
         CHECK(a->canvas()->previewCells().size() == 4 &&
               a->canvas()->previewCells().front() == (CellPos{20, 30}));
-        QTest::mouseClick(a->canvas(), Qt::LeftButton, {}, corner);
+        desk.mouseClick(a->canvas(), corner);
         CHECK(a->pendingStamp() == nullptr);
         CHECK_EQ(*a->document().view().foreground()->cell(20, 30), 30);
         CHECK(a->undo());
@@ -310,16 +291,14 @@ int main(int argc, char **argv) {
     CHECK(current(c) == raw(worldC));
     // A damaged stamp file is not offered.
     {
-        QFile broken(QDir(MainWindow::stampDirectory()).filePath("broken.stamp"));
-        CHECK(broken.open(QIODevice::WriteOnly));
-        broken.write("eggbert-stamp 1\nname x\ngame 1\nsize 2\n");
+        CHECK(files::write(files::join(MainWindow::stampDirectory(), "broken.stamp"), "eggbert-stamp 1\nname x\ngame 1\nsize 2\n"));
         broken.close();
         CHECK_EQ(window.stamps().size(), std::size_t{1});
     }
 
     // --- Aligning objects ----------------------------------------------
     window.setCurrentTab(a);
-    auto *alignTop = window.findChild<QAction *>("objectAlignTop");
+    auto *alignTop = window.action("objectAlignTop");
     CHECK(alignTop != nullptr && alignTop->isEnabled());
     a->setSelection(rectangle(10, 20, 11, 21));
     CHECK(a->objectsInSelection() == (std::vector<std::size_t>{0, 1}));
@@ -358,23 +337,23 @@ int main(int argc, char **argv) {
     auto *old = window.openPath(pathOld);
     old->setProfile(GameProfile::speedyBlupi1);
     window.setCurrentTab(a);
-    QStringList shown;
+    StringList shown;
     bool confirm = false;
     window.prompts.replaceValues = [](DocumentTab *) {
         return std::optional(std::make_pair(30, 44));
     };
-    window.prompts.confirmBatch = [&](const QString &, const QStringList &lines) {
+    window.prompts.confirmBatch = [&](const std::string &, const StringList &lines) {
         shown = lines;
         return confirm;
     };
-    auto *replaceAll = window.findChild<QAction *>("layerReplaceAll");
+    auto *replaceAll = window.action("layerReplaceAll");
     CHECK(replaceAll != nullptr && replaceAll->isEnabled());
     replaceAll->trigger(); // declined
     CHECK(shown.size() == 5);
-    CHECK(shown.join('\n').contains("a.blp: 1 cell(s)"));
-    CHECK(shown.join('\n').contains("b.blp: 2 cell(s)"));
-    CHECK(shown.join('\n').contains("c.blp: skipped (another game)"));
-    CHECK(shown.join('\n').contains("old.blp: skipped (read-only"));
+    CHECK(shown.join("\n").contains("a.blp: 1 cell(s)"));
+    CHECK(shown.join("\n").contains("b.blp: 2 cell(s)"));
+    CHECK(shown.join("\n").contains("c.blp: skipped (another game)"));
+    CHECK(shown.join("\n").contains("old.blp: skipped (read-only"));
     CHECK(current(a) == raw(worldA) && current(b) == raw(worldB));
     confirm = true;
     CHECK_EQ(window.replaceInAllOpenWorlds(), 2);
@@ -393,13 +372,13 @@ int main(int argc, char **argv) {
         return std::optional(std::make_pair(77, 44));
     };
     CHECK_EQ(window.replaceInAllOpenWorlds(), 0);
-    CHECK(shown.isEmpty());
+    CHECK(shown.empty());
     window.prompts.replaceValues = [](DocumentTab *) {
         return std::optional<std::pair<int, int>>();
     };
     CHECK_EQ(window.replaceInAllOpenWorlds(), 0);
 
-    QDir(MainWindow::stampDirectory()).removeRecursively();
+    files::removeTree(MainWindow::stampDirectory());
     QSettings().clear();
     return test::finish("stamps_ui");
 }

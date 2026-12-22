@@ -8,30 +8,19 @@
 #include "app/main_window.hpp"
 #include "world/object_catalog.hpp"
 
-#include "check.hpp"
-#include "fixture.hpp"
+#include "base/files.hpp"
 
-#include <QAction>
-#include <QComboBox>
-#include <QApplication>
-#include <QFile>
-#include <QLabel>
-#include <QLineEdit>
-#include <QListWidget>
-#include <QPushButton>
-#include <QStandardPaths>
-#include <QTemporaryDir>
-#include <QTest>
+#include "check.hpp"
+#include "desk.hpp"
+#include "fixture.hpp"
 
 using namespace eggbert;
 using namespace eggbert::test;
 
 namespace {
 
-void writeAll(const QString &path, const Bytes &bytes) {
-    QFile file(path);
-    CHECK(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
-    file.write(reinterpret_cast<const char *>(bytes.data()), static_cast<qint64>(bytes.size()));
+void writeAll(const std::string &path, const Bytes &bytes) {
+    CHECK(files::write(path, reinterpret_cast<const char *>(bytes.data()), static_cast<std::int64_t>(bytes.size())));
 }
 
 int rowOf(EncyclopediaDialog *dialog, EntryKind kind) {
@@ -46,22 +35,18 @@ int rowOf(EncyclopediaDialog *dialog, EntryKind kind) {
 
 } // namespace
 
-int main(int argc, char **argv) {
-    QStandardPaths::setTestModeEnabled(true);
-    QApplication app(argc, argv);
-    QCoreApplication::setOrganizationName("eggbert-editor-test");
-    QCoreApplication::setApplicationName("encyclopedia-ui");
-    QTemporaryDir dir;
+int main() {
+    Desk desk("encyclopedia-ui-test");    const TemporaryDirectory dir;
     const auto path = dir.filePath("a.blp");
     writeAll(path, blankWorld(fxRevision13));
 
-    MainWindow window;
-    window.prompts.error = [](const QString &, const QString &) {};
+    MainWindow window(desk.stage());
+    window.prompts.error = [](const std::string &, const std::string &) {};
     window.prompts.unsavedChanges = [](DocumentTab *) { return UnsavedChoice::discard; };
-    window.resize(1100, 800);
+    desk.resize(1100, 800);
     window.show();
 
-    auto *action = window.findChild<QAction *>("helpEncyclopedia");
+    auto *action = window.action("helpEncyclopedia");
     CHECK(action != nullptr && action->isEnabled());
     CHECK(window.encyclopediaDialog() == nullptr);
 
@@ -77,25 +62,25 @@ int main(int argc, char **argv) {
     auto *tab = window.openPath(path);
     CHECK(tab != nullptr);
     tab->setProfile(GameProfile::speedyBlupi1);
-    QCoreApplication::processEvents();
+    desk.settle();
     CHECK(dialog->game() == GameProfile::speedyBlupi1);
     const auto all = static_cast<int>(encyclopedia(GameProfile::speedyBlupi1).size());
     CHECK_EQ(dialog->list()->count(), all);
     CHECK(dialog->selectButton()->isEnabled());
     // Every row has a picture (a numbered placeholder without game data).
     for (int row = 0; row < dialog->list()->count(); ++row) {
-        CHECK(!dialog->list()->item(row)->icon().isNull());
+        CHECK(!dialog->list()->item(row)->icon().empty());
     }
 
     // The details name the element, what is stored and the evidence.
     const auto objectRow = rowOf(dialog, EntryKind::object);
     CHECK(objectRow >= 0);
     const auto object = *dialog->currentEntry();
-    CHECK(dialog->details()->text().contains(QString::fromStdString(object.title).toHtmlEscaped()));
+    CHECK(dialog->details()->text().contains(object.title.toHtmlEscaped()));
     CHECK(dialog->details()->text().contains("Object type"));
     CHECK(dialog->details()->text().contains("Evidence"));
     CHECK(dialog->details()->text().contains(
-        QString::fromStdString(object.provenance).toHtmlEscaped()));
+        object.provenance.toHtmlEscaped()));
 
     // Select in Editor: an object chooses its preset and the Place tool.
     dialog->selectButton()->click();
@@ -118,10 +103,10 @@ int main(int argc, char **argv) {
     const auto reshaped = *dialog->currentEntry();
     dialog->selectButton()->click();
     CHECK(tab->tool() == Tool::adaptive);
-    CHECK(tab->adaptiveBrush() == QString::fromStdString(reshaped.brushes.front()));
+    CHECK(tab->adaptiveBrush() == reshaped.brushes.front());
     dialog->list()->setCurrentRow(tileRow);
     const auto tile = *dialog->currentEntry();
-    emit dialog->list()->itemActivated(dialog->list()->currentItem()); // double click / Enter
+    dialog->list()->itemActivated(dialog->list()->currentItem()); // double click / Enter
     CHECK(tab->tool() == Tool::pencil);
     CHECK(tab->activeLayer() == tile.layer);
     CHECK_EQ(tab->tileId(), tile.values.front());
@@ -132,32 +117,32 @@ int main(int argc, char **argv) {
     const auto border = *dialog->currentEntry();
     dialog->selectButton()->click();
     CHECK(tab->tool() == Tool::adaptive);
-    CHECK(tab->adaptiveBrush() == QString::fromStdString(border.id));
+    CHECK(tab->adaptiveBrush() == border.id);
 
     // Typing filters; the count is shown; clearing restores everything.
-    dialog->searchBox()->setText(QString::fromStdString(object.title));
+    dialog->searchBox()->setText(object.title);
     CHECK(dialog->list()->count() >= 1 && dialog->list()->count() < all);
     bool found = false;
     for (int row = 0; row < dialog->list()->count(); ++row) {
-        found = found || dialog->list()->item(row)->text() == QString::fromStdString(object.title);
+        found = found || dialog->list()->item(row)->text() == object.title;
     }
     CHECK(found);
     dialog->searchBox()->setText("no such element anywhere");
     CHECK_EQ(dialog->list()->count(), 0);
     CHECK(!dialog->selectButton()->isEnabled());
-    CHECK(dialog->details()->text().isEmpty());
+    CHECK(dialog->details()->text().empty());
     dialog->searchBox()->clear();
     CHECK_EQ(dialog->list()->count(), all);
 
     // Changing the game of the tab changes the list.
     tab->setProfile(GameProfile::speedyBlupi2);
-    QCoreApplication::processEvents();
+    desk.settle();
     CHECK(dialog->game() == GameProfile::speedyBlupi2);
     CHECK_EQ(dialog->list()->count(),
              static_cast<int>(encyclopedia(GameProfile::speedyBlupi2).size()));
 
-    auto *collections = dialog->findChild<QComboBox *>("encyclopediaCategory");
-    auto *variants = dialog->findChild<QListWidget *>("encyclopediaVariants");
+    auto *collections = find<ui::ComboBox>(*dialog, "encyclopediaCategory");
+    auto *variants = find<ui::ListBox>(*dialog, "encyclopediaVariants");
     dialog->searchBox()->setText("Circular saw");
     CHECK_EQ(dialog->list()->count(), 1);
     CHECK_EQ(variants->count(), 6);
@@ -208,7 +193,7 @@ int main(int argc, char **argv) {
     auto *oldTab = window.openPath(oldPath);
     CHECK(oldTab != nullptr && !oldTab->document().isWritable());
     oldTab->setProfile(GameProfile::speedyBlupi1);
-    QCoreApplication::processEvents();
+    desk.settle();
     const auto toolBefore = oldTab->tool();
     CHECK(rowOf(dialog, EntryKind::tile) >= 0);
     dialog->selectButton()->click();

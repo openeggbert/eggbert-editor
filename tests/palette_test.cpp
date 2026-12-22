@@ -13,23 +13,12 @@
 #include "world/editor_groups.hpp"
 #include "world/object_catalog.hpp"
 
+#include "base/files.hpp"
+
 #include "check.hpp"
+#include "desk.hpp"
 #include "fixture.hpp"
 #include "generated_game.hpp"
-
-#include <QAction>
-#include <QApplication>
-#include <QAbstractButton>
-#include <QComboBox>
-#include <QDockWidget>
-#include <QListWidget>
-#include <QPushButton>
-#include <QSettings>
-#include <QSpinBox>
-#include <QStandardPaths>
-#include <QTabWidget>
-#include <QTemporaryDir>
-#include <QTest>
 
 #include <set>
 
@@ -38,7 +27,7 @@ using namespace eggbert::test;
 
 namespace {
 
-QListWidgetItem *itemWith(QListWidget *list, const QVariant &data) {
+ui::ListItem *itemWith(ui::ListBox *list, const QVariant &data) {
     for (int row = 0; row < list->count(); ++row) {
         if (list->item(row)->data(Qt::UserRole) == data) {
             return list->item(row);
@@ -47,33 +36,26 @@ QListWidgetItem *itemWith(QListWidget *list, const QVariant &data) {
     return nullptr;
 }
 
-QColor iconPixel(const QListWidgetItem *item, int size, int x, int y) {
-    return item->icon().pixmap(size, size).toImage().pixelColor(x, y);
+Colour iconPixel(const ui::ListItem *item, int size, int x, int y) {
+    return item->icon().pixmap(size, size).toImage().pixel(x, y);
 }
 
-void click(QListWidget *list, QListWidgetItem *item) {
+void click(ui::ListBox *list, ui::ListItem *item) {
     list->scrollToItem(item);
-    QApplication::processEvents();
-    QTest::mouseClick(list->viewport(), Qt::LeftButton, Qt::NoModifier,
-                      list->visualItemRect(item).center());
-    QApplication::processEvents();
+    Desk::current().settle();
+    Desk::current().mouseClick(list, list->visualItemRect(item).center());
+    Desk::current().settle();
 }
 
-void writeWorld(const QString &path, const Bytes &bytes) {
-    write(path, QByteArray(reinterpret_cast<const char *>(bytes.data()),
-                           static_cast<qsizetype>(bytes.size())));
+void writeWorld(const std::string &path, const Bytes &bytes) {
+    write(path, stringOf(bytes));
 }
 
 } // namespace
 
-int main(int argc, char **argv) {
-    QStandardPaths::setTestModeEnabled(true);
-    QApplication app(argc, argv);
-    QApplication::setOrganizationName("eggbert-editor-tests");
-    QApplication::setApplicationName("palette-test");
-    QSettings().clear();
-
-    QTemporaryDir dir;
+int main() {
+    Desk desk("palette-test");
+    const TemporaryDirectory dir;
     auto game = makeGame(dir.filePath("game"));
     // Make one tile's picture blank, as unused entries of real sheets are.
     {
@@ -93,21 +75,21 @@ int main(int argc, char **argv) {
     {
         const int size = 48;
         const auto schematic = tileThumbnail(SectionKind::foreground, 9, nullptr, size).toImage();
-        CHECK(schematic.size() == QSize(size, size));
-        CHECK(schematic.pixelColor(2, 2) == schematicTileColor(SectionKind::foreground, 9));
+        CHECK(sizeOf(schematic) == Size(size, size));
+        CHECK(schematic.pixel(2, 2) == schematicTileColor(SectionKind::foreground, 9));
         const auto drawn =
             tileThumbnail(SectionKind::foreground, 9, assets.get(), size).toImage();
-        CHECK(drawn.pixelColor(2, 2) == spriteColor(0, 9));
-        CHECK(drawn.pixelColor(size - 3, size - 3) == spriteColor(0, 9));
+        CHECK(drawn.pixel(2, 2) == spriteColor(0, 9));
+        CHECK(drawn.pixel(size - 3, size - 3) == spriteColor(0, 9));
         // The trimmed sprite keeps its offset inside the cell: 40 x 20 at (12, 34).
         const auto trimmed =
             tileThumbnail(SectionKind::foreground, 5, assets.get(), 64).toImage();
-        CHECK(trimmed.pixelColor(5, 5) == schematicBackgroundColor());
-        CHECK(trimmed.pixelColor(30, 44) == spriteColor(0, 5));
+        CHECK(trimmed.pixel(5, 5) == schematicBackgroundColor());
+        CHECK(trimmed.pixel(30, 44) == spriteColor(0, 5));
         // A number the artwork lacks falls back to the numbered swatch.
         CHECK(tileThumbnail(SectionKind::foreground, 400, assets.get(), size)
                   .toImage()
-                  .pixelColor(2, 2) == schematicTileColor(SectionKind::foreground, 400));
+                  .pixel(2, 2) == schematicTileColor(SectionKind::foreground, 400));
         CHECK(tileHasArtwork(SectionKind::foreground, 30, assets.get()));
         CHECK(!tileHasVisibleArtwork(SectionKind::foreground, 30, assets.get()));
         CHECK(tileHasVisibleArtwork(SectionKind::foreground, 6, assets.get()));
@@ -115,11 +97,11 @@ int main(int argc, char **argv) {
         CHECK(!tileHasArtwork(SectionKind::foreground, -1, assets.get()));
         // bigDecor comes from its own sheet; a big picture is scaled to fit.
         const auto big = tileThumbnail(SectionKind::bigDecor, 20, assets.get(), size).toImage();
-        CHECK(big.pixelColor(size / 2, size / 2) == spriteColor(2, 20));
+        CHECK(big.pixel(size / 2, size / 2) == spriteColor(2, 20));
         // Objects: stored channel and icon, or a swatch naming the type.
-        CHECK(objectThumbnail(5, 10, 3, assets.get(), size).toImage().pixelColor(24, 24) ==
+        CHECK(objectThumbnail(5, 10, 3, assets.get(), size).toImage().pixel(24, 24) ==
               spriteColor(1, 3));
-        CHECK(objectThumbnail(5, 10, 3, nullptr, size).toImage().pixelColor(2, 2) ==
+        CHECK(objectThumbnail(5, 10, 3, nullptr, size).toImage().pixel(2, 2) ==
               schematicObjectColor(5));
         CHECK(objectHasArtwork(10, 3, assets.get()));
         CHECK(!objectHasArtwork(10, 3, nullptr));
@@ -150,7 +132,7 @@ int main(int argc, char **argv) {
         CHECK(iconPixel(itemWith(panel.tileList(), 9), 48, 2, 2) ==
               schematicTileColor(SectionKind::foreground, 9));
         CHECK(itemWith(panel.tileList(), 9)->toolTip().contains("9"));
-        CHECK(!itemWith(panel.objectList(), "treasure")->text().isEmpty());
+        CHECK(!itemWith(panel.objectList(), "treasure")->text().empty());
 
         // bigDecor: its own numbers plus 203.
         panel.setContext(GameProfile::speedyBlupi1, SectionKind::bigDecor, nullptr);
@@ -172,8 +154,8 @@ int main(int argc, char **argv) {
 
         // Marking the current choice emits nothing.
         int emitted = 0;
-        QObject::connect(&panel, &PalettePanel::tileChosen, [&](int) { ++emitted; });
-        QObject::connect(&panel, &PalettePanel::presetChosen, [&](const QString &) { ++emitted; });
+        panel.tileChosen.connect([&](int) { ++emitted; });
+        panel.presetChosen.connect([&](const std::string &) { ++emitted; });
         panel.setCurrentTile(12);
         panel.setCurrentPreset("treasure");
         CHECK_EQ(emitted, 0);
@@ -188,25 +170,24 @@ int main(int argc, char **argv) {
         CHECK(itemWith(panel.tileGroupList(), "scenery") != nullptr);
         CHECK(itemWith(panel.tileGroupList(), "lifts-enemies") == nullptr); // objects only
         CHECK(itemWith(panel.objectGroupList(), "lifts-enemies") != nullptr);
-        CHECK_EQ(panel.currentTileGroup(), QString(PalettePanel::allForegroundGroup));
+        CHECK_EQ(panel.currentTileGroup(), std::string(PalettePanel::allForegroundGroup));
         CHECK(!panel.showTileGroup("no-such-group"));
 
         int chosenLayer = -1;
         int chosenValue = -99;
-        QString chosenBrush;
-        QObject::connect(&panel, &PalettePanel::tileChosen, [&](int layer, int value) {
+        std::string chosenBrush;
+        panel.tileChosen.connect([&](int layer, int value) {
             chosenLayer = layer;
             chosenValue = value;
         });
-        QObject::connect(&panel, &PalettePanel::brushChosen,
-                         [&](const QString &id) { chosenBrush = id; });
+        panel.brushChosen.connect([&](const std::string &id) { chosenBrush = id; });
         panel.resize(320, 800);
         panel.show();
-        QApplication::processEvents();
+        desk.settle();
         // A bigDecor group: its seven kinds, 29 pictures, after the empty cell.
         CHECK(panel.showTileGroup("scenery"));
         CHECK_EQ(panel.tileList()->count(), 1 + 29);
-        CHECK(itemWith(panel.tileList(), 20)->toolTip().startsWith("Tree"));
+        CHECK(itemWith(panel.tileList(), 20)->toolTip().starts_with("Tree"));
         click(panel.tileList(), itemWith(panel.tileList(), 20));
         CHECK_EQ(chosenLayer, static_cast<int>(SectionKind::bigDecor));
         CHECK_EQ(chosenValue, 20);
@@ -214,7 +195,7 @@ int main(int argc, char **argv) {
         CHECK(panel.showTileGroup("rock-tech"));
         chosenValue = -99;
         click(panel.tileList(), itemWith(panel.tileList(), 153));
-        CHECK_EQ(chosenBrush, QString("rock"));
+        CHECK_EQ(chosenBrush, std::string("rock"));
         CHECK_EQ(chosenValue, -99);
         // ... while a plain tile of the same group is just picked.
         click(panel.tileList(), itemWith(panel.tileList(), 185));
@@ -222,7 +203,7 @@ int main(int argc, char **argv) {
         CHECK_EQ(chosenLayer, static_cast<int>(SectionKind::foreground));
         // Clicking a group in the strip shows it.
         click(panel.tileGroupList(), itemWith(panel.tileGroupList(), "buildings"));
-        CHECK_EQ(panel.currentTileGroup(), QString("buildings"));
+        CHECK_EQ(panel.currentTileGroup(), std::string("buildings"));
         CHECK(itemWith(panel.tileList(), 48) != nullptr);
         // "Other tiles": foreground numbers no group has.
         {
@@ -242,10 +223,10 @@ int main(int argc, char **argv) {
         // leaves an editor group alone.
         CHECK(panel.showTileGroup(PalettePanel::allForegroundGroup));
         panel.setContext(GameProfile::speedyBlupi1, SectionKind::bigDecor, nullptr);
-        CHECK_EQ(panel.currentTileGroup(), QString(PalettePanel::allBigDecorGroup));
+        CHECK_EQ(panel.currentTileGroup(), std::string(PalettePanel::allBigDecorGroup));
         CHECK(panel.showTileGroup("rock-tech"));
         panel.setContext(GameProfile::speedyBlupi1, SectionKind::foreground, nullptr);
-        CHECK_EQ(panel.currentTileGroup(), QString("rock-tech"));
+        CHECK_EQ(panel.currentTileGroup(), std::string("rock-tech"));
         // Object groups.
         CHECK(panel.showObjectGroup("bonuses"));
         CHECK_EQ(panel.objectList()->count(), 8);
@@ -268,22 +249,22 @@ int main(int argc, char **argv) {
         CHECK_EQ(panel.backdropList()->count(), 24);
         CHECK_EQ(panel.backdropList()->currentItem()->data(Qt::UserRole).toInt(), 3);
         CHECK_EQ(panel.musicList()->count(), 11);
-        CHECK_EQ(panel.musicList()->item(0)->text(), QString("No music"));
+        CHECK_EQ(panel.musicList()->item(0)->text(), std::string("No music"));
         CHECK_EQ(panel.musicList()->currentItem()->data(Qt::UserRole).toInt(), 2);
         int sizeRequest = -1;
         int regionRequest = -1;
         int musicRequest = -1;
         int playRequest = -1;
         int stopRequests = 0;
-        QObject::connect(&panel, &PalettePanel::worldSizeChosen, [&](bool h, bool v) {
+        panel.worldSizeChosen.connect([&](bool h, bool v) {
             sizeRequest = (h ? 1 : 0) | (v ? 2 : 0);
         });
-        QObject::connect(&panel, &PalettePanel::regionChosen, [&](int r) { regionRequest = r; });
-        QObject::connect(&panel, &PalettePanel::musicChosen, [&](int m) { musicRequest = m; });
-        QObject::connect(&panel, &PalettePanel::musicPlayRequested, [&](int m) { playRequest = m; });
-        QObject::connect(&panel, &PalettePanel::musicStopRequested, [&] { ++stopRequests; });
+        panel.regionChosen.connect([&](int r) { regionRequest = r; });
+        panel.musicChosen.connect([&](int m) { musicRequest = m; });
+        panel.musicPlayRequested.connect([&](int m) { playRequest = m; });
+        panel.musicStopRequested.connect([&] { ++stopRequests; });
         panel.tabs()->setCurrentIndex(3);
-        QApplication::processEvents();
+        desk.settle();
         panel.sizeButton(false, true)->click();
         CHECK_EQ(sizeRequest, 2);
         click(panel.backdropList(), itemWith(panel.backdropList(), 1));
@@ -292,12 +273,12 @@ int main(int argc, char **argv) {
         CHECK_EQ(musicRequest, 4);
         // The play button plays the marked music, or stops what plays.
         panel.setMusicStatus("ready", 0, true);
-        CHECK_EQ(panel.playButton()->text(), QString("Play"));
+        CHECK_EQ(panel.playButton()->text(), std::string("Play"));
         panel.playButton()->click();
         CHECK_EQ(playRequest, 4);
         panel.setMusicStatus("playing", 4, true);
-        CHECK_EQ(panel.playButton()->text(), QString("Stop"));
-        CHECK_EQ(panel.musicStatus(), QString("playing"));
+        CHECK_EQ(panel.playButton()->text(), std::string("Stop"));
+        CHECK_EQ(panel.musicStatus(), std::string("playing"));
         panel.playButton()->click();
         CHECK_EQ(stopRequests, 1);
         panel.setMusicStatus("no player", 0, false);
@@ -313,7 +294,7 @@ int main(int argc, char **argv) {
                   .pixmap(PalettePanel::backdropThumbnailWidth,
                           PalettePanel::backdropThumbnailHeight)
                   .toImage()
-                  .pixelColor(10, 10) == backdropColor(1, false));
+                  .pixel(10, 10) == backdropColor(1, false));
         // Without a game chosen background and music cannot be offered.
         panel.setContext(GameProfile::unknown, SectionKind::foreground, nullptr);
         CHECK_EQ(panel.backdropList()->count(), 0);
@@ -354,7 +335,7 @@ int main(int argc, char **argv) {
         CHECK(panel.showObjectGroup("devices"));
         const int frames[] = {209, 220, 229};
         for (int index = 0; index < 3; ++index) {
-            const auto id = QStringLiteral("key-colour-%1").arg(index + 1);
+            const auto id = Phrase("key-colour-%1").arg(index + 1);
             const auto *key = itemWith(panel.objectList(), id);
             CHECK(key != nullptr);
             CHECK(iconPixel(key, 56, 28, 28) == spriteColor(1, frames[index]));
@@ -371,20 +352,20 @@ int main(int argc, char **argv) {
     const auto readOnlyPath = dir.filePath("old.blp");
     writeWorld(readOnlyPath, blankWorld(fxRevision10));
     {
-        MainWindow window;
-        window.prompts.error = [](const QString &, const QString &) {};
+        MainWindow window(desk.stage());
+        window.prompts.error = [](const std::string &, const std::string &) {};
         window.prompts.unsavedChanges = [](DocumentTab *) { return UnsavedChoice::discard; };
         int directoryRequests = 0;
         window.prompts.chooseArtworkDirectory =
-            [&](GameProfile) -> std::optional<std::pair<QString, GameProfile>> {
+            [&](GameProfile) -> std::optional<std::pair<std::string, GameProfile>> {
             ++directoryRequests;
             return std::nullopt;
         };
-        window.resize(1400, 950);
+        desk.resize(1400, 950);
         window.show();
-        CHECK(QTest::qWaitForWindowExposed(&window));
+        desk.settle();
         auto *palette = window.palette();
-        auto *dock = window.findChild<QDockWidget *>("paletteDock");
+        auto *dock = window.docks()->dock("paletteDock");
         CHECK(palette != nullptr && dock != nullptr);
         CHECK(window.action("viewPalette") != nullptr);
         window.applyLayout(MainWindow::DockLayout::mapping);
@@ -396,26 +377,26 @@ int main(int argc, char **argv) {
         window.action("viewPalette")->trigger();
         CHECK(!dock->isVisible());
         window.applyLayout(MainWindow::DockLayout::mapping);
-        QApplication::processEvents();
+        desk.settle();
 
         auto *tab = window.openPath(path);
         CHECK(tab != nullptr);
-        QApplication::processEvents();
+        desk.settle();
         // No game chosen yet: tiles only.
         CHECK(palette->hintText().contains("Choose the game"));
         CHECK_EQ(palette->objectList()->count(), 0);
 
         tab->setProfile(GameProfile::speedyBlupi1);
-        QApplication::processEvents();
+        desk.settle();
         CHECK_EQ(palette->objectList()->count(), 31);
         CHECK(palette->hintVisible());
-        auto *presetCombo = window.findChild<QComboBox *>("objectPresetCombo");
-        CHECK(presetCombo != nullptr && !presetCombo->itemIcon(0).isNull());
-        CHECK(!window.action("objectCreate_treasure")->icon().isNull());
+        auto *presetCombo = find<ui::ComboBox>(window, "objectPresetCombo");
+        CHECK(presetCombo != nullptr && !presetCombo->itemIcon(0).empty());
+        CHECK(!window.action("objectCreate_treasure")->icon().empty());
         const auto comboIconBefore = presetCombo->itemIcon(0).pixmap(24, 24).toImage();
 
         // The button in the hint asks for the game directory.
-        auto *choose = palette->findChild<QPushButton *>("paletteChooseDirectory");
+        auto *choose = find<ui::Button>(*palette, "paletteChooseDirectory");
         CHECK(choose != nullptr && choose->isVisible());
         choose->click();
         CHECK_EQ(directoryRequests, 1);
@@ -425,7 +406,7 @@ int main(int argc, char **argv) {
         click(palette->tileList(), itemWith(palette->tileList(), 9));
         CHECK_EQ(static_cast<int>(tab->tileId()), 9);
         CHECK(tab->tool() == Tool::pencil);
-        CHECK_EQ(window.findChild<QSpinBox *>("tileSpin")->value(), 9);
+        CHECK_EQ(find<ui::SpinBox>(window, "tileSpin")->value(), 9);
         // ... but keeps a tool that already paints tiles.
         tab->setTool(Tool::line);
         click(palette->tileList(), itemWith(palette->tileList(), 12));
@@ -435,28 +416,28 @@ int main(int argc, char **argv) {
         click(palette->tileList(), palette->tileList()->item(0));
         CHECK_EQ(static_cast<int>(tab->tileId()), -1);
         // The spin box and the palette stay in step.
-        window.findChild<QSpinBox *>("tileSpin")->setValue(17);
-        QApplication::processEvents();
+        find<ui::SpinBox>(window, "tileSpin")->setValue(17);
+        desk.settle();
         CHECK_EQ(palette->tileList()->currentItem()->data(Qt::UserRole).toInt(), 17);
 
         // Picking an object selects its preset and the Place tool.
         palette->tabs()->setCurrentIndex(1);
-        QApplication::processEvents();
+        desk.settle();
         click(palette->objectList(), itemWith(palette->objectList(), "treasure"));
         CHECK(tab->placePreset() != nullptr && tab->placePreset()->id == "treasure");
         CHECK(tab->tool() == Tool::placeObject);
-        CHECK_EQ(presetCombo->currentData().toString(), QString("treasure"));
+        CHECK_EQ(presetCombo->currentData().toString(), std::string("treasure"));
         // Choosing in the tool bar marks the palette entry.
         presetCombo->setCurrentIndex(presetCombo->findData("egg"));
-        QApplication::processEvents();
+        desk.settle();
         CHECK_EQ(palette->objectList()->currentItem()->data(Qt::UserRole).toString(),
-                 QString("egg"));
+                 std::string("egg"));
 
-        auto *appearance = palette->findChild<QComboBox *>("paletteObjectAppearance");
+        auto *appearance = find<ui::ComboBox>(*palette, "paletteObjectAppearance");
         CHECK(appearance && appearance->isHidden());
         for (const auto id : {"enemy-helicopter", "enemy-tank", "crate", "lift-slow"}) {
             CHECK(window.choosePreset(id));
-            QApplication::processEvents();
+            desk.settle();
             CHECK(!appearance->isHidden());
             const bool enemy = tab->placePreset()->hasColourVariants();
             CHECK_EQ(appearance->count(), enemy ? 3 : 246);
@@ -464,7 +445,7 @@ int main(int argc, char **argv) {
             const auto index = appearance->findData(value);
             CHECK(index >= 0);
             appearance->setCurrentIndex(index);
-            emit appearance->activated(index);
+            appearance->activated(index);
             CHECK(!tab->document().isModified());
             const auto placed = tab->createObjectAt({6, 7}, std::nullopt);
             CHECK(placed.has_value());
@@ -479,7 +460,7 @@ int main(int argc, char **argv) {
 
         // Picking a border brush selects it and the Adaptive tool.
         palette->tabs()->setCurrentIndex(2);
-        QApplication::processEvents();
+        desk.settle();
         auto *brush = palette->brushList()->item(0);
         click(palette->brushList(), brush);
         CHECK_EQ(tab->adaptiveBrush(), brush->data(Qt::UserRole).toString());
@@ -488,22 +469,22 @@ int main(int argc, char **argv) {
         // The tile list follows the active layer.
         palette->tabs()->setCurrentIndex(0);
         window.action("layerActiveBigDecor")->trigger();
-        QApplication::processEvents();
+        desk.settle();
         CHECK_EQ(palette->tileList()->count(), 1 + 54 + 1);
         window.action("layerActiveForeground")->trigger();
-        QApplication::processEvents();
+        desk.settle();
         CHECK_EQ(palette->tileList()->count(), 1 + 212);
 
         // Loading artwork turns every chooser's pictures into sprites.
         CHECK(window.loadArtwork(game.root, GameProfile::speedyBlupi1));
-        QApplication::processEvents();
+        desk.settle();
         CHECK(palette->showsArtwork());
         CHECK(!palette->hintVisible());
         CHECK(iconPixel(itemWith(palette->tileList(), 9), 48, 2, 2) == spriteColor(0, 9));
         CHECK(presetCombo->itemIcon(0).pixmap(24, 24).toImage() != comboIconBefore);
         // ... and switching artwork off returns to the swatches.
         window.setArtworkEnabled(false);
-        QApplication::processEvents();
+        desk.settle();
         CHECK(!palette->showsArtwork());
         CHECK(iconPixel(itemWith(palette->tileList(), 9), 48, 2, 2) ==
               schematicTileColor(SectionKind::foreground, 9));
@@ -526,13 +507,13 @@ int main(int argc, char **argv) {
         CHECK(palette->showTileGroup("rock-tech"));
         click(palette->tileList(), itemWith(palette->tileList(), 153));
         CHECK(tab->tool() == Tool::adaptive);
-        CHECK_EQ(tab->adaptiveBrush(), QString("rock"));
+        CHECK_EQ(tab->adaptiveBrush(), std::string("rock"));
         click(palette->tileList(), itemWith(palette->tileList(), 185));
         CHECK(tab->activeLayer() == SectionKind::foreground);
         CHECK_EQ(static_cast<int>(tab->tileId()), 185);
         // The adaptive brush works on the foreground only: with it active, a
         // foreground tile keeps it, a bigDecor picture switches to the pencil.
-        tab->setAdaptiveBrush(QString::fromLatin1(DocumentTab::adaptiveTileBrush));
+        tab->setAdaptiveBrush(DocumentTab::adaptiveTileBrush);
         tab->setTool(Tool::adaptive);
         click(palette->tileList(), itemWith(palette->tileList(), 185));
         CHECK(tab->tool() == Tool::adaptive);
@@ -545,7 +526,7 @@ int main(int argc, char **argv) {
 
         // The World tab changes the header, one undo step per choice.
         palette->tabs()->setCurrentIndex(3);
-        QApplication::processEvents();
+        desk.settle();
         const auto headerOf = [&] {
             const auto current = tab->document().currentBytes();
             return Bytes(current.begin(), current.begin() + 868);
@@ -553,7 +534,7 @@ int main(int argc, char **argv) {
         const auto headerBefore = headerOf();
         CHECK(palette->sizeButton(false, false)->isChecked());
         palette->sizeButton(true, true)->click();
-        QApplication::processEvents();
+        desk.settle();
         auto header = headerOf();
         CHECK_EQ(get8(header, 212), 100u);
         CHECK_EQ(get8(header, 216), 100u);
@@ -572,7 +553,7 @@ int main(int argc, char **argv) {
         CHECK(window.musicPlayer()->isPlaying());
         CHECK_EQ(window.musicPlayer()->playingNumber(), 1);
         CHECK(palette->musicStatus().contains("Playing music 1"));
-        CHECK_EQ(palette->playButton()->text(), QString("Stop"));
+        CHECK_EQ(palette->playButton()->text(), std::string("Stop"));
         palette->playButton()->click();
         CHECK(!window.musicPlayer()->isPlaying());
         CHECK_EQ(get8(headerOf(), 222), 1u); // stopping changes nothing stored
@@ -599,17 +580,17 @@ int main(int argc, char **argv) {
         {
             const auto musicOnly = makeGame(dir.filePath("music-only"), true);
             addMusic(musicOnly);
-            CHECK(QFile::remove(musicOnly.root + "/GAME.EXE"));
+            CHECK(files::remove(musicOnly.root + "/GAME.EXE"));
             CHECK(!window.loadArtwork(musicOnly.root, GameProfile::speedyBlupi2));
             CHECK(window.artworkFor(GameProfile::speedyBlupi2) == nullptr);
             CHECK(window.gameDirectoryFor(GameProfile::speedyBlupi2) != nullptr);
             tab->setProfile(GameProfile::speedyBlupi2);
-            QApplication::processEvents();
+            desk.settle();
             CHECK(window.playMusic(1));
             CHECK(window.musicPlayer()->isPlaying());
             window.musicPlayer()->stop();
             tab->setProfile(GameProfile::speedyBlupi1);
-            QApplication::processEvents();
+            desk.settle();
         }
         int undone = 0;
         while (tab->document().isModified() && tab->document().undo()) {
@@ -618,13 +599,13 @@ int main(int argc, char **argv) {
         CHECK_EQ(undone, 5); // size, background, music 1, no music, music 5
         CHECK(headerOf() == headerBefore);
         palette->tabs()->setCurrentIndex(0);
-        QApplication::processEvents();
+        desk.settle();
 
         // A read-only document: the palette is shown but cannot choose.
         auto *old = window.openPath(readOnlyPath);
         CHECK(old != nullptr);
         old->setProfile(GameProfile::speedyBlupi1);
-        QApplication::processEvents();
+        desk.settle();
         CHECK(!palette->tabs()->isEnabled());
         CHECK(old->tool() == Tool::browse);
         window.close();

@@ -1,40 +1,25 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "app/main_window.hpp"
 
-#include "check.hpp"
-#include "fixture.hpp"
+#include "base/files.hpp"
 
-#include <QAction>
-#include <QApplication>
-#include <QFile>
-#include <QMenuBar>
-#include <QMenu>
-#include <QSettings>
-#include <QStandardPaths>
-#include <QTemporaryDir>
-#include <QTest>
+#include "check.hpp"
+#include "desk.hpp"
+#include "fixture.hpp"
 
 using namespace eggbert;
 using namespace eggbert::test;
 
 namespace {
 
-void writeWorld(const QString &path, const Bytes &bytes) {
-    QFile file(path);
-    CHECK(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
-    file.write(reinterpret_cast<const char *>(bytes.data()), static_cast<qsizetype>(bytes.size()));
-}
-
-QPoint cellCentre(const WorldCanvas *canvas, std::size_t x, std::size_t y) {
-    const auto &transform = canvas->transform();
-    return QPoint(static_cast<int>(transform.toScreenX(static_cast<double>(x) * 64 + 32)),
-                  static_cast<int>(transform.toScreenY(static_cast<double>(y) * 64 + 32)));
+void writeWorld(const std::string &path, const Bytes &bytes) {
+    CHECK(files::write(path, stringOf(bytes)));
 }
 
 void drag(WorldCanvas *canvas, CellPos from, CellPos to) {
-    QTest::mousePress(canvas, Qt::LeftButton, {}, cellCentre(canvas, from.x, from.y));
-    QTest::mouseMove(canvas, cellCentre(canvas, to.x, to.y));
-    QTest::mouseRelease(canvas, Qt::LeftButton, {}, cellCentre(canvas, to.x, to.y));
+    Desk::current().mousePress(canvas, cellCentre(canvas, from.x, from.y));
+    Desk::current().mouseMove(canvas, cellCentre(canvas, to.x, to.y));
+    Desk::current().mouseRelease(canvas, cellCentre(canvas, to.x, to.y));
 }
 
 std::int16_t fg(const DocumentTab *tab, std::size_t x, std::size_t y) {
@@ -56,16 +41,15 @@ std::size_t occupied(const DocumentTab *tab) {
     return count;
 }
 
+Pixel pixelOf(Spot at) {
+    return {static_cast<int>(at.getX()), static_cast<int>(at.getY())};
+}
+
 } // namespace
 
-int main(int argc, char **argv) {
-    QStandardPaths::setTestModeEnabled(true);
-    QApplication app(argc, argv);
-    QApplication::setOrganizationName("eggbert-editor-tests");
-    QApplication::setApplicationName("tools-test");
-    QSettings().clear();
-
-    QTemporaryDir dir;
+int main() {
+    Desk desk("tools-test");
+    const TemporaryDirectory dir;
     auto bytes = blankLargeWorld(fxRevision13);
     // Opaque data that no tile tool may touch.
     put16(bytes, fxSlotOffset(fxRevision13, 3) + 44, 0x1234);
@@ -77,13 +61,13 @@ int main(int argc, char **argv) {
     const auto oldPath = dir.filePath("old.blp");
     writeWorld(oldPath, blankWorld(fxRevision11));
 
-    MainWindow window;
-    QStringList status;
+    MainWindow window(desk.stage());
+    StringList status;
     int broadPrompts = 0;
     bool broadAnswer = true;
     BroadEditPreview lastPreview;
     std::optional<std::pair<int, int>> replaceAnswer;
-    window.prompts.error = [](const QString &, const QString &) {};
+    window.prompts.error = [](const std::string &, const std::string &) {};
     window.prompts.confirmBroadEdit = [&](DocumentTab *, const BroadEditPreview &preview) {
         ++broadPrompts;
         lastPreview = preview;
@@ -91,24 +75,23 @@ int main(int argc, char **argv) {
     };
     window.prompts.replaceValues = [&](DocumentTab *) { return replaceAnswer; };
     window.prompts.unsavedChanges = [](DocumentTab *) { return UnsavedChoice::discard; };
-    window.resize(1100, 900);
+    desk.resize(1100, 900);
     window.show();
-    CHECK(QTest::qWaitForWindowExposed(&window));
+    desk.settle();
 
     // Menus appear in the planned order.
     {
-        QStringList titles;
-        for (const auto *menuAction : window.menuBar()->actions()) {
-            titles << menuAction->text().remove('&');
+        StringList titles;
+        for (const auto &menuAction : window.menuBar()->menus()) {
+            titles << ui::withoutMnemonic(menuAction->title());
         }
-        CHECK((titles == QStringList{"File", "Edit", "View", "World", "Layer", "Object", "Help"}));
+        CHECK((titles == StringList{"File", "Edit", "View", "World", "Layer", "Object", "Help"}));
     }
 
     auto *tab = window.openPath(path);
     CHECK(tab != nullptr);
-    QObject::connect(tab, &DocumentTab::statusMessage,
-                     [&](const QString &message) { status << message; });
-    QApplication::processEvents();
+    tab->statusMessage.connect([&](const std::string &message) { status << message; });
+    desk.settle();
     auto *canvas = tab->canvas();
     const auto trigger = [&](const char *name) {
         auto *item = window.action(name);
@@ -146,9 +129,9 @@ int main(int argc, char **argv) {
     // Eyedropper picks the stored value of the active layer.
     trigger("toolEyedropper");
     tab->setTileId(0);
-    QTest::mouseClick(canvas, Qt::LeftButton, {}, cellCentre(canvas, 26, 23));
+    desk.mouseClick(canvas, cellCentre(canvas, 26, 23));
     CHECK_EQ(tab->tileId(), std::int16_t{7});
-    QTest::mouseClick(canvas, Qt::LeftButton, {}, cellCentre(canvas, 60, 60));
+    desk.mouseClick(canvas, cellCentre(canvas, 60, 60));
     CHECK_EQ(tab->tileId(), std::int16_t{-1});
     CHECK(!tab->document().canRedo());
     const auto historyBeforeLine = tab->document().historySize();
@@ -156,11 +139,11 @@ int main(int argc, char **argv) {
     // Line: preview while dragging, one step on release.
     trigger("toolLine");
     tab->setTileId(9);
-    QTest::mousePress(canvas, Qt::LeftButton, {}, cellCentre(canvas, 40, 40));
-    QTest::mouseMove(canvas, cellCentre(canvas, 44, 40));
+    desk.mousePress(canvas, cellCentre(canvas, 40, 40));
+    desk.mouseMove(canvas, cellCentre(canvas, 44, 40));
     CHECK_EQ(canvas->previewCells().size(), std::size_t{5});
     CHECK_EQ(fg(tab, 42, 40), std::int16_t{-1}); // nothing written yet
-    QTest::mouseRelease(canvas, Qt::LeftButton, {}, cellCentre(canvas, 44, 40));
+    desk.mouseRelease(canvas, cellCentre(canvas, 44, 40));
     CHECK(canvas->previewCells().empty());
     for (std::size_t x = 40; x <= 44; ++x) {
         CHECK_EQ(fg(tab, x, 40), std::int16_t{9});
@@ -177,14 +160,14 @@ int main(int argc, char **argv) {
     CHECK_EQ(fg(tab, 52, 53), std::int16_t{-1});
     // A broad rectangle asks first; declining changes nothing.
     broadAnswer = false;
-    const auto beforeBroad = toByteArray(tab->document().currentBytes());
+    const auto beforeBroad = stringOf(tab->document().currentBytes());
     drag(canvas, {60, 60}, {69, 69});
     CHECK_EQ(broadPrompts, 1);
     CHECK_EQ(lastPreview.cellsChanged, std::size_t{100});
     CHECK_EQ(lastPreview.bytesChanged, std::size_t{200});
     CHECK_EQ(lastPreview.firstOffset, std::size_t{868 + 200 * 60 + 2 * 60});
     CHECK_EQ(lastPreview.lastOffset, std::size_t{868 + 200 * 69 + 2 * 69 + 1});
-    CHECK(toByteArray(tab->document().currentBytes()) == beforeBroad);
+    CHECK(stringOf(tab->document().currentBytes()) == beforeBroad);
     broadAnswer = true;
     drag(canvas, {60, 60}, {69, 69});
     CHECK_EQ(broadPrompts, 2);
@@ -201,7 +184,7 @@ int main(int argc, char **argv) {
     CHECK(tab->drawLine({84, 10}, {84, 14}));
     trigger("toolFill");
     tab->setTileId(4);
-    QTest::mouseClick(canvas, Qt::LeftButton, {}, cellCentre(canvas, 82, 12));
+    desk.mouseClick(canvas, cellCentre(canvas, 82, 12));
     for (std::size_t x = 81; x <= 83; ++x) {
         for (std::size_t y = 11; y <= 13; ++y) {
             CHECK_EQ(fg(tab, x, y), std::int16_t{4});
@@ -252,7 +235,7 @@ int main(int argc, char **argv) {
     trigger("editPaste");
     CHECK_EQ(fg(tab, 98, 99), std::int16_t{9});
     CHECK_EQ(fg(tab, 99, 99), std::int16_t{9});
-    CHECK(status.join('\n').contains("4 cell(s) fell outside the map"));
+    CHECK(status.join("\n").contains("4 cell(s) fell outside the map"));
     CHECK_EQ(tab->selection().count(), std::size_t{2});
 
     // Delete, Select All / None / Invert, Fill Selection.
@@ -318,7 +301,7 @@ int main(int argc, char **argv) {
     CHECK(!tab->pencilAt({5, 50}, 0));
     CHECK(!tab->fillAt({5, 50}));
     CHECK(!tab->drawRectangle({5, 50}, {6, 51}));
-    CHECK(status.join('\n').contains("locked"));
+    CHECK(status.join("\n").contains("locked"));
     CHECK_EQ(fg(tab, 5, 50), std::int16_t{-1});
     trigger("layerActiveBigDecor");
     CHECK(tab->activeLayer() == SectionKind::bigDecor);
@@ -367,7 +350,7 @@ int main(int argc, char **argv) {
     CHECK(tab->copySelection());
     auto *other = window.openPath(otherPath);
     CHECK(other != nullptr);
-    QApplication::processEvents();
+    desk.settle();
     CHECK(!other->canPaste());
     CHECK(!enabled("editPaste"));
     CHECK(!other->paste());
@@ -387,7 +370,7 @@ int main(int argc, char **argv) {
     // Read-only documents: editing tools and commands are unavailable.
     auto *old = window.openPath(oldPath);
     CHECK(old != nullptr);
-    QApplication::processEvents();
+    desk.settle();
     for (const char *name : {"toolPencil", "toolEraser", "toolLine", "toolRectangle", "toolFill",
                              "editPaste", "layerReplace"}) {
         CHECK(!enabled(name));
@@ -427,6 +410,7 @@ int main(int argc, char **argv) {
     const auto roomPath = dir.filePath("room.blp");
     writeWorld(roomPath, room);
     auto *section = window.openPath(roomPath);
+    desk.settle();
     section->setProfile(GameProfile::speedyBlupi2);
     auto *map = section->canvas();
     map->fitCells({4,4}, {16,16});
@@ -434,18 +418,18 @@ int main(int argc, char **argv) {
     drag(map, {8,8}, {9,8});
     const auto before = section->selection();
     CHECK_EQ(before.count(), 2u);
-    const auto hits = map->hitsAt(cellCentre(map, 8, 8));
+    const auto hits = map->hitsAt(pixelOf(cellCentre(map, 8, 8)));
     const auto has = [&](SectionKind kind, int value) {
         return std::ranges::any_of(hits, [&](const auto &h) { return h.kind == kind && h.value == value; });
     };
     CHECK(has(SectionKind::foreground, 31) && has(SectionKind::bigDecor, 20));
     CHECK(has(SectionKind::header, 0) && has(SectionKind::objects, 7));
-    const auto adjacent = map->hitsAt(cellCentre(map, 9, 8));
+    const auto adjacent = map->hitsAt(pixelOf(cellCentre(map, 9, 8)));
     CHECK(std::ranges::any_of(adjacent, [](const auto &h) {
         return h.kind == SectionKind::bigDecor && h.anchor == CellPos{8,8};
     }));
-    emit map->customContextMenuRequested(cellCentre(map, 8, 8));
-    auto *atPoint = map->findChild<QMenu *>("worldAtPoint");
+    map->contextMenuRequested(pixelOf(cellCentre(map, 8, 8)));
+    auto *atPoint = section->placeMenu();
     CHECK(atPoint != nullptr);
     if (atPoint) {
         for (auto *item : atPoint->actions()) {
@@ -454,7 +438,7 @@ int main(int argc, char **argv) {
             }
         }
         CHECK(section->selectedSlot() == 7 && section->tool() == Tool::object);
-        atPoint->close();
+        atPoint->hide();
         drag(map, {8,8}, {8,9});
         CHECK_EQ(section->document().view().objects()->record(7)->posStart.y, 9*64+4);
         CHECK_EQ(section->document().view().objects()->record(8)->posStart.y, 8*64+4);

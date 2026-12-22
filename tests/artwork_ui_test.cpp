@@ -4,17 +4,12 @@
 #include "app/png_export_dialog.hpp"
 #include "app/smoke_test.hpp"
 
+#include "base/files.hpp"
+
 #include "check.hpp"
+#include "desk.hpp"
 #include "fixture.hpp"
 #include "generated_game.hpp"
-
-#include <QAction>
-#include <QApplication>
-#include <QCheckBox>
-#include <QSettings>
-#include <QStandardPaths>
-#include <QTemporaryDir>
-#include <QTest>
 
 using namespace eggbert;
 using namespace eggbert::test;
@@ -23,60 +18,54 @@ namespace {
 
 // Colour the canvas shows inside a cell, away from the centre where the
 // schematic drawing puts its value label.
-QColor canvasAt(WorldCanvas *canvas, int x, int y) {
+Colour canvasAt(WorldCanvas *canvas, int x, int y) {
     const auto &transform = canvas->transform();
-    const QPoint point(static_cast<int>(transform.toScreenX(x * 64 + 10)),
+    const Spot point(static_cast<int>(transform.toScreenX(x * 64 + 10)),
                        static_cast<int>(transform.toScreenY(y * 64 + 10)));
-    return canvas->grab().toImage().pixelColor(point);
+    return pixelAt(*canvas, point);
 }
 
 } // namespace
 
-int main(int argc, char **argv) {
-    QStandardPaths::setTestModeEnabled(true);
-    QApplication app(argc, argv);
-    QApplication::setOrganizationName("eggbert-editor-tests");
-    QApplication::setApplicationName("artwork-ui-test");
-    QSettings().clear();
-
-    QTemporaryDir dir;
+int main() {
+    Desk desk("artwork-ui-test");
+    const TemporaryDirectory dir;
     const auto game = makeGame(dir.filePath("game"));
     const auto digest = directoryDigest(game.root);
     auto bytes = blankLargeWorld(fxRevision13);
     put16(bytes, fxCellOffset(fxForegroundOffset, 3, 70), 9);
     const auto path = dir.filePath("art.blp");
-    write(path, QByteArray(reinterpret_cast<const char *>(bytes.data()),
-                           static_cast<qsizetype>(bytes.size())));
+    write(path, stringOf(bytes));
     const auto schematic = schematicTileColor(SectionKind::foreground, 9);
     const auto painted = spriteColor(0, 9);
 
     {
-        MainWindow window;
-        window.prompts.error = [](const QString &, const QString &) {};
+        MainWindow window(desk.stage());
+        window.prompts.error = [](const std::string &, const std::string &) {};
         window.prompts.unsavedChanges = [](DocumentTab *) { return UnsavedChoice::discard; };
-        window.prompts.saveAsPath = [](const QString &) { return QString(); };
-        std::optional<std::pair<QString, GameProfile>> directoryAnswer;
+        window.prompts.saveAsPath = [](const std::string &) { return std::string(); };
+        std::optional<std::pair<std::string, GameProfile>> directoryAnswer;
         GameProfile suggested = GameProfile::unknown;
         window.prompts.chooseArtworkDirectory = [&](GameProfile profile) {
             suggested = profile;
             return directoryAnswer;
         };
-        QString shown;
-        window.prompts.showDocument = [&](const QString &, const QString &text, bool) {
+        std::string shown;
+        window.prompts.showDocument = [&](const std::string &, const std::string &text, bool) {
             shown = text;
         };
-        window.resize(1300, 950);
+        desk.resize(1300, 950);
         window.show();
-        CHECK(QTest::qWaitForWindowExposed(&window));
+        desk.settle();
 
         auto *tab = window.openPath(path);
         CHECK(tab != nullptr);
         tab->setProfile(GameProfile::speedyBlupi1);
-        QApplication::processEvents();
+        desk.settle();
         auto *canvas = tab->canvas();
         canvas->actualPixels();
         canvas->centerOnCell({3, 70});
-        QApplication::processEvents();
+        desk.settle();
 
         // Without a directory everything is schematic and the toggle is off.
         CHECK(!window.action("viewArtwork")->isEnabled());
@@ -133,7 +122,7 @@ int main(int argc, char **argv) {
         {
             PngExportDialog withArtwork(canvas->renderOptions(),
                                         window.artworkFor(GameProfile::speedyBlupi1));
-            auto *box = withArtwork.findChild<QCheckBox *>("pngArtwork");
+            auto *box = find<ui::CheckBox>(withArtwork, "pngArtwork");
             CHECK(box->isEnabled());
             CHECK(box->isChecked());
             CHECK(withArtwork.options().render.artwork != nullptr);
@@ -142,26 +131,26 @@ int main(int argc, char **argv) {
             CHECK(withArtwork.options().render.artwork == nullptr);
             CHECK(withArtwork.estimateText().contains("uses no game artwork"));
             PngExportDialog without(canvas->renderOptions(), nullptr);
-            CHECK(!without.findChild<QCheckBox *>("pngArtwork")->isEnabled());
+            CHECK(!find<ui::CheckBox>(without, "pngArtwork")->isEnabled());
             // The backdrop can be chosen only with artwork on an opaque
             // background, and the choice reaches the export options.
-            CHECK(!without.findChild<QCheckBox *>("pngBackdrop")->isEnabled());
-            auto *backdropBox = withArtwork.findChild<QCheckBox *>("pngBackdrop");
+            CHECK(!find<ui::CheckBox>(without, "pngBackdrop")->isEnabled());
+            auto *backdropBox = find<ui::CheckBox>(withArtwork, "pngBackdrop");
             CHECK(!backdropBox->isEnabled()); // artwork was switched off above
             box->setChecked(true);
             CHECK(backdropBox != nullptr && backdropBox->isEnabled() && backdropBox->isChecked());
             CHECK(withArtwork.options().render.showBackdrop);
             backdropBox->setChecked(false);
             CHECK(!withArtwork.options().render.showBackdrop);
-            CHECK(describeExportSettings(withArtwork.options()).endsWith("backdrop=0"));
+            CHECK(describeExportSettings(withArtwork.options()).ends_with("backdrop=0"));
             backdropBox->setChecked(true);
-            CHECK(describeExportSettings(withArtwork.options()).endsWith("backdrop=1"));
-            withArtwork.findChild<QCheckBox *>("pngTransparent")->setChecked(true);
+            CHECK(describeExportSettings(withArtwork.options()).ends_with("backdrop=1"));
+            find<ui::CheckBox>(withArtwork, "pngTransparent")->setChecked(true);
             CHECK(!backdropBox->isEnabled());
-            CHECK(describeExportSettings(withArtwork.options()).endsWith("backdrop=0"));
-            CHECK(describeExportSettings(without.options()).endsWith("backdrop=0"));
+            CHECK(describeExportSettings(withArtwork.options()).ends_with("backdrop=0"));
+            CHECK(describeExportSettings(without.options()).ends_with("backdrop=0"));
             // "Selected cells only" exists when there is a selection.
-            auto *selectionBox = without.findChild<QCheckBox *>("pngSelectionOnly");
+            auto *selectionBox = find<ui::CheckBox>(without, "pngSelectionOnly");
             CHECK(selectionBox != nullptr && !selectionBox->isEnabled());
             CHECK(!without.options().crop.has_value());
             without.setSelectionBounds(CellRect{{10, 20}, {14, 22}});
@@ -176,21 +165,21 @@ int main(int argc, char **argv) {
             CHECK(without.options().render.artwork == nullptr);
         }
         // The world file is never told about the directory.
-        CHECK(!toByteArray(tab->document().currentBytes()).contains(game.root.toUtf8()));
+        CHECK(!stringOf(tab->document().currentBytes()).contains(game.root));
         CHECK(!tab->document().isModified());
         CHECK(window.close());
     }
 
     // The choice is remembered as a local preference and restored.
     {
-        CHECK_EQ(QSettings().value("artwork/directory-game1").toString(), game.root);
-        MainWindow restored;
-        restored.prompts.error = [](const QString &, const QString &) {};
+        CHECK_EQ(settings::text("artwork/directory-game1"), game.root);
+        MainWindow restored(desk.stage());
+        restored.prompts.error = [](const std::string &, const std::string &) {};
         CHECK(restored.artworkFor(GameProfile::speedyBlupi1) != nullptr);
         CHECK(restored.artworkEnabled());
         // A remembered directory that has disappeared just means schematic.
-        QSettings().setValue("artwork/directory-game2", dir.filePath("gone"));
-        MainWindow missing;
+        settings::setText("artwork/directory-game2", dir.filePath("gone"));
+        MainWindow missing(desk.stage());
         CHECK(missing.artworkFor(GameProfile::speedyBlupi2) == nullptr);
         CHECK(missing.artworkFor(GameProfile::speedyBlupi1) != nullptr);
     }
@@ -201,7 +190,7 @@ int main(int argc, char **argv) {
     CHECK_EQ(runSmokeTest(dir.filePath("not-a-game")), 1);
     {
         const auto broken = makeGame(dir.filePath("broken-game"));
-        CHECK(QFile::remove(broken.root + "/GAME.EXE"));
+        CHECK(files::remove(broken.root + "/GAME.EXE"));
         CHECK_EQ(runSmokeTest(broken.root), 1);
     }
 

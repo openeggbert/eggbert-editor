@@ -40,6 +40,9 @@ public:
                const cnaui::scene::paint::Color &colour, bool bold = false) const;
 
 private:
+    // What clip() left to be seen.
+    static const Area everywhere;
+    mutable Area visible_ = everywhere;
     cnaui::scene::canvas::GraphicsContext *graphics_;
 };
 

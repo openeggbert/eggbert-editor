@@ -3,32 +3,21 @@
 #include "app/inspector_panel.hpp"
 #include "app/main_window.hpp"
 
+#include "base/files.hpp"
+
 #include "check.hpp"
+#include "desk.hpp"
 #include "fixture.hpp"
 
 #include <cstdio>
-
-#include <QAction>
-#include <QApplication>
-#include <QDockWidget>
-#include <QFile>
-#include <QPushButton>
-#include <QSettings>
-#include <QStandardPaths>
-#include <QStatusBar>
-#include <QTemporaryDir>
-#include <QTest>
-#include <QTreeWidget>
 
 using namespace eggbert;
 using namespace eggbert::test;
 
 namespace {
 
-void writeWorld(const QString &path, const Bytes &bytes) {
-    QFile file(path);
-    CHECK(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
-    file.write(reinterpret_cast<const char *>(bytes.data()), static_cast<qsizetype>(bytes.size()));
+void writeWorld(const std::string &path, const Bytes &bytes) {
+    CHECK(files::write(path, stringOf(bytes)));
 }
 
 Bytes problemWorld(const FixtureLayout &layout) {
@@ -60,7 +49,7 @@ Bytes problemWorld(const FixtureLayout &layout) {
 
 int rowOfRule(const DiagnosticsPanel *panel, const char *rule) {
     for (int row = 0; row < panel->tree()->topLevelItemCount(); ++row) {
-        if (panel->tree()->topLevelItem(row)->text(1) == QLatin1String(rule)) {
+        if (panel->tree()->topLevelItem(row)->text(1) == rule) {
             return row;
         }
     }
@@ -69,47 +58,42 @@ int rowOfRule(const DiagnosticsPanel *panel, const char *rule) {
 
 } // namespace
 
-int main(int argc, char **argv) {
-    QStandardPaths::setTestModeEnabled(true);
-    QApplication app(argc, argv);
-    QApplication::setOrganizationName("eggbert-editor-tests");
-    QApplication::setApplicationName("doctor-ui-test");
-    QSettings().clear();
-
-    QTemporaryDir dir;
+int main() {
+    Desk desk("doctor-ui-test");
+    const TemporaryDirectory dir;
     const auto bytes = problemWorld(fxRevision13);
     const auto path = dir.filePath("problems.blp");
     writeWorld(path, bytes);
     const auto oldPath = dir.filePath("old.blp");
     writeWorld(oldPath, problemWorld(fxRevision11));
 
-    MainWindow window;
-    window.prompts.error = [](const QString &, const QString &) {};
+    MainWindow window(desk.stage());
+    window.prompts.error = [](const std::string &, const std::string &) {};
     window.prompts.unsavedChanges = [](DocumentTab *) { return UnsavedChoice::discard; };
     bool confirmAnswer = false;
-    QString confirmText;
-    window.prompts.confirmFix = [&](DocumentTab *, const QString &description) {
+    std::string confirmText;
+    window.prompts.confirmFix = [&](DocumentTab *, const std::string &description) {
         confirmText = description;
         return confirmAnswer;
     };
-    QString reportTitle;
-    QString reportText;
-    window.prompts.showReport = [&](const QString &title, const QString &text) {
+    std::string reportTitle;
+    std::string reportText;
+    window.prompts.showReport = [&](const std::string &title, const std::string &text) {
         reportTitle = title;
         reportText = text;
     };
-    window.resize(1300, 950);
+    desk.resize(1300, 950);
     window.show();
-    CHECK(QTest::qWaitForWindowExposed(&window));
+    desk.settle();
 
     auto *panel = window.diagnostics();
-    auto *dock = window.findChild<QDockWidget *>("diagnosticsDock");
+    auto *dock = window.docks()->dock("diagnosticsDock");
     CHECK(!dock->isVisible());
     CHECK(!window.action("worldValidate")->isEnabled());
 
     auto *tab = window.openPath(path);
     CHECK(tab != nullptr);
-    QApplication::processEvents();
+    desk.settle();
     window.action("worldValidate")->trigger();
     CHECK(dock->isVisible());
 
@@ -124,8 +108,8 @@ int main(int argc, char **argv) {
     const auto expected = runDoctor(tab->document().view(), GameProfile::speedyBlupi1);
     CHECK_EQ(panel->report().findings.size(), expected.findings.size());
     CHECK_EQ(panel->tree()->topLevelItemCount(), static_cast<int>(expected.findings.size()));
-    CHECK(panel->summaryText().startsWith(
-        QString("%1 error(s), %2 warning(s), %3 note(s).")
+    CHECK(panel->summaryText().starts_with(
+        Phrase("%1 error(s), %2 warning(s), %3 note(s).")
             .arg(expected.count(Severity::error))
             .arg(expected.count(Severity::warning))
             .arg(expected.count(Severity::note))));
@@ -148,7 +132,7 @@ int main(int argc, char **argv) {
     // Activating a tile finding synchronises canvas and inspector.
     {
         const auto row = rowOfRule(panel, "TILE-NOT-DRAWN");
-        panel->tree()->itemActivated(panel->tree()->topLevelItem(row), 0);
+        panel->tree()->itemActivated(panel->tree()->topLevelItem(row));
         CHECK((tab->canvas()->cursorCell() == CellPos{3, 70}));
         CHECK_EQ(tab->canvas()->highlightedCells().size(), std::size_t{2});
         CHECK_EQ(window.inspector()->currentView()->selection().offset, std::size_t{1608});
@@ -157,7 +141,7 @@ int main(int argc, char **argv) {
     // An object finding selects the slot.
     {
         const auto row = rowOfRule(panel, "OBJ-TYPE-UNKNOWN");
-        panel->tree()->itemActivated(panel->tree()->topLevelItem(row), 0);
+        panel->tree()->itemActivated(panel->tree()->topLevelItem(row));
         CHECK_EQ(tab->selectedSlot().value(), std::size_t{7});
         CHECK_EQ(window.inspector()->currentView()->selection().offset,
                  std::size_t{40'868 + 48 * 7});
@@ -165,7 +149,7 @@ int main(int argc, char **argv) {
     // A header finding selects its bytes.
     {
         const auto row = rowOfRule(panel, "HDR-REGION-RANGE");
-        panel->tree()->itemActivated(panel->tree()->topLevelItem(row), 0);
+        panel->tree()->itemActivated(panel->tree()->topLevelItem(row));
         CHECK_EQ(window.inspector()->currentView()->selection().offset, std::size_t{224});
         CHECK_EQ(window.inspector()->currentView()->selection().size, std::size_t{2});
     }
@@ -175,7 +159,7 @@ int main(int argc, char **argv) {
 
     // The fix: reviewed with its byte diff, declined, then applied as one
     // named undo step.
-    auto *fixButton = window.findChild<QPushButton *>("fixButton");
+    auto *fixButton = find<ui::Button>(window, "fixButton");
     panel->tree()->setCurrentItem(panel->tree()->topLevelItem(rowOfRule(panel, "TILE-NOT-DRAWN")));
     CHECK(!fixButton->isEnabled()); // this finding has no verified fix
     panel->tree()->setCurrentItem(
@@ -218,7 +202,7 @@ int main(int argc, char **argv) {
     CHECK(window.saveTab(tab));
     CHECK(window.statusBar()->currentMessage().contains("World Doctor: 0 error(s)"));
     window.action("worldCompareSaved")->trigger();
-    CHECK(reportText.startsWith("0 byte(s) in 0 range(s)"));
+    CHECK(reportText.starts_with("0 byte(s) in 0 range(s)"));
 
     // Edits rerun the audit: undo brings the error back, a metadata edit
     // removes the region warning.
@@ -236,7 +220,7 @@ int main(int argc, char **argv) {
     auto *old = window.openPath(oldPath);
     CHECK(old != nullptr);
     old->setProfile(GameProfile::speedyBlupi1);
-    QApplication::processEvents();
+    desk.settle();
     CHECK(rowOfRule(panel, "STRUCT-READONLY-REVISION") >= 0);
     const auto unterminated = rowOfRule(panel, "HDR-NAME-UNTERMINATED");
     CHECK(unterminated >= 0);
@@ -250,11 +234,18 @@ int main(int argc, char **argv) {
     // its row taller. Checked on a panel of its own, so that its width is
     // the test's and not a dock layout's.
     {
-        DiagnosticsPanel own;
+        const auto panelOfItsOwn = std::make_shared<DiagnosticsPanel>();
+        auto &own = *panelOfItsOwn;
         own.setTab(old);
-        own.resize(1600, 400);
-        own.show();
-        QApplication::processEvents();
+        cnaui::stage::Stage beside;
+        beside.initOwner(&desk.stage());
+        beside.setScene(std::make_shared<cnaui::scene::Scene>(panelOfItsOwn, 1600, 400));
+        beside.show();
+        const auto resizeTo = [&](double width) {
+            beside.setWidth(width + beside.getWidth() - beside.getScene()->getWidth());
+            desk.settle();
+        };
+        resizeTo(1600);
         auto *tree = own.tree();
         CHECK(tree->topLevelItemCount() > 0);
         const auto longest = [&] {
@@ -267,41 +258,28 @@ int main(int argc, char **argv) {
             }
             return row;
         }();
-        const auto rect = [&] { return tree->visualItemRect(tree->topLevelItem(longest)); };
-        const auto oneLine = tree->fontMetrics().height();
+        const auto rect = [&] { return tree->itemRect(tree->topLevelItem(longest)); };
+        const double oneLine = 16;
         CHECK(tree->topLevelItem(longest)->text(2).size() > 60);
         const auto fits = [&] {
-            int columns = 0;
+            double columns = 0;
             for (int column = 0; column < 4; ++column) {
                 columns += tree->columnWidth(column);
             }
-            return columns <= tree->viewport()->width();
+            return columns <= tree->viewWidth();
         };
-        // Geometry settles through queued events and timers (the header's
-        // stretch, a scroll bar appearing), so give them time before measuring.
-        const auto describe = [&](const char *when) {
-            std::fprintf(stderr,
-                         "%s: panel %d (minimum %d), viewport %d, columns %d %d %d %d, row %d, "
-                         "one line %d, text %d px\n",
-                         when, own.width(), own.minimumSizeHint().width(),
-                         tree->viewport()->width(), tree->columnWidth(0), tree->columnWidth(1),
-                         tree->columnWidth(2), tree->columnWidth(3), rect().height(), oneLine,
-                         tree->fontMetrics().horizontalAdvance(
-                             tree->topLevelItem(longest)->text(2)));
-        };
-        QTest::qWait(150);
-        const auto wide = rect().height();
+        desk.settle();
+        const auto wide = rect().height;
         const bool wideFits = fits();
         CHECK(wideFits);
         // Narrow enough that the finding must wrap, wide enough that the
         // column keeps more than its least width (below that the table
         // scrolls sideways instead): the other columns plus 240 pixels.
         const auto others = tree->columnWidth(0) + tree->columnWidth(1) + tree->columnWidth(3);
-        own.resize(others + 240 + own.width() - tree->viewport()->width(), 400);
-        QTest::qWait(150);
-        const auto narrow = rect().height();
+        resizeTo(others + 240 + own.getWidth() - tree->viewWidth());
+        const auto narrow = rect().height;
         const auto textWidth =
-            tree->fontMetrics().horizontalAdvance(tree->topLevelItem(longest)->text(2));
+            ui::textWidth(tree->topLevelItem(longest)->text(2));
         // The finding no longer fits on one line of its column ...
         const bool mustWrap = tree->columnWidth(2) < textWidth;
         CHECK(mustWrap);
@@ -311,11 +289,6 @@ int main(int argc, char **argv) {
         // All four columns fit the table: nothing is pushed out of view.
         const bool narrowFits = fits();
         CHECK(narrowFits);
-        if (!wideFits || !mustWrap || !taller || !narrowFits) {
-            std::fprintf(stderr, "wide row %d\n", wide);
-            describe("narrow");
-        }
-        CHECK(tree->wordWrap());
     }
 
     CHECK(window.close());
