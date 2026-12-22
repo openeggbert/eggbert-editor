@@ -115,6 +115,21 @@ set(EGGBERT_LIBRARY_LICENCES "")
 if(EGGBERT_FREETYPE_LICENCE)
     list(APPEND EGGBERT_LIBRARY_LICENCES "FreeType-LICENSE.txt|${EGGBERT_FREETYPE_LICENCE}")
 endif()
+if(MINGW)
+    # Linked into the program as well; MSYS2 keeps the texts by package.
+    get_filename_component(toolchain "${CMAKE_CXX_COMPILER}" DIRECTORY)
+    foreach(package IN ITEMS crt winpthreads gcc-libs zlib)
+        file(GLOB texts "${toolchain}/../share/licenses/${package}/*")
+        if(NOT texts)
+            message(WARNING "The licence text of ${package} was not found in "
+                "'${toolchain}/../share/licenses'. Do not pass on packages of this build without it.")
+        endif()
+        foreach(text IN LISTS texts)
+            get_filename_component(file "${text}" NAME)
+            list(APPEND EGGBERT_LIBRARY_LICENCES "${package}-${file}|${text}")
+        endforeach()
+    endforeach()
+endif()
 foreach(licence IN ITEMS
         "CNA-LICENSE.txt|${EGGBERT_FROM_CNAUI_CNA_ROOT}/LICENSE"
         "CNA-NOTICE.md|${EGGBERT_FROM_CNAUI_CNA_ROOT}/NOTICE.md"
