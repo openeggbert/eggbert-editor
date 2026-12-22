@@ -2,9 +2,9 @@
 
 ## Current verified state
 
-### Branch `cnaui`: the editor on cna-ui instead of Qt (2026-12-22)
+### Version 0.3.0: the editor on cna-ui instead of Qt (2026-12-22)
 
-The owner's instruction and decisions are in `plan.md`, **Migration from Qt to cna-ui**. Nothing in the program, its tests or its packages uses Qt any more. The sections below this one were written for the Qt version; where they name Qt classes, the same behaviour now comes from `src/base` (texts, files, atomic writes, settings, JSON, XML, time, programs) and `src/ui` (controls, actions, docks, dialogs, drawing). The Qt version stays in `main`.
+The owner's instruction and decisions are in `plan.md`, **Migration from Qt to cna-ui**. Nothing in the program, its tests or its packages uses Qt any more. The sections below this one were written for the Qt version; where they name Qt classes, the same behaviour now comes from `src/base` (texts, files, atomic writes, settings, JSON, XML, time, programs) and `src/ui` (controls, actions, docks, dialogs, drawing). The last version with Qt is the tag `v0.2.0`; `2e94062` has one more change to it.
 
 Evidence, all on Linux x86-64:
 
@@ -12,6 +12,8 @@ Evidence, all on Linux x86-64:
 - Compared with a build of the Qt version: 260 command-line calls gave the same output; exported PNG files differ in at most 0.82 % of the pixels when drawn schematically and 0.01 % with artwork; recovery copies, snapshots, deploy backups, undo of a deployment and campaign packs written by either version are read and undone by the other, pack files are identical. SVG exports with artwork of six worlds (four of the second game, two of the first) are equal in text and in every pixel. This comparison found pictures that reach into the next 512-pixel band losing their last rows; the renderer now also looks at the cells around the drawn part, which mends the same fault that the PNG export of the Qt version had (test `png_export`).
 - On a virtual X11 screen: every command that opens a window was run and looked at; menus, choices, dialogs, the light and dark theme and Czech were used with mouse and keyboard; panels were undocked, dragged as windows, also straight from their side beyond the main window, closed and found again at their place after a restart.
 - `cpack -G "TGZ;DEB"`: 12 MB each, with CNA and SDL inside. The program was run from an unpacked package.
+
+Version 0.3.0 was built with cna-ui `ec9fd23`, cna `ef352b6a0`, sharp-runtime `6f59d393`, easy-gl `6fde799`, meta-gl `9027351`. cna-ui was being worked on at that time: its headers of trees and tree tables had changes that were not committed yet, and the commit was not pushed. So make the packages to be passed on again with a cna-ui whose source is published, and name its commit, since the source of these projects belongs to the packages.
 
 Known limits:
 
@@ -118,7 +120,7 @@ Verified and reported observations are recorded with citations in `docs/research
 - **Second independent documentation audit (2026-11-23), for the promoted roadmap.** A reviewer compared the new sections of `docs/user-guide.md` and `README.md` with the code and ran all eight commands on synthetic worlds: commands, syntax and exit codes matched; ten mismatches and a few smaller points were reported. Fixed in the code, because the documented behaviour was the better one: the Encyclopedia selects a reshaped tile as its Adaptive brush and uses the Palette's picture rule; tile numbers 48–67 are noted in both conversion directions; **Align Objects** moves only objects of a verified type; the conversion, snapshot and pack dialogs got accessible names; the Edit Bytes offset is decimal or `0x` hex only (it had accepted octal); Convert Revision refuses a file open in another tab; the structural report no longer says "Editing and saving are not available" for an editable world (a line dating from the first slice, with a test that still expected it); the Campaign Overview no longer says doors are not checked just before checking them; `--help` names merge conflicts among the exit codes. Fixed in the wording: unknown values towards the second game, the offered deploy slot, what experimental editing does and does not unlock, stamps copying records of any type, the scope of the accessibility statement, the batch replace preview. Each code change has a test.
 - **Independent documentation audit.** A second reviewer compared `docs/user-guide.md`, `README.md` and `docs/format-notes.md` with the code and reported 23 mismatches (none in the format notes). Six were fixed in the code because the documented behaviour was the better one: second-game tiles 384/385 are now drawn before objects; picking a bigDecor picture while the adaptive tile brush is active switches to the Pencil; music plays from a chosen game directory even when its pictures are unusable (`MainWindow::gameDirectoryFor`); the PNG dialog has a backdrop option recorded in `EggbertSettings`; Save As shows the World Doctor summary like Save; the 1/2 path badges are drawn down to five pixels per cell, so they show when the whole world is in view. The rest were wording corrections in the guide and README. The reviewer could not check statements about the games themselves (it had no access to the research sources); those rest on `docs/research/evidence.md`.
 
-## Next task: none in the code; trying the `cnaui` branch by hand is the owner's
+## Next task: none in the code; trying version 0.3.0 by hand is the owner's
 
 ### Installation editing and file recovery (2026-11-23)
 
