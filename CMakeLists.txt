@@ -286,6 +286,8 @@ install(FILES COPYING NOTICE.md README.md docs/user-guide.md docs/user-guide.cs.
 install(DIRECTORY docs/screenshots DESTINATION "${CMAKE_INSTALL_DOCDIR}/docs")
 
 set(CPACK_PACKAGE_NAME "eggbert-editor")
+# Without the information for debuggers, which is most of the program.
+set(CPACK_STRIP_FILES TRUE)
 set(CPACK_PACKAGE_VENDOR "Open Eggbert")
 set(CPACK_PACKAGE_CONTACT "Open Eggbert <https://github.com/openeggbert/eggbert-editor>")
 set(CPACK_PACKAGE_DESCRIPTION_SUMMARY
@@ -335,7 +337,7 @@ if(BUILD_TESTING)
 
     # Tests of the application need no display: windows are only worked in
     # memory (src/ui/headless.hpp).
-    foreach(name base file_dialog midi_synth probe_report document_file recovery_store deploy_store inflate campaign_pack cli world_renderer png_export game_assets main_window docks tools metadata_ui objects_ui inspector doctor_ui adaptive_ui workspace artwork_ui palette music_player animation_ui interface_ui recovery_ui convert_ui new_world_ui encyclopedia_ui experimental_ui convert_game_ui installation_ui campaign_ui stamps_ui merge_ui text_world_editor demo_viewer mobile_world_ui campaign_builder_ui translation)
+    foreach(name base document_view file_dialog midi_synth probe_report document_file recovery_store deploy_store inflate campaign_pack cli world_renderer png_export game_assets main_window docks tools metadata_ui objects_ui inspector doctor_ui adaptive_ui workspace artwork_ui palette music_player animation_ui interface_ui recovery_ui convert_ui new_world_ui encyclopedia_ui experimental_ui convert_game_ui installation_ui campaign_ui stamps_ui merge_ui text_world_editor demo_viewer mobile_world_ui campaign_builder_ui translation)
         add_executable(${name}-test tests/${name}_test.cpp)
         target_link_libraries(${name}-test PRIVATE eggbert_app)
         add_test(NAME ${name} COMMAND ${name}-test)

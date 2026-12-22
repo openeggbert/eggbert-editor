@@ -63,6 +63,7 @@ private:
         std::vector<Run> runs;
         bool wraps = false; // the next line goes on with the same text
         bool shaded = false;
+        bool cut = false; // wraps within a word
     };
     struct Stroke {
         double x, y, width, height;

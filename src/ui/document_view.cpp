@@ -433,7 +433,7 @@ std::string DocumentView::toPlainText() const {
 double DocumentView::breakLines(const Pieces &pieces, double left, double right, double y,
                                 double size, unsigned marks) {
     const double height = std::round(size * lineFactor);
-    Line line{y, height, {}, false, false};
+    Line line{y, height, {}, false, false, false};
     double x = left;
     const auto newLine = [&](bool wraps) {
         line.wraps = wraps;
@@ -446,7 +446,7 @@ double DocumentView::breakLines(const Pieces &pieces, double left, double right,
     for (const auto &piece : pieces) {
         const auto all = piece.marks | marks;
         const auto font = fontOf((all & code) != 0 ? size - 1 : size, (all & bold) != 0,
-                                 (all & italic) != 0, (all & code) != 0);
+                                 (all & italic) != 0, (all & code) != 0 || plain_);
         Run run{{}, font, x, 0, (all & code) != 0, piece.link};
         const auto keep = [&] {
             if (!run.text.empty()) {
@@ -469,6 +469,28 @@ double DocumentView::breakLines(const Pieces &pieces, double left, double right,
                 newLine(true);
                 run.x = x;
                 word = word.substr(std::min(word.find_first_not_of(' '), word.size()));
+            }
+            // What is wider than a whole line, like a long path, is cut anywhere.
+            while (word.size() > 1 && widthOf(word, font) > right - left) {
+                std::size_t fits = 0;
+                for (std::size_t next = 1; next <= word.size(); ++next) {
+                    if (next < word.size() && (word[next] & 0xC0) == 0x80) {
+                        continue; // within a character
+                    }
+                    if (fits > 0 && widthOf(word.substr(0, next), font) > right - left) {
+                        break;
+                    }
+                    fits = next;
+                }
+                if (fits >= word.size()) {
+                    break;
+                }
+                run.text += word.substr(0, fits);
+                word.erase(0, fits);
+                keep();
+                newLine(true);
+                lines_.back().cut = true;
+                run.x = x;
             }
             run.text += word;
             at = end;
@@ -516,19 +538,30 @@ void DocumentView::arrange() {
             break;
         }
         case Kind::code: {
-            const auto font = fontOf(plain_ ? normalSize : normalSize - 1, false, false, true);
+            if (plain_) {
+                for (const auto &piece : block.pieces) {
+                    if (piece.text.empty()) {
+                        const double height = std::round(normalSize * lineFactor);
+                        lines_.push_back({y, height, {}, false, false, false});
+                        y += height;
+                    } else {
+                        y = breakLines({{piece.text, 0, {}}}, margin, right, y, normalSize, 0);
+                    }
+                }
+                break;
+            }
+            const auto font = fontOf(normalSize - 1, false, false, true);
             const double height = std::round(font.getSize() * lineFactor);
-            y += plain_ ? 0 : 4;
+            y += 4;
             for (const auto &piece : block.pieces) {
                 const double wide = piece.text.empty() ? 0 : widthOf(piece.text, font);
                 lines_.push_back({y, height,
-                                  {Run{piece.text, font, plain_ ? margin : margin + 8, wide,
-                                       false, {}}},
-                                  false, !plain_});
+                                  {Run{piece.text, font, margin + 8, wide, false, {}}},
+                                  false, true, false});
                 widest_ = std::max(widest_, margin * 2 + wide);
                 y += height;
             }
-            y += plain_ ? 0 : 12;
+            y += 12;
             break;
         }
         case Kind::rule:
@@ -686,7 +719,9 @@ std::string DocumentView::textBetween(Spot from, Spot to) const {
             }
         }
         if (index < to.line) {
-            result += lines_[index].wraps ? ' ' : '\n';
+            if (!lines_[index].cut) {
+                result += lines_[index].wraps ? ' ' : '\n';
+            }
         }
     }
     return result;

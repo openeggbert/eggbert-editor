@@ -50,6 +50,7 @@ constexpr const char *commonStyle = R"css(
 .group-box > .title { -fx-background-color: transparent; -fx-padding: 0.2em 0.2em 0.2em 0.2em; }
 .group-box > .title > .title-row > .text { -fx-font-weight: bold; }
 .group-box > .content { -fx-background-color: -fx-box-border, -fx-background; -fx-background-insets: 0, 1; -fx-background-radius: 4, 3; -fx-padding: 0.6em; }
+.menu-bar, .tool-bar, .tool-bar:horizontal { -fx-background-color: -fx-box-border, -fx-background; -fx-background-insets: 0, 0 0 1 0; }
 .dock-title { -fx-background-color: derive(-fx-background, -7%); -fx-padding: 0.2em 0.3em 0.2em 0.6em; -fx-cursor: move; }
 .dock-title > .label { -fx-font-weight: bold; }
 .dock-title > .button, .flat-button { -fx-background-color: transparent; -fx-padding: 0.2em 0.35em 0.2em 0.35em; }
@@ -89,7 +90,10 @@ std::string rootStyle(const Palette &colours, bool dark) {
     if (dark) {
         style += "    -fx-faint-focus-color: #3c78d74c;\n"
                  "    -fx-outer-border: #6a6e78;\n"
-                 "    -fx-box-border: #555a64;\n";
+                 "    -fx-box-border: #555a64;\n"
+                 // Otherwise these jump to a light grey with dark text.
+                 "    -fx-hover-base: #4a4e58;\n"
+                 "    -fx-pressed-base: #30333a;\n";
     }
     return style + "}\n";
 }

@@ -705,6 +705,7 @@ void Slider::setRange(int minimum, int maximum) {
 
 TextBox::TextBox(const std::string &text) {
     setText(text);
+    setWrapText(true);
     equipText(*this);
     textProperty().subscribe([this](const std::string &, const std::string &) {
         if (!signalsBlocked()) {
