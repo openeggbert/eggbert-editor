@@ -57,6 +57,7 @@ void Action::trigger() {
 void ActionGroup::addAction(Action *action) {
     action->group_ = this;
     actions_.push_back(action);
+    action->kindChanged();
 }
 
 Action *ActionGroup::checkedAction() const {
@@ -109,15 +110,30 @@ private:
 
 MenuItems::~MenuItems() = default;
 
+namespace {
+
+control::MenuItemPtr itemFor(Action *action) {
+    if (!action->isCheckable()) {
+        return std::make_shared<ActionItem<control::MenuItem>>(action);
+    }
+    if (action->group() == nullptr) {
+        return std::make_shared<ActionItem<control::CheckMenuItem>>(action);
+    }
+    return std::make_shared<ActionItem<control::RadioMenuItem>>(action);
+}
+
+} // namespace
+
 void MenuItems::addAction(Action *action) {
     actions_.push_back(action);
-    if (!action->isCheckable()) {
-        items().add(std::make_shared<ActionItem<control::MenuItem>>(action));
-    } else if (action->group() == nullptr) {
-        items().add(std::make_shared<ActionItem<control::CheckMenuItem>>(action));
-    } else {
-        items().add(std::make_shared<ActionItem<control::RadioMenuItem>>(action));
-    }
+    const auto item = std::make_shared<control::MenuItemPtr>(itemFor(action));
+    items().add(*item);
+    listenings_.push_back(action->kindChanged.listen([this, action, item] {
+        const auto &all = items().asVector();
+        const auto at = std::ranges::find(all, *item) - all.begin();
+        *item = itemFor(action);
+        items().set(static_cast<int>(at), *item);
+    }));
 }
 
 Action *MenuItems::addAction(const std::string &text, std::function<void()> run) {
@@ -151,6 +167,7 @@ void MenuItems::clear() {
     }
     std::ranges::move(own_, std::back_inserter(goneActions_));
     std::ranges::move(menus_, std::back_inserter(goneMenus_));
+    listenings_.clear();
     items().clear();
     actions_.clear();
     own_.clear();

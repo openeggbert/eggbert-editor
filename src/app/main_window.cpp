@@ -161,6 +161,8 @@ MainWindow::MainWindow(ui::Stage &stage) : stage_(&stage), root_(std::make_share
     installDefaultPrompts();
     createActions();
 
+    docks_->setExtent(ui::Side::left, 330);
+    docks_->setExtent(ui::Side::right, 360);
     defaultState_ = docks_->saveState();
     rebuildPresets(GameProfile::unknown);
     // Remembered artwork directories are read again; a directory that
@@ -842,8 +844,10 @@ void MainWindow::createActions() {
     // Tool bar: tool, active layer, raw tile ID and the game profile.
     // Two bars so the game profile and the brush settings never fall into
     // the overflow menu: settings on the first row, tools on the second.
-    documentBar_ = bars_->make<ToolBar>();
+    // The settings become narrower with the window, the tools go to a menu.
+    documentBar_ = bars_->make<ui::Row>();
     documentBar_->setObjectName("documentToolBar");
+    documentBar_->getStyleClass().add("tool-bar");
     toolsBar_ = bars_->make<ToolBar>();
     toolsBar_->setObjectName("toolsToolBar");
     groups_.push_back(std::make_unique<ui::ActionGroup>());
@@ -1000,26 +1004,34 @@ void MainWindow::createActions() {
     });
 
     const auto separate = [this] {
-        documentBar_->getItems().add(
-            std::make_shared<cnaui::scene::control::Separator>(cnaui::geometry::Orientation::VERTICAL));
+        documentBar_->make<cnaui::scene::control::Separator>(
+            cnaui::geometry::Orientation::VERTICAL);
     };
-    const auto labelled = [this](const std::string &text, const ui::NodePtr &part) {
+    const auto place = [this](const auto &part) {
+        part->setMaxWidth(ui::Region::USE_PREF_SIZE);
+        documentBar_->add(part);
+    };
+    const auto labelled = [&](const std::string &text, const std::shared_ptr<ui::ComboBox> &part) {
         const auto label = std::make_shared<ui::Label>(text);
-        label->setPadding(cnaui::geometry::Insets(0, 0, 0, 6));
-        documentBar_->getItems().add(label);
-        documentBar_->getItems().add(part);
+        label->setMinWidth(ui::Region::USE_PREF_SIZE);
+        place(label);
+        place(part);
     };
     labelled(tr("Game"), profileCombo);
     separate();
     labelled(tr("Layer"), layerCombo);
-    documentBar_->getItems().add(tileSpin);
+    tileSpin->setMinWidth(ui::Region::USE_PREF_SIZE);
+    layerCombo->setMinWidth(105);
+    place(tileSpin);
     separate();
     labelled(tr("Adaptive"), adaptiveCombo);
     labelled(tr("Object"), presetCombo);
-    documentBar_->getItems().add(startSpin);
+    presetCombo->setPrefWidth(210);
+    startSpin->setMinWidth(ui::Region::USE_PREF_SIZE);
+    place(startSpin);
 
     // The user can put the tool bars away, as the panels.
-    const auto addBar = [this](const std::string &name, const std::string &title, ToolBar *bar) {
+    const auto addBar = [this](const std::string &name, const std::string &title, auto *bar) {
         auto *item = makeAction(name, title, {});
         item->setCheckable(true);
         item->setChecked(true);

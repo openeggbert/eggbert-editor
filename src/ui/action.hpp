@@ -48,7 +48,10 @@ public:
     void setData(Data data) { data_ = std::move(data); }
     [[nodiscard]] const Data &data() const { return data_; }
 
-    void setCheckable(bool checkable) { checkable_ = checkable; }
+    void setCheckable(bool checkable) {
+        checkable_ = checkable;
+        kindChanged();
+    }
     [[nodiscard]] bool isCheckable() const { return checkable_; }
     void setChecked(bool checked);
     [[nodiscard]] bool isChecked() const { return checked_; }
@@ -65,6 +68,8 @@ public:
     Signal<bool> toggled;
     // Its look: text, picture, checked, enabled, visible.
     Signal<> changed;
+    // It can be checked now, or belongs to a group.
+    Signal<> kindChanged;
 
 private:
     friend class ActionGroup;
@@ -121,6 +126,8 @@ protected:
 
 private:
     std::vector<Action *> actions_;
+    // Tell when an action needs another kind of item, with a check mark.
+    std::vector<Listening> listenings_;
     std::vector<std::unique_ptr<Action>> own_;
     std::vector<std::unique_ptr<Menu>> menus_;
     // What was cleared while one of the actions was still running.

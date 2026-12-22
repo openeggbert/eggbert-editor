@@ -248,7 +248,7 @@ void ListBox::arrange() {
             }
             item->place_ = {1 + at % columns * cellWidth_, 1 + at / columns * cellHeight_,
                             cellWidth_, cellHeight_};
-            const auto room = cellHeight_ - iconHeight_ - 2 * margin;
+            const auto room = cellHeight_ - iconHeight_ - 4;
             item->lines_ = item->text_.empty()
                                ? std::vector<std::string>()
                                : wrapped(item->text_, cellWidth_ - 4,

@@ -445,7 +445,7 @@ private:
     std::shared_ptr<ui::Column> root_;
     ui::MenuBar *menuBar_ = nullptr;
     ui::Column *bars_ = nullptr;
-    ToolBar *documentBar_ = nullptr;
+    ui::Row *documentBar_ = nullptr;
     ToolBar *toolsBar_ = nullptr;
     std::vector<ui::Action *> barToggles_;
     ui::DockArea *docks_ = nullptr;
