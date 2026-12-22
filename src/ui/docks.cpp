@@ -775,6 +775,9 @@ void DockArea::showMenu(Node &node, double x, double y) {
     for (const auto &dock : docks_) {
         menu_->addAction(dock->toggleViewAction());
     }
+    if (extendMenu) {
+        extendMenu(*menu_);
+    }
     menu_->popup(node, x, y);
 }
 

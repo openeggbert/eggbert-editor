@@ -135,6 +135,11 @@ void ListItem::setSelected(bool selected) {
     }
 }
 
+void ListItem::setSelectable(bool selectable) {
+    selectable_ = selectable;
+    list_.update();
+}
+
 void ListItem::setBold(bool bold) {
     bold_ = bold;
     list_.changed();
@@ -174,7 +179,7 @@ ListBox::ListBox() {
             return;
         }
         const auto place = itemRect(hit);
-        if (hit->checked_ && !isGrid() && event.getX() < place.x + margin + 18) {
+        if (hit->checked_ && hit->selectable_ && !isGrid() && event.getX() < place.x + margin + 18) {
             hit->setChecked(!*hit->checked_);
             choose(index, false, false);
             return;
@@ -567,7 +572,7 @@ void ListBox::keyPressed(KeyEvent &event) {
         }
         return;
     } else if (event.getCode() == KeyCode::SPACE && currentItem() != nullptr &&
-               currentItem()->checked_) {
+               currentItem()->checked_ && currentItem()->selectable_) {
         currentItem()->setChecked(!currentItem()->isChecked());
         event.consume();
         return;

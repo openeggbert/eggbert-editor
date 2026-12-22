@@ -526,6 +526,7 @@ protected:
         ListCell::updateItem(item, empty);
         setText(empty ? std::string() : item.text);
         setGraphic(empty ? nullptr : pictureNode(item.picture, size_));
+        setTooltip(empty || item.toolTip.empty() ? nullptr : makeTooltip(item.toolTip));
     }
 
 private:
@@ -595,7 +596,7 @@ void ComboBox::choose(int index) {
 
 void ComboBox::addItem(const Picture &picture, const std::string &text, Data data) {
     ++building_;
-    getItems().add(Choice{++lastId_, text, std::move(data), picture});
+    getItems().add(Choice{++lastId_, text, std::move(data), picture, {}});
     --building_;
     if (count() == 1) {
         setCurrentIndex(0); // something is always chosen
@@ -651,10 +652,20 @@ void ComboBox::setItemText(int index, const std::string &text) {
     --building_;
 }
 
+void ComboBox::setItemToolTip(int index, const std::string &text) {
+    auto item = getItems().get(index);
+    item.toolTip = text;
+    replaceItem(index, item);
+}
+
 void ComboBox::setItemPicture(int index, const Picture &picture) {
     auto item = getItems().get(index);
-    item.id = ++lastId_;
     item.picture = picture;
+    replaceItem(index, item);
+}
+
+void ComboBox::replaceItem(int index, Choice item) {
+    item.id = ++lastId_;
     ++building_;
     const auto current = currentIndex();
     getItems().set(index, item);

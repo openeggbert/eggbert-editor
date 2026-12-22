@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "app/conversion_texts.hpp"
 
+#include "app/core_texts.hpp"
+#include "base/text.hpp"
 #include "base/translation.hpp"
 
 namespace eggbert {
@@ -90,6 +92,26 @@ std::string conversionNoteLine(const GameConversionNote &note) {
 
 std::span<const char *const> conversionTexts() {
     return texts;
+}
+
+std::string conversionFailureText(const ConversionFailure &failure) {
+    if (failure.sentences.empty()) {
+        return coreText(failure.detail);
+    }
+    StringList sentences;
+    for (const auto &sentence : failure.sentences) {
+        sentences << coreText(sentence);
+    }
+    return sentences.join(" ");
+}
+
+std::string conversionNoteText(const std::string &note) {
+    constexpr std::string_view lost = "Lost: ";
+    if (note.starts_with(lost)) {
+        return translate("eggbert::MainWindow", "Lost: %1")
+            .arg(coreText(std::string_view(note).substr(lost.size())));
+    }
+    return coreText(note);
 }
 
 } // namespace eggbert

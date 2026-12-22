@@ -98,6 +98,8 @@ add_library(eggbert_base STATIC
     src/base/settings.cpp
     src/base/signal.hpp
     src/base/settings.hpp
+    src/base/system.cpp
+    src/base/system.hpp
     src/base/text.cpp
     src/base/text.hpp
     src/base/time.cpp
@@ -141,6 +143,8 @@ add_library(eggbert_ui STATIC
     src/ui/document_view.hpp
     src/ui/file_dialog.cpp
     src/ui/file_dialog.hpp
+    src/ui/headless.cpp
+    src/ui/headless.hpp
     src/ui/list_box.cpp
     src/ui/list_box.hpp
     src/ui/painted.cpp
@@ -173,6 +177,7 @@ add_library(eggbert_app STATIC
     src/app/inspector_panel.cpp
     src/app/inspector_panel.hpp
     src/app/main_window.cpp
+    src/app/main_window_prompts.cpp
     src/app/metadata_dialog.cpp
     src/app/metadata_dialog.hpp
     src/app/minimap_widget.cpp
@@ -180,13 +185,11 @@ add_library(eggbert_app STATIC
     src/app/statistics_panel.cpp
     src/app/recovery_store.cpp
     src/app/deploy_store.cpp
-    src/app/catalog_translator.cpp
     src/app/catalog_texts.cpp
     src/app/doctor_texts.cpp
     src/app/core_texts.cpp
     src/app/campaign_dialog.cpp
     src/app/midi_synth.cpp
-    src/app/qt_texts.cpp
     src/app/conversion_texts.cpp
     src/app/campaign_pack.cpp
     src/app/recovery_store.hpp

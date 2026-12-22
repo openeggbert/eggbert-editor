@@ -2,6 +2,7 @@
 #pragma once
 
 #include <functional>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -90,6 +91,11 @@ public:
     [[nodiscard]] std::string saveState() const;
     bool restoreState(const std::string &state);
 
+    // The menu that shows and hides the docks, at a place within the node.
+    void showMenu(Node &node, double x, double y);
+    // Adds to that menu.
+    std::function<void(PopupMenu &)> extendMenu;
+
     // Moves a floating dock as the user would, by its title: to a place
     // within the area. Without `finish` only the target is shown.
     void drag(Dock *dock, double x, double y, bool finish);
@@ -134,7 +140,6 @@ private:
     [[nodiscard]] std::optional<Target> targetAt(const Dock *dock, double x, double y) const;
     void changed();
     void tellSeen();
-    void showMenu(Node &node, double x, double y);
     void moveHandle(Side side, std::size_t at, double x, double y);
 
     std::vector<std::unique_ptr<Dock>> docks_;

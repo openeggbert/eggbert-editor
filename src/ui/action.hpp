@@ -123,6 +123,10 @@ private:
     std::vector<Action *> actions_;
     std::vector<std::unique_ptr<Action>> own_;
     std::vector<std::unique_ptr<Menu>> menus_;
+    // What was cleared while one of the actions was still running.
+    std::vector<std::unique_ptr<Action>> goneActions_;
+    std::vector<std::unique_ptr<Menu>> goneMenus_;
+    std::vector<cnaui::scene::control::MenuItemPtr> goneItems_;
 };
 
 class Menu final : public MenuItems {

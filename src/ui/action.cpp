@@ -13,6 +13,13 @@ Shortcut shortcut(const std::string &keys) {
     return Shortcut::valueOf(keys);
 }
 
+namespace {
+
+// How many actions are being carried out, one within another.
+int running = 0;
+
+} // namespace
+
 // ---- Action
 
 void Action::setChecked(bool checked) {
@@ -42,7 +49,9 @@ void Action::trigger() {
         setChecked(group_ != nullptr || !checked_);
         changed();
     }
+    ++running;
     triggered();
+    --running;
 }
 
 void ActionGroup::addAction(Action *action) {
@@ -132,6 +141,16 @@ Menu *MenuItems::addMenu(const std::string &title) {
 }
 
 void MenuItems::clear() {
+    if (running == 0) {
+        goneItems_.clear();
+        goneActions_.clear();
+        goneMenus_.clear();
+    }
+    for (const auto &item : items()) {
+        goneItems_.push_back(item);
+    }
+    std::ranges::move(own_, std::back_inserter(goneActions_));
+    std::ranges::move(menus_, std::back_inserter(goneMenus_));
     items().clear();
     actions_.clear();
     own_.clear();

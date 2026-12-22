@@ -49,8 +49,8 @@ public:
     void setHidden(bool hidden);
     [[nodiscard]] bool isSelected() const { return selected_; }
     void setSelected(bool selected);
-    // An item that cannot be chosen, such as a heading.
-    void setSelectable(bool selectable) { selectable_ = selectable; }
+    // An item that cannot be chosen or checked, such as a heading.
+    void setSelectable(bool selectable);
     [[nodiscard]] bool isSelectable() const { return selectable_; }
     void setBold(bool bold);
     // Without a value the item has no box to check.

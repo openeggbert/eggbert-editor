@@ -1,24 +1,88 @@
 // SPDX-License-Identifier: GPL-3.0-only
-#include "app/catalog_translator.hpp"
+#include <algorithm>
+#include <cstdio>
+#include <iostream>
+#include <memory>
+
+#ifdef _WIN32
+#include <windows.h>
+// After the header above.
+#include <shellapi.h>
+#endif
+
+#include "CNAUI/application/Application.hpp"
+#include "CNAUI/application/Platform.hpp"
+
 #include "app/cli.hpp"
 #include "app/main_window.hpp"
 #include "app/smoke_test.hpp"
+#include "base/files.hpp"
+#include "base/settings.hpp"
+#include "base/text.hpp"
+#include "base/translation.hpp"
 
-#include <QSettings>
-#include <QLibraryInfo>
-#include <QLocale>
-#include <QTranslator>
-#include <QApplication>
-#include <QTextStream>
+namespace {
 
-#include <cstdio>
-#include <string_view>
+using eggbert::StringList;
+
+// Without the name of the program.
+StringList argumentsOf(int argc, char **argv) {
+    StringList result;
+#ifdef _WIN32
+    // As UTF-8, which the ordinary ones are not.
+    (void)argc;
+    (void)argv;
+    int count = 0;
+    if (auto **wide = CommandLineToArgvW(GetCommandLineW(), &count)) {
+        for (int index = 1; index < count; ++index) {
+            const int size =
+                WideCharToMultiByte(CP_UTF8, 0, wide[index], -1, nullptr, 0, nullptr, nullptr);
+            std::string text(static_cast<std::size_t>(std::max(size, 1)), '\0');
+            WideCharToMultiByte(CP_UTF8, 0, wide[index], -1, text.data(), size, nullptr, nullptr);
+            text.pop_back(); // the zero at the end
+            result.push_back(std::move(text));
+        }
+        LocalFree(static_cast<HLOCAL>(wide));
+    }
+#else
+    for (int index = 1; index < argc; ++index) {
+        result.emplace_back(argv[index]);
+    }
+#endif
+    return result;
+}
+
+StringList programArguments;
+
+class Editor final : public cnaui::application::Application {
+public:
+    void start(cnaui::stage::Stage &stage) override {
+        window_ = std::make_unique<eggbert::MainWindow>(stage);
+        window_->show();
+        // When the window is there, as all of this may ask something.
+        cnaui::application::Platform::runLater([this] {
+            // Files named on the command line open in tabs.
+            for (const auto &argument : programArguments) {
+                if (!argument.starts_with("--")) {
+                    window_->openPath(argument);
+                }
+            }
+            // Unsaved changes kept from a session that did not end normally.
+            window_->checkRecovery();
+        });
+    }
+    void stop() override { window_.reset(); }
+
+private:
+    std::unique_ptr<eggbert::MainWindow> window_;
+};
+
+} // namespace
 
 int main(int argc, char **argv) {
-    // Informational options work without a display, so they are handled
-    // before the application object exists.
-    for (int index = 1; index < argc; ++index) {
-        const std::string_view argument(argv[index]);
+    programArguments = argumentsOf(argc, argv);
+    const auto &arguments = programArguments;
+    for (const auto &argument : arguments) {
         if (argument == "--version") {
             std::printf("Eggbert Editor %s\n", EGGBERT_EDITOR_VERSION);
             return 0;
@@ -30,74 +94,33 @@ int main(int argc, char **argv) {
                         "       eggbert-editor --smoke-test --game-data DIR\n"
                         "                      (self check that also draws with the game in DIR;\n"
                         "                       DIR is only read)\n\n%s",
-                        eggbert::commandLineUsage().toLocal8Bit().constData());
+                        eggbert::commandLineUsage().c_str());
             return 0;
         }
     }
-    // Headless commands: no window, and a display only for the one that
-    // draws (the offscreen platform unless another is asked for).
-    if (argc > 1 && eggbert::isCommandLineCommand(QString::fromLocal8Bit(argv[1]))) {
-        QStringList arguments;
-        for (int index = 1; index < argc; ++index) {
-            arguments << QString::fromLocal8Bit(argv[index]);
-        }
-        QTextStream out(stdout);
-        QTextStream err(stderr);
-        if (eggbert::commandNeedsGraphics(arguments[0])) {
-            if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM")) {
-                qputenv("QT_QPA_PLATFORM", "offscreen");
-            }
-            QGuiApplication graphics(argc, argv);
-            return eggbert::runCommandLine(arguments, out, err);
-        }
-        QCoreApplication core(argc, argv);
-        return eggbert::runCommandLine(arguments, out, err);
+    // Headless commands: neither a window nor a display.
+    if (!arguments.empty() && eggbert::isCommandLineCommand(arguments.front())) {
+        return eggbert::runCommandLine(arguments, std::cout, std::cerr);
     }
-
-    QApplication app(argc, argv);
-    QApplication::setOrganizationName("openeggbert");
-    QApplication::setApplicationName("Eggbert Editor");
-    QApplication::setApplicationVersion(EGGBERT_EDITOR_VERSION);
-    QApplication::setDesktopFileName("eggbert-editor");
-
-    const auto arguments = QApplication::arguments();
-    if (arguments.contains(QStringLiteral("--smoke-test"))) {
+    if (const auto option = std::ranges::find(arguments, "--smoke-test");
+        option != arguments.end()) {
         // Keep the self check away from the user's settings.
-        QApplication::setOrganizationName("eggbert-editor-smoke-test");
-        const auto option = arguments.indexOf(QStringLiteral("--game-data"));
-        if (option >= 0 && option + 1 >= arguments.size()) {
+        eggbert::files::setProgramName("eggbert-editor-smoke-test", "Eggbert Editor");
+        const auto data = std::ranges::find(arguments, "--game-data");
+        if (data != arguments.end() && data + 1 == arguments.end()) {
             std::fprintf(stderr, "--game-data needs a directory\n");
             return 2;
         }
-        return eggbert::runSmokeTest(option >= 0 ? arguments.at(option + 1) : QString());
+        return eggbert::runSmokeTest(data != arguments.end() ? *(data + 1) : std::string());
     }
 
+    eggbert::files::setProgramName("openeggbert", "Eggbert Editor");
     // The interface language: the preference, else the system's, else
     // English. Untranslated texts stay English.
-    // Qt's own translation of its widgets, where it is installed; the
-    // editor's catalogue, installed after it, is asked first.
-    QTranslator qtTranslator;
-    eggbert::CatalogTranslator translator;
-    if (const auto language = eggbert::resolveLanguage(
-            QSettings().value(QStringLiteral("appearance/language"), QStringLiteral("system"))
-                .toString(),
-            QLocale::system().name());
-        language != QLatin1String("en") && translator.loadLanguage(language)) {
-        if (qtTranslator.load(QStringLiteral("qtbase_") + language,
-                              QLibraryInfo::path(QLibraryInfo::TranslationsPath))) {
-            QCoreApplication::installTranslator(&qtTranslator);
-        }
-        QCoreApplication::installTranslator(&translator);
+    const auto language = eggbert::resolveLanguage(
+        eggbert::settings::text("appearance/language", "system"), eggbert::systemLanguage());
+    if (eggbert::Catalog catalog; language != "en" && catalog.loadLanguage(language)) {
+        eggbert::installCatalog(std::move(catalog));
     }
-    eggbert::MainWindow mainWindow;
-    mainWindow.show();
-    // Files named on the command line open in tabs.
-    for (qsizetype index = 1; index < arguments.size(); ++index) {
-        if (!arguments.at(index).startsWith(QLatin1String("--"))) {
-            mainWindow.openPath(arguments.at(index));
-        }
-    }
-    // Unsaved changes kept from a session that did not end normally.
-    mainWindow.checkRecovery();
-    return app.exec();
+    return cnaui::application::Application::launch<Editor>(argc, argv);
 }

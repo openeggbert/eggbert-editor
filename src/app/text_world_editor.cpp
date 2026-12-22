@@ -586,7 +586,7 @@ bool TextWorldEditor::save() {
 }
 
 bool TextWorldEditor::saveAs(const std::string &path) {
-    return (!canSaveAs || canSaveAs(path)) && write(path, sameWorldPath(path, path_));
+    return (!canSaveAs || canSaveAs(path)) && write(path, files::same(path, path_));
 }
 
 bool TextWorldEditor::closing() {

@@ -212,6 +212,7 @@ struct Choice {
     std::string text;
     Data data;
     Picture picture;
+    std::string toolTip;
     bool operator==(const Choice &other) const { return id == other.id; }
 };
 
@@ -233,6 +234,8 @@ public:
     [[nodiscard]] int findText(const std::string &text) const;
     void setItemText(int index, const std::string &text);
     void setItemPicture(int index, const Picture &picture);
+    // Shown over the choice in the open list.
+    void setItemToolTip(int index, const std::string &text);
     void setIconSize(double size) { pictureSize_ = size; }
     // A choice of the user, also when it is the one chosen already.
     void choose(int index);
@@ -243,6 +246,7 @@ public:
 
 private:
     void changed();
+    void replaceItem(int index, Choice item);
     int lastId_ = 0;
     int index_ = -1;
     double pictureSize_ = 0;

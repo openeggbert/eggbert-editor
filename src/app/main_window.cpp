@@ -1,267 +1,152 @@
 // SPDX-License-Identifier: GPL-3.0-only
-#include "main_window.hpp"
+#include "app/main_window.hpp"
 
-#include <QAction>
-#include <QActionGroup>
-#include <QApplication>
-#include <QCheckBox>
-#include <QCloseEvent>
-#include <QComboBox>
-#include <QCryptographicHash>
-#include <QDialog>
-#include <QDialogButtonBox>
-#include <QFileDialog>
-#include <QDir>
-#include <QFileInfo>
-#include <QFontDatabase>
-#include <QFormLayout>
-#include <QGuiApplication>
-#include <QInputDialog>
-#include <QLabel>
-#include <QLineEdit>
-#include <QLocale>
-#include <QMenu>
-#include <QMenuBar>
-#include <QMessageBox>
-#include <QProcess>
-#include <QRadioButton>
-#include <QStandardPaths>
-#include <QRegularExpression>
-#include <QPlainTextEdit>
-#include <QPushButton>
-#include <QSettings>
-#include <QSaveFile>
-#include <QSpinBox>
-#include <QSysInfo>
-#include <QTextBrowser>
-#include <QStatusBar>
-#include <QTabWidget>
-#include <QToolBar>
-#include <QVBoxLayout>
-
-#include <QDockWidget>
-#include <QDragEnterEvent>
-#include <QDropEvent>
-#include <QHBoxLayout>
-#include <QListWidget>
-#include <QMimeData>
-#include <QSlider>
-#include <QStackedWidget>
-#include <QTimer>
-#include <QUrl>
-
+#include <algorithm>
 #include <cmath>
+#include <set>
+
+#include "CNAUI/application/Platform.hpp"
+#include "CNAUI/scene/control/Separator.hpp"
+#include "CNAUI/scene/input/ContextMenuEvent.hpp"
+#include "CNAUI/scene/input/DragEvent.hpp"
 
 #include "app/appearance.hpp"
-#include "app/diagnostics_panel.hpp"
-#include "app/game_assets.hpp"
-#include "app/inspector_panel.hpp"
-#include "app/metadata_dialog.hpp"
-#include "app/minimap_widget.hpp"
-#include "app/objects_panel.hpp"
-#include "app/music_player.hpp"
-#include "app/palette_panel.hpp"
-#include "app/sprite_icons.hpp"
-#include "app/cli.hpp"
 #include "app/catalog_texts.hpp"
-#include "app/encyclopedia_dialog.hpp"
-#include "app/installation_panel.hpp"
+#include "app/cli.hpp"
 #include "app/conversion_texts.hpp"
 #include "app/core_texts.hpp"
 #include "app/demo_viewer.hpp"
+#include "app/diagnostics_panel.hpp"
 #include "app/doctor_texts.hpp"
+#include "app/encyclopedia_dialog.hpp"
+#include "app/game_assets.hpp"
+#include "app/inspector_panel.hpp"
+#include "app/installation_panel.hpp"
+#include "app/metadata_dialog.hpp"
+#include "app/minimap_widget.hpp"
+#include "app/music_player.hpp"
+#include "app/objects_panel.hpp"
+#include "app/palette_panel.hpp"
+#include "app/picture.hpp"
+#include "app/png_export_dialog.hpp"
+#include "app/probe_report.hpp"
+#include "app/sprite_icons.hpp"
 #include "app/stamp_thumbnail.hpp"
+#include "app/statistics_panel.hpp"
 #include "app/svg_export.hpp"
 #include "app/text_world_editor.hpp"
+#include "app/timer.hpp"
 #include "app/tool_icons.hpp"
-#include "world/new_world.hpp"
+#include "base/files.hpp"
+#include "base/hash.hpp"
+#include "base/process.hpp"
+#include "base/resources.hpp"
+#include "base/settings.hpp"
+#include "base/system.hpp"
+#include "base/text.hpp"
+#include "base/translation.hpp"
+#include "ui/action.hpp"
+#include "ui/containers.hpp"
+#include "ui/controls.hpp"
+#include "ui/dialog.hpp"
+#include "ui/list_box.hpp"
+#include "ui/theme.hpp"
+#include "world/adaptive.hpp"
 #include "world/campaign_doors.hpp"
 #include "world/campaign_plan.hpp"
-#include "world/hex_model.hpp"
 #include "world/demo_recording.hpp"
+#include "world/hex_model.hpp"
+#include "world/new_world.hpp"
+#include "world/object_catalog.hpp"
+#include "world/offset_map.hpp"
 #include "world/revision_convert.hpp"
 #include "world/scenario.hpp"
 #include "world/text_world.hpp"
-#include "app/png_export_dialog.hpp"
-#include "app/probe_report.hpp"
-#include "app/statistics_panel.hpp"
-#include <set>
-
-#include "world/adaptive.hpp"
-#include "world/object_catalog.hpp"
-#include "world/offset_map.hpp"
 
 namespace eggbert {
 
 namespace {
 
-std::span<const std::byte> asBytes(const QByteArray &data) {
-    return {reinterpret_cast<const std::byte *>(data.constData()),
-            static_cast<std::size_t>(data.size())};
+Phrase tr(std::string_view text, int count = -1) {
+    return translate("eggbert::MainWindow", text, count);
 }
 
-// What a conversion refuses or loses, sentence by sentence in the
-// interface's language.
-QString conversionFailureText(const ConversionFailure &failure) {
-    if (failure.sentences.empty()) {
-        return coreText(failure.detail);
-    }
-    QStringList sentences;
-    for (const auto &sentence : failure.sentences) {
-        sentences << coreText(sentence);
-    }
-    return sentences.join(QLatin1Char(' '));
-}
+constexpr std::size_t maximumRecentFiles = 10;
 
-// A note of a revision conversion; what was lost is marked "Lost: ".
-QString conversionNoteText(const std::string &note) {
-    constexpr std::string_view lost = "Lost: ";
-    if (note.starts_with(lost)) {
-        return MainWindow::tr("Lost: %1").arg(coreText(std::string_view(note).substr(lost.size())));
-    }
-    return coreText(note);
-}
-
-
-constexpr int maximumRecentFiles = 10;
-const char *const worldFilter =
-    QT_TRANSLATE_NOOP("eggbert::MainWindow",
-                      "World files (*.blp *.BLP *.xch *.XCH *.txt);;Blupi world files (*.blp "
-                      "*.BLP *.xch *.XCH);;Mobile Eggbert worlds (*.txt);;All files (*)");
-
-QString playtestSettingKey(GameProfile profile) {
+std::string playtestSettingKey(GameProfile profile) {
     return profile == GameProfile::mobileEggbert
-               ? QStringLiteral("playtest/command-mobile")
-               : QStringLiteral("playtest/command%1")
+               ? Phrase("playtest/command-mobile")
+               : Phrase("playtest/command%1")
                      .arg(profile == GameProfile::speedyBlupi1 ? 1 : 2);
 }
 
 
 
-QString samePathKey(const QString &path) {
-    const QFileInfo info(path);
-    return info.exists() ? info.canonicalFilePath() : info.absoluteFilePath();
+std::string samePathKey(const std::string &path) {
+    return files::exists(path) ? files::canonical(path) : files::absolute(path);
 }
 
 } // namespace
 
-MainWindow::MainWindow() {
-    setObjectName(QStringLiteral("mainWindow"));
-    setWindowTitle(tr("Eggbert Editor"));
-    resize(1100, 760);
+MainWindow::MainWindow(ui::Stage &stage) : stage_(&stage), root_(std::make_shared<ui::Column>()) {
+    root_->setObjectName("mainWindow");
+    root_->setSpacing(0);
+    double width = 1100;
+    double height = 760;
+    if (const auto size = text::split(settings::text("window/size"), 'x'); size.size() == 2) {
+        width = std::clamp(text::toInt(size[0]).value_or(1100), 400, 16000);
+        height = std::clamp(text::toInt(size[1]).value_or(760), 300, 16000);
+    }
+    const auto scene = std::make_shared<cnaui::scene::Scene>(root_, width, height);
+    dress(scene);
+    stage_->setScene(scene);
+    stage_->setTitle(tr("Eggbert Editor"));
+    stage_->addEventHandler(cnaui::stage::WindowEvent::WINDOW_CLOSE_REQUEST,
+                            [this](cnaui::stage::WindowEvent &event) {
+                                if (!closing()) {
+                                    event.consume();
+                                }
+                            });
 
-    tabs_ = new QTabWidget(this);
-    tabs_->setDocumentMode(true);
+    menuBar_ = root_->make<ui::MenuBar>();
+    bars_ = root_->make<ui::Column>();
+    bars_->setSpacing(0);
+    docks_ = root_->makeStretched<ui::DockArea>();
+    statusBar_ = root_->make<ui::StatusBar>();
+
+    // The central area: a welcome page while nothing is open, else the tabs.
+    central_ = docks_->setCentralWidget(std::make_shared<ui::Stack>());
+    makeWelcomePage();
+    tabs_ = central_->add(std::make_shared<ui::TabBox>());
     tabs_->setTabsClosable(true);
     tabs_->setMovable(true);
-    // The central area: a welcome page while nothing is open, else the tabs.
-    central_ = new QStackedWidget(this);
-    welcome_ = new QWidget(central_);
-    welcome_->setObjectName(QStringLiteral("welcomePage"));
-    {
-        auto *outer = new QVBoxLayout(welcome_);
-        outer->addStretch(1);
-        auto *column = new QVBoxLayout;
-        column->setSpacing(10);
-        auto *title = new QLabel(tr("Eggbert Editor"), welcome_);
-        auto titleFont = title->font();
-        titleFont.setPointSizeF(titleFont.pointSizeF() * 2.0);
-        titleFont.setBold(true);
-        title->setFont(titleFont);
-        column->addWidget(title);
-        auto *subtitle = new QLabel(
-            tr("Lossless editor for the worlds of Speedy Blupi / Speedy Eggbert 1 and 2 and of "
-               "Mobile Eggbert.\n"
-               "Open a world file, or drop one onto this window."),
-            welcome_);
-        subtitle->setWordWrap(true);
-        column->addWidget(subtitle);
-        auto *buttons = new QHBoxLayout;
-        auto *open = new QPushButton(tr("Open World..."), welcome_);
-        open->setObjectName(QStringLiteral("welcomeOpen"));
-        connect(open, &QPushButton::clicked, this, [this] {
-            if (auto *item = action(QStringLiteral("fileOpen"))) {
-                item->trigger();
-            }
-        });
-        auto *create = new QPushButton(tr("New World..."), welcome_);
-        create->setObjectName(QStringLiteral("welcomeNew"));
-        connect(create, &QPushButton::clicked, this, [this] {
-            if (auto *item = action(QStringLiteral("fileNew"))) {
-                item->trigger();
-            }
-        });
-        auto *game = new QPushButton(tr("Choose Game Directory..."), welcome_);
-        game->setObjectName(QStringLiteral("welcomeGame"));
-        game->setToolTip(tr("Select the directory of a game you have, so worlds are drawn with "
-                            "its graphics. The directory is only read."));
-        connect(game, &QPushButton::clicked, this, [this] {
-            if (auto *item = action(QStringLiteral("fileOpenInstallation"))) {
-                item->trigger();
-            }
-        });
-        buttons->addWidget(open);
-        buttons->addWidget(create);
-        buttons->addWidget(game);
-        buttons->addStretch(1);
-        column->addLayout(buttons);
-        auto *recentLabel = new QLabel(tr("Recent worlds"), welcome_);
-        column->addWidget(recentLabel);
-        welcomeRecent_ = new QListWidget(welcome_);
-        welcomeRecent_->setObjectName(QStringLiteral("welcomeRecent"));
-        welcomeRecent_->setAccessibleName(tr("Recent worlds"));
-        welcomeRecent_->setMaximumHeight(220);
-        connect(welcomeRecent_, &QListWidget::itemActivated, this,
-                [this](QListWidgetItem *item) { openPath(item->data(Qt::UserRole).toString()); });
-        connect(welcomeRecent_, &QListWidget::itemClicked, this,
-                [this](QListWidgetItem *item) { openPath(item->data(Qt::UserRole).toString()); });
-        column->addWidget(welcomeRecent_);
-        auto *row = new QHBoxLayout;
-        row->addStretch(1);
-        row->addLayout(column, 3);
-        row->addStretch(1);
-        outer->addLayout(row);
-        outer->addStretch(2);
-    }
-    central_->addWidget(welcome_);
-    central_->addWidget(tabs_);
-    setCentralWidget(central_);
-    setAcceptDrops(true);
-    connect(tabs_, &QTabWidget::tabCloseRequested, this,
-            [this](int index) { closeTab(tabAt(index)); });
-    connect(tabs_, &QTabWidget::currentChanged, this, [this] { updateUi(); });
+    acceptFiles();
+    tabs_->tabCloseRequested.connect([this](int index) { closeTab(tabAt(index)); });
+    tabs_->currentChanged.connect([this] { updateUi(); });
     // Unsaved changes are copied to the recovery store shortly after an edit.
-    autosaveWarning_ = new QLabel(this);
+    autosaveWarning_ = statusBar_->addPermanentWidget(std::make_shared<ui::Label>());
     autosaveWarning_->setObjectName("autosaveWarning");
-    statusBar()->addPermanentWidget(autosaveWarning_);
     autosaveWarning_->hide();
-    autosaveTimer_ = new QTimer(this);
-    autosaveTimer_->setSingleShot(true);
-    autosaveTimer_->setInterval(3000);
-    connect(autosaveTimer_, &QTimer::timeout, this, [this] { flushAutosave(); });
+    autosaveTimer_ = std::make_unique<Timer>(3000, false, [this] { flushAutosave(); });
 
-    cellLabel_ = new QLabel(this);
-    zoomLabel_ = new QLabel(this);
-    accessLabel_ = new QLabel(this);
-    poolLabel_ = new QLabel(this);
-    poolLabel_->setObjectName(QStringLiteral("poolLabel"));
-    statusBar()->addWidget(cellLabel_, 1);
-    experimentalLabel_ = new QLabel(tr("Experimental editing"), this);
-    experimentalLabel_->setObjectName(QStringLiteral("experimentalLabel"));
+    cellLabel_ = statusBar_->addWidget(std::make_shared<ui::Label>(), 1);
+    experimentalLabel_ = statusBar_->addPermanentWidget(
+        std::make_shared<ui::Label>(tr("Experimental editing")));
+    experimentalLabel_->setObjectName("experimentalLabel");
     experimentalLabel_->setToolTip(
         tr("Edit > Edit Bytes is available and music and region accept any number. Switch it "
            "off in Edit > Preferences."));
     experimentalLabel_->hide();
-    statusBar()->addPermanentWidget(experimentalLabel_);
-    statusBar()->addPermanentWidget(poolLabel_);
-    statusBar()->addPermanentWidget(accessLabel_);
+    poolLabel_ = statusBar_->addPermanentWidget(std::make_shared<ui::Label>());
+    poolLabel_->setObjectName("poolLabel");
+    accessLabel_ = statusBar_->addPermanentWidget(std::make_shared<ui::Label>());
     // Zoom: the slider covers the whole range evenly in ratio steps.
-    zoomSlider_ = new QSlider(Qt::Horizontal, this);
-    zoomSlider_->setObjectName(QStringLiteral("zoomSlider"));
+    zoomSlider_ = statusBar_->addPermanentWidget(std::make_shared<ui::Slider>());
+    zoomSlider_->setObjectName("zoomSlider");
     zoomSlider_->setRange(0, 1000);
     zoomSlider_->setFixedWidth(140);
     zoomSlider_->setToolTip(tr("Zoom"));
-    connect(zoomSlider_, &QSlider::valueChanged, this, [this](int value) {
+    zoomSlider_->valueChanged.connect([this](int value) {
         if (updating_) {
             return;
         }
@@ -271,44 +156,129 @@ MainWindow::MainWindow() {
             updateStatus();
         }
     });
-    statusBar()->addPermanentWidget(zoomSlider_);
-    statusBar()->addPermanentWidget(zoomLabel_);
+    zoomLabel_ = statusBar_->addPermanentWidget(std::make_shared<ui::Label>());
 
     installDefaultPrompts();
     createActions();
 
-    defaultState_ = saveState();
+    defaultState_ = docks_->saveState();
     rebuildPresets(GameProfile::unknown);
-    {
-        // Remembered artwork directories are read again; a directory that
-        // disappeared simply leaves the schematic drawing.
-        const QSettings stored;
-        artworkEnabled_ = stored.value(QStringLiteral("artwork/enabled"), false).toBool();
-        animate_ = stored.value(QStringLiteral("view/animate"), true).toBool();
-    }
-    setWindowIcon(applicationIcon());
+    // Remembered artwork directories are read again; a directory that
+    // disappeared simply leaves the schematic drawing.
+    artworkEnabled_ = settings::flag("artwork/enabled", false);
+    animate_ = settings::flag("view/animate", true);
     applyPreferences();
-    if (const auto rules =
-            QSettings().value(QStringLiteral("experimental/borderRules")).toString();
-        experimental_ && !rules.isEmpty()) {
+    if (const auto rules = settings::text("experimental/borderRules");
+        experimental_ && !rules.empty()) {
         // Quietly: a rules file that vanished or broke is not worth a dialog
         // at every start; loading it again from the menu says why.
-        QFile file(rules);
-        if (file.open(QIODevice::ReadOnly) && file.size() <= 1024 * 1024) {
-            const auto text = file.readAll();
-            if (auto parsed = parseCustomBorderRules(
-                    std::string_view(text.constData(), static_cast<std::size_t>(text.size())))) {
+        if (const auto content = files::read(rules, 1024 * 1024)) {
+            if (auto parsed = parseCustomBorderRules(*content)) {
                 customRules_ = std::make_shared<const std::vector<CustomBorderRule>>(
                     std::move(parsed.value()));
                 shareCustomRules();
             }
         }
     }
-    QSettings settings;
-    restoreGeometry(settings.value(QStringLiteral("window/geometry")).toByteArray());
-    restoreState(settings.value(QStringLiteral("window/state")).toByteArray());
+    if (const auto layout = settings::text("window/layout"); !layout.empty()) {
+        docks_->restoreState(layout);
+    }
+    for (const auto &name : settings::list("window/hiddenToolBars")) {
+        if (auto *item = action(name)) {
+            item->setChecked(false);
+        }
+    }
+    if (settings::flag("window/maximized", false)) {
+        stage_->setMaximized(true);
+    }
     rebuildRecentMenu();
     updateUi();
+}
+
+MainWindow::~MainWindow() {
+    // Nothing may report to a window that is ending.
+    tabs_->blockSignals(true);
+    textEditors_.clear();
+    demoViewers_.clear();
+    encyclopedia_.reset();
+    stage_->setScene(nullptr);
+}
+
+void MainWindow::makeWelcomePage() {
+    welcome_ = central_->add(std::make_shared<ui::Column>());
+    welcome_->setObjectName("welcomePage");
+    welcome_->addStretch();
+    auto *row = welcome_->make<ui::Row>();
+    row->addStretch();
+    auto *column = row->makeStretched<ui::Column>();
+    column->setPrefWidth(420);
+    row->addStretch();
+    welcome_->addStretch();
+    welcome_->addStretch();
+
+    column->setSpacing(10);
+    auto *title = column->make<ui::Label>(tr("Eggbert Editor"));
+    title->setScale(2);
+    title->setBold(true);
+    column
+        ->make<ui::Label>(
+            tr("Lossless editor for the worlds of Speedy Blupi / Speedy Eggbert 1 and 2 and of "
+               "Mobile Eggbert.\n"
+               "Open a world file, or drop one onto this window."))
+        ->setWordWrap(true);
+    auto *buttons = column->make<ui::Row>();
+    const auto add = [this, buttons](const std::string &text, const std::string &name,
+                                     const std::string &command) {
+        auto *button = buttons->make<ui::Button>(text);
+        button->setObjectName(name);
+        button->clicked.connect([this, command] {
+            if (auto *item = action(command)) {
+                item->trigger();
+            }
+        });
+        return button;
+    };
+    add(tr("Open World..."), "welcomeOpen", "fileOpen");
+    add(tr("New World..."), "welcomeNew", "fileNew");
+    add(tr("Choose Game Directory..."), "welcomeGame", "fileOpenInstallation")
+        ->setToolTip(tr("Select the directory of a game you have, so worlds are drawn with "
+                        "its graphics. The directory is only read."));
+    buttons->addStretch();
+    column->make<ui::Label>(tr("Recent worlds"));
+    welcomeRecent_ = column->make<ui::ListBox>();
+    welcomeRecent_->setObjectName("welcomeRecent");
+    welcomeRecent_->setAccessibleName(tr("Recent worlds"));
+    welcomeRecent_->setMaximumHeight(220);
+    const auto open = [this](ui::ListItem *item) {
+        const auto path = item->data().toText(); // the list changes with it
+        openPath(path);
+    };
+    welcomeRecent_->itemActivated.connect(open);
+    welcomeRecent_->itemClicked.connect(open);
+}
+
+void MainWindow::acceptFiles() {
+    using cnaui::scene::input::DragEvent;
+    using cnaui::scene::input::TransferMode;
+    root_->addEventHandler(DragEvent::DRAG_OVER, [](DragEvent &event) {
+        if (event.getDragboard().hasFiles()) {
+            event.acceptTransferModes(TransferMode::COPY);
+            event.consume();
+        }
+    });
+    root_->addEventHandler(DragEvent::DRAG_DROPPED, [this](DragEvent &event) {
+        StringList dropped;
+        for (const auto &file : event.getDragboard().getFiles()) {
+            dropped << files::fromNative(file);
+        }
+        event.setDropCompleted(!dropped.empty());
+        event.consume();
+        for (const auto &path : dropped) {
+            if (files::isFile(path)) {
+                openPath(path);
+            }
+        }
+    });
 }
 
 int MainWindow::tabCount() const {
@@ -316,1125 +286,79 @@ int MainWindow::tabCount() const {
 }
 
 DocumentTab *MainWindow::tabAt(int index) const {
-    return qobject_cast<DocumentTab *>(tabs_->widget(index));
+    return dynamic_cast<DocumentTab *>(tabs_->widget(index));
 }
 
 DocumentTab *MainWindow::currentTab() const {
-    return qobject_cast<DocumentTab *>(tabs_->currentWidget());
+    return dynamic_cast<DocumentTab *>(tabs_->currentWidget());
 }
 
-QAction *MainWindow::action(const QString &objectName) const {
-    return findChild<QAction *>(objectName);
+ui::Action *MainWindow::action(const std::string &objectName) const {
+    const auto found = commands_.find(objectName);
+    return found == commands_.end() ? nullptr : found->second;
 }
 
-QAction *MainWindow::addAction(QMenu *menu, const QString &objectName, const QString &text,
-                               const QKeySequence &shortcut) {
-    auto *result = new QAction(text, this);
-    result->setObjectName(objectName);
-    if (!shortcut.isEmpty()) {
-        result->setShortcut(shortcut);
-    }
-    menu->addAction(result);
+ui::Action *MainWindow::makeAction(const std::string &objectName, const std::string &text,
+                                   const std::string &keys) {
+    actions_.push_back(std::make_unique<ui::Action>(text, objectName));
+    auto *result = actions_.back().get();
+    setKeys(result, keys);
+    commands_[objectName] = result;
     return result;
 }
 
-void MainWindow::installDefaultPrompts() {
-    prompts.openPaths = [this] {
-        return QFileDialog::getOpenFileNames(this, tr("Open World"), {}, tr(worldFilter));
-    };
-    prompts.saveAsPath = [this](const QString &suggested) {
-        return QFileDialog::getSaveFileName(this, tr("Save World As"), suggested,
-                                            tr(worldFilter));
-    };
-    prompts.saveTextWorldAsPath = [this](const QString &suggested) {
-        return QFileDialog::getSaveFileName(
-            this, tr("Save World As"), suggested,
-            tr("Mobile Eggbert worlds (*.txt);;All files (*)"));
-    };
-    prompts.unsavedChanges = [this](DocumentTab *tab) {
-        QMessageBox box(QMessageBox::Warning, tr("Unsaved Changes"),
-                        tr("%1 has unsaved changes.")
-                            .arg(QFileInfo(tab->file().path()).fileName()),
-                        QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel, this);
-        box.setDefaultButton(QMessageBox::Save);
-        switch (box.exec()) {
-        case QMessageBox::Save:
-            return UnsavedChoice::save;
-        case QMessageBox::Discard:
-            return UnsavedChoice::discard;
-        default:
-            return UnsavedChoice::cancel;
-        }
-    };
-    prompts.saveConflict = [this](DocumentTab *tab, const SaveResult &result) {
-        QMessageBox box(QMessageBox::Warning, tr("File Changed on Disk"),
-                        tr("%1 was not saved.\n%2")
-                            .arg(QFileInfo(tab->file().path()).fileName(), result.detail),
-                        QMessageBox::Cancel, this);
-        box.setInformativeText(
-            tr("Reload discards your %n unsaved byte range(s) and shows the file on disk. "
-               "Save As keeps your version in another file. Nothing has been written.",
-               nullptr, static_cast<int>(tab->document().unsavedRanges().size())));
-        auto *reload = result.diskState == DiskState::modified
-                           ? box.addButton(tr("Reload from Disk"), QMessageBox::DestructiveRole)
-                           : nullptr;
-        auto *saveAs = box.addButton(tr("Save As..."), QMessageBox::AcceptRole);
-        box.exec();
-        if (box.clickedButton() == saveAs) {
-            return ConflictChoice::saveAs;
-        }
-        if (reload != nullptr && box.clickedButton() == reload) {
-            return ConflictChoice::reload;
-        }
-        return ConflictChoice::cancel;
-    };
-    prompts.recover = [this](const RecoveryEntry &entry, bool canRestore, const QString &detail) {
-        QMessageBox box(QMessageBox::Question, tr("Unsaved Changes Found"),
-                        tr("Unsaved changes to %1 from %2 were kept when the editor last "
-                           "stopped.\n%3")
-                            .arg(QFileInfo(entry.originalPath).fileName(),
-                                 QLocale().toString(entry.saved, QLocale::ShortFormat), detail),
-                        QMessageBox::NoButton, this);
-        auto *restore = canRestore ? box.addButton(tr("Restore"), QMessageBox::AcceptRole) : nullptr;
-        auto *copy = box.addButton(tr("Save a Copy As..."), QMessageBox::ActionRole);
-        auto *discard = box.addButton(tr("Discard"), QMessageBox::DestructiveRole);
-        box.addButton(tr("Ask Again Later"), QMessageBox::RejectRole);
-        box.exec();
-        if (restore != nullptr && box.clickedButton() == restore) {
-            return RecoveryChoice::restore;
-        }
-        if (box.clickedButton() == copy) {
-            return RecoveryChoice::saveCopy;
-        }
-        return box.clickedButton() == discard ? RecoveryChoice::discard : RecoveryChoice::keep;
-    };
-    prompts.editBytes = [this](DocumentTab *tab, qulonglong offset)
-        -> std::optional<std::pair<qulonglong, QByteArray>> {
-        QDialog dialog(this);
-        dialog.setWindowTitle(tr("Edit Bytes"));
-        auto *form = new QFormLayout(&dialog);
-        auto *offsetEdit = new QLineEdit(QString::number(offset), &dialog);
-        offsetEdit->setObjectName(QStringLiteral("editBytesOffset"));
-        form->addRow(tr("Offset (decimal or 0x hex)"), offsetEdit);
-        auto *bytesEdit = new QLineEdit(&dialog);
-        bytesEdit->setObjectName(QStringLiteral("editBytesValue"));
-        bytesEdit->setPlaceholderText(tr("for example 2A 00 FF"));
-        form->addRow(tr("New bytes (hex)"), bytesEdit);
-        auto *summary = new QLabel(&dialog);
-        summary->setObjectName(QStringLiteral("editBytesSummary"));
-        summary->setWordWrap(true);
-        form->addRow(summary);
-        auto *buttons =
-            new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
-        form->addRow(buttons);
-        connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
-        connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-        const auto parsedOffset = [offsetEdit]() -> std::optional<qulonglong> {
-            bool ok = false;
-            // Decimal, or hexadecimal with 0x; never octal ("010" is ten).
-            const auto text = offsetEdit->text().trimmed();
-            const bool hex = text.startsWith(QLatin1String("0x"), Qt::CaseInsensitive);
-            static const QRegularExpression digits(QStringLiteral("^[0-9]+$"));
-            if (!hex && !digits.match(text).hasMatch()) {
-                return std::nullopt;
-            }
-            const auto value = hex ? text.mid(2).toULongLong(&ok, 16) : text.toULongLong(&ok, 10);
-            return ok ? std::optional(value) : std::nullopt;
-        };
-        const auto parsedBytes = [bytesEdit]() -> std::optional<QByteArray> {
-            auto text = bytesEdit->text();
-            text.remove(QLatin1Char(' '));
-            static const QRegularExpression hex(QStringLiteral("^([0-9A-Fa-f]{2})+$"));
-            if (!hex.match(text).hasMatch()) {
-                return std::nullopt;
-            }
-            return QByteArray::fromHex(text.toLatin1());
-        };
-        const auto refresh = [&] {
-            const auto at = parsedOffset();
-            const auto bytes = parsedBytes();
-            const auto size = tab->document().currentBytes().size();
-            bool valid = at && bytes && *at < size &&
-                         static_cast<qulonglong>(bytes->size()) <= size - *at;
-            QString text;
-            if (!at) {
-                text = tr("Type an offset.");
-            } else if (*at >= size) {
-                text = tr("The file has %1 bytes.").arg(size);
-            } else {
-                const auto current = tab->document().currentBytes();
-                const auto count = bytes ? static_cast<std::size_t>(bytes->size()) : 4u;
-                QStringList now;
-                for (std::size_t index = 0; index < count && *at + index < size; ++index) {
-                    now << QStringLiteral("%1")
-                               .arg(static_cast<unsigned>(current[*at + index]), 2, 16,
-                                    QLatin1Char('0'))
-                               .toUpper();
-                }
-                text = tr("Stored there now: %1").arg(now.join(QLatin1Char(' ')));
-                if (!bytes) {
-                    text += QLatin1Char('\n') + tr("Type whole bytes as pairs of hex digits.");
-                } else if (!valid) {
-                    text += QLatin1Char('\n') + tr("That many bytes do not fit in the file.");
-                }
-            }
-            summary->setText(text);
-            buttons->button(QDialogButtonBox::Ok)->setEnabled(valid);
-        };
-        connect(offsetEdit, &QLineEdit::textChanged, &dialog, refresh);
-        connect(bytesEdit, &QLineEdit::textChanged, &dialog, refresh);
-        refresh();
-        dialog.resize(460, 180);
-        if (dialog.exec() != QDialog::Accepted) {
-            return std::nullopt;
-        }
-        return std::make_pair(*parsedOffset(), *parsedBytes());
-    };
-    prompts.borderRulesPath = [this] {
-        return QFileDialog::getOpenFileName(this, tr("Custom Border Rules"), QString(),
-                                            tr("Border rules (*.txt *.rules);;All files (*)"));
-    };
-    prompts.scenarioPath = [this] {
-        return QFileDialog::getOpenFileName(this, tr("Check Against Scenario"), QString(),
-                                            tr("Scenarios (*.txt);;All files (*)"));
-    };
-    prompts.confirmProtectedEdit = [this](DocumentTab *, const QString &description) {
-        return QMessageBox::warning(this, tr("Edit Bytes"), description,
-                                    QMessageBox::Yes | QMessageBox::Cancel,
-                                    QMessageBox::Cancel) == QMessageBox::Yes;
-    };
-    prompts.mergeFiles = [this](DocumentTab *tab) -> std::optional<std::pair<QString, QString>> {
-        QDialog dialog(this);
-        dialog.setWindowTitle(tr("Merge Changes"));
-        auto *form = new QFormLayout(&dialog);
-        auto *intro = new QLabel(
-            tr("Brings what another copy of this world changed into %1.\nChoose the common "
-               "starting point both copies were made from, and the other copy.")
-                .arg(QFileInfo(tab->file().path()).fileName()),
-            &dialog);
-        intro->setWordWrap(true);
-        form->addRow(intro);
-        const auto chooser = [&](const QString &label, const QString &name) {
-            auto *edit = new QLineEdit(&dialog);
-            edit->setObjectName(name);
-            edit->setAccessibleName(label);
-            auto *browse = new QPushButton(tr("Browse..."), &dialog);
-            browse->setAccessibleName(tr("Browse for: %1").arg(label));
-            connect(browse, &QPushButton::clicked, &dialog, [this, edit] {
-                const auto path = QFileDialog::getOpenFileName(
-                    this, tr("Merge Changes"), QFileInfo(edit->text()).absolutePath(),
-                    tr("Blupi world files (*.blp *.BLP *.xch *.XCH);;All files (*)"));
-                if (!path.isEmpty()) {
-                    edit->setText(path);
-                }
-            });
-            auto *row = new QHBoxLayout;
-            row->addWidget(edit, 1);
-            row->addWidget(browse);
-            form->addRow(label, row);
-            return edit;
-        };
-        auto *base = chooser(tr("Common base"), QStringLiteral("mergeBase"));
-        auto *theirs = chooser(tr("Other copy"), QStringLiteral("mergeTheirs"));
-        auto *buttons =
-            new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
-        form->addRow(buttons);
-        connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
-        connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-        dialog.resize(560, 180);
-        if (dialog.exec() != QDialog::Accepted || base->text().isEmpty() ||
-            theirs->text().isEmpty()) {
-            return std::nullopt;
-        }
-        return std::make_pair(base->text(), theirs->text());
-    };
-    prompts.resolveMerge = [this](DocumentTab *tab, const MergeResult &result,
-                                  std::span<const std::byte> mine,
-                                  std::span<const std::byte> theirs)
-        -> std::optional<std::vector<bool>> {
-        QDialog dialog(this);
-        dialog.setWindowTitle(tr("Merge Changes"));
-        auto *layout = new QVBoxLayout(&dialog);
-        auto *summary = new QLabel(
-            tr("%1 element(s) changed only in the other copy are taken; %2 changed alike in "
-               "both; %3 changed only here stay. %4 element(s) were changed differently in both "
-               "copies: tick the ones to take from the other copy; the rest keep this world's "
-               "bytes.")
-                .arg(result.fromTheirs)
-                .arg(result.agreed)
-                .arg(result.fromMine)
-                .arg(result.conflicts.size()),
-            &dialog);
-        summary->setObjectName(QStringLiteral("mergeSummary"));
-        summary->setWordWrap(true);
-        layout->addWidget(summary);
-        auto *list = new QListWidget(&dialog);
-        list->setObjectName(QStringLiteral("mergeConflicts"));
-        list->setAccessibleName(tr("Conflicts: tick to take the other copy's bytes"));
-        const auto hex = [](std::span<const std::byte> bytes, ByteRange range) {
-            const auto shown = std::min<std::size_t>(range.size, 16);
-            return QString::fromStdString(formatHex(bytes.subspan(range.offset, shown))) +
-                   (shown < range.size ? QStringLiteral(" ...") : QString());
-        };
-        for (const auto &conflict : result.conflicts) {
-            auto *item = new QListWidgetItem(
-                tr("%1 (offset %2, %3 byte(s))\nhere: %4\nother: %5")
-                    .arg(QString::fromStdString(
-                             offsetLabel(tab->document().probe(), conflict.range.offset)))
-                    .arg(conflict.range.offset)
-                    .arg(conflict.range.size)
-                    .arg(hex(mine, conflict.range), hex(theirs, conflict.range)),
-                list);
-            item->setFlags(Qt::ItemIsUserCheckable | Qt::ItemIsEnabled | Qt::ItemIsSelectable);
-            item->setCheckState(Qt::Unchecked);
-        }
-        list->setVisible(!result.conflicts.empty());
-        layout->addWidget(list, 1);
-        auto *all = new QHBoxLayout;
-        auto *allMine = new QPushButton(tr("Keep All of This World"), &dialog);
-        allMine->setObjectName(QStringLiteral("mergeAllMine"));
-        auto *allTheirs = new QPushButton(tr("Take All from the Other Copy"), &dialog);
-        allTheirs->setObjectName(QStringLiteral("mergeAllTheirs"));
-        allMine->setVisible(!result.conflicts.empty());
-        allTheirs->setVisible(!result.conflicts.empty());
-        all->addWidget(allMine);
-        all->addWidget(allTheirs);
-        all->addStretch(1);
-        layout->addLayout(all);
-        const auto setAll = [list](Qt::CheckState state) {
-            for (int row = 0; row < list->count(); ++row) {
-                list->item(row)->setCheckState(state);
-            }
-        };
-        connect(allMine, &QPushButton::clicked, &dialog, [setAll] { setAll(Qt::Unchecked); });
-        connect(allTheirs, &QPushButton::clicked, &dialog, [setAll] { setAll(Qt::Checked); });
-        auto *buttons =
-            new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
-        layout->addWidget(buttons);
-        connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
-        connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-        dialog.resize(640, 480);
-        if (dialog.exec() != QDialog::Accepted) {
-            return std::nullopt;
-        }
-        std::vector<bool> choices;
-        for (int row = 0; row < list->count(); ++row) {
-            choices.push_back(list->item(row)->checkState() == Qt::Checked);
-        }
-        return choices;
-    };
-    prompts.stampName = [this](DocumentTab *) -> std::optional<std::pair<QString, bool>> {
-        QDialog dialog(this);
-        dialog.setWindowTitle(tr("Save Selection as Stamp"));
-        auto *form = new QFormLayout(&dialog);
-        auto *name = new QLineEdit(&dialog);
-        name->setObjectName(QStringLiteral("stampNameEdit"));
-        name->setMaxLength(60);
-        form->addRow(tr("Name"), name);
-        auto *objects = new QCheckBox(tr("Include the objects that start in the selection"),
-                                      &dialog);
-        objects->setObjectName(QStringLiteral("stampObjects"));
-        objects->setChecked(true);
-        form->addRow(objects);
-        auto *buttons =
-            new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
-        form->addRow(buttons);
-        connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
-        connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-        if (dialog.exec() != QDialog::Accepted || name->text().trimmed().isEmpty()) {
-            return std::nullopt;
-        }
-        return std::make_pair(name->text().trimmed(), objects->isChecked());
-    };
-    prompts.chooseStamp = [this](DocumentTab *,
-                                 const std::vector<Stamp> &list) -> std::optional<std::size_t> {
-        QDialog dialog(this);
-        dialog.setWindowTitle(tr("Place Stamp"));
-        auto *layout = new QVBoxLayout(&dialog);
-        auto *hint = new QLabel(tr("Choose a stamp. Its outline then follows the pointer on the "
-                                   "map: click where its top-left corner goes, Esc gives up. "
-                                   "Empty cells of a stamp leave what is there."),
-                                &dialog);
-        hint->setWordWrap(true);
-        layout->addWidget(hint);
-        auto *stampList = new QListWidget(&dialog);
-        stampList->setObjectName(QStringLiteral("stampList"));
-        stampList->setAccessibleName(tr("Stored stamps"));
-        stampList->setViewMode(QListView::IconMode);
-        stampList->setIconSize(QSize(stampThumbnailSide, stampThumbnailSide));
-        stampList->setGridSize(QSize(stampThumbnailSide + 56, stampThumbnailSide + 56));
-        stampList->setResizeMode(QListView::Adjust);
-        stampList->setMovement(QListView::Static);
-        stampList->setWordWrap(true);
-        for (const auto &stamp : list) {
-            auto *item = new QListWidgetItem(
-                QIcon(QPixmap::fromImage(stampThumbnail(stamp, stampThumbnailSide))),
-                QString::fromStdString(stamp.name), stampList);
-            item->setToolTip(tr("%1 (%2 x %3 cells, %4 object(s))")
-                                 .arg(QString::fromStdString(stamp.name))
-                                 .arg(stamp.width)
-                                 .arg(stamp.height)
-                                 .arg(stamp.objects.size()));
-            item->setData(Qt::AccessibleTextRole, item->toolTip());
-        }
-        stampList->setCurrentRow(0);
-        layout->addWidget(stampList, 1);
-        auto *buttons =
-            new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
-        layout->addWidget(buttons);
-        connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
-        connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-        connect(stampList, &QListWidget::itemActivated, &dialog, &QDialog::accept);
-        dialog.resize(560, 420);
-        if (dialog.exec() != QDialog::Accepted || stampList->currentRow() < 0) {
-            return std::nullopt;
-        }
-        return static_cast<std::size_t>(stampList->currentRow());
-    };
-    prompts.reviewSaveAll = [this](const QStringList &paths) -> std::optional<bool> {
-        QMessageBox box(QMessageBox::Question, tr("Save All"), tr("Save these modified worlds?"),
-                        QMessageBox::Save | QMessageBox::Cancel, this);
-        box.setInformativeText(paths.join(QLatin1Char('\n')));
-        auto *backup = new QCheckBox(tr("Keep a snapshot of each original before saving"), &box);
-        backup->setChecked(true);
-        box.setCheckBox(backup);
-        if (box.exec() != QMessageBox::Save) {
-            return std::nullopt;
-        }
-        return backup->isChecked();
-    };
-    prompts.confirmBatch = [this](const QString &title, const QStringList &lines) {
-        return QMessageBox::question(this, title, lines.join(QLatin1Char('\n')),
-                                     QMessageBox::Yes | QMessageBox::Cancel) == QMessageBox::Yes;
-    };
-    prompts.exportPack =
-        [this](const std::vector<PackCandidate> &candidates) -> std::optional<PackExportChoice> {
-        QDialog dialog(this);
-        dialog.setWindowTitle(tr("Export Campaign Pack"));
-        auto *layout = new QVBoxLayout(&dialog);
-        auto *name = new QLineEdit(tr("My campaign"), &dialog);
-        name->setObjectName(QStringLiteral("packName"));
-        auto *form = new QFormLayout;
-        form->addRow(tr("Name"), name);
-        layout->addLayout(form);
-        auto *list = new QListWidget(&dialog);
-        list->setObjectName(QStringLiteral("packWorlds"));
-        list->setAccessibleName(tr("Worlds to put into the pack"));
-        for (const auto &candidate : candidates) {
-            auto label = QFileInfo(candidate.path).fileName();
-            if (!candidate.title.isEmpty()) {
-                label += QStringLiteral(" - ") + candidate.title;
-            }
-            if (candidate.gameOwn) {
-                label += QStringLiteral(" - ") + tr("the game's own file");
-            }
-            auto *item = new QListWidgetItem(label, list);
-            item->setFlags(candidate.gameOwn ? Qt::ItemIsUserCheckable
-                                             : Qt::ItemIsUserCheckable | Qt::ItemIsEnabled);
-            item->setCheckState(candidate.gameOwn ? Qt::Unchecked : Qt::Checked);
-        }
-        layout->addWidget(list, 1);
-        auto *own = new QCheckBox(
-            tr("Let me select the game's own worlds too (a pack with them must not be passed "
-               "on: they belong to the game's publisher)"),
-            &dialog);
-        own->setObjectName(QStringLiteral("packGameOwn"));
-        layout->addWidget(own);
-        connect(own, &QCheckBox::toggled, &dialog, [&](bool allowed) {
-            for (int row = 0; row < list->count(); ++row) {
-                if (candidates[static_cast<std::size_t>(row)].gameOwn) {
-                    auto *item = list->item(row);
-                    item->setFlags(allowed ? Qt::ItemIsUserCheckable | Qt::ItemIsEnabled
-                                           : Qt::ItemIsUserCheckable);
-                    if (!allowed) {
-                        item->setCheckState(Qt::Unchecked);
-                    }
-                }
-            }
-        });
-        auto *zip = new QRadioButton(tr("One ZIP file"), &dialog);
-        zip->setObjectName(QStringLiteral("packZip"));
-        auto *folder = new QRadioButton(tr("A folder"), &dialog);
-        zip->setChecked(true);
-        layout->addWidget(zip);
-        layout->addWidget(folder);
-        auto *buttons =
-            new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
-        layout->addWidget(buttons);
-        connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
-        connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-        dialog.resize(560, 460);
-        if (dialog.exec() != QDialog::Accepted) {
-            return std::nullopt;
-        }
-        PackExportChoice choice;
-        choice.name = name->text().trimmed();
-        choice.zip = zip->isChecked();
-        for (int row = 0; row < list->count(); ++row) {
-            if (list->item(row)->checkState() == Qt::Checked) {
-                choice.chosen.push_back(static_cast<std::size_t>(row));
-            }
-        }
-        if (choice.chosen.empty()) {
-            return std::nullopt;
-        }
-        choice.path = choice.zip
-                          ? QFileDialog::getSaveFileName(this, tr("Export Campaign Pack"),
-                                                         choice.name + QStringLiteral(".zip"),
-                                                         tr("ZIP archive (*.zip)"))
-                          : QFileDialog::getSaveFileName(this, tr("New Folder for the Pack"),
-                                                         choice.name);
-        if (choice.path.isEmpty()) {
-            return std::nullopt;
-        }
-        return choice;
-    };
-    prompts.importPackPath = [this] {
-        return QFileDialog::getOpenFileName(this, tr("Import Campaign Pack"), QString(),
-                                            tr("Campaign packs (*.zip eggbert-campaign.json);;"
-                                               "All files (*)"));
-    };
-    prompts.confirmImportPack = [this](const CampaignPack &pack, const QStringList &replaced) {
-        QStringList lines;
-        for (const auto &entry : campaignOrder(pack.campaign)) {
-            lines << QString::fromStdString(entry.fileName) +
-                         (entry.title.empty()
-                              ? QString()
-                              : QStringLiteral(" - ") + QString::fromStdString(entry.title));
-        }
-        auto text = tr("\"%1\" holds %n world(s):", nullptr,
-                       static_cast<int>(pack.campaign.entries.size()))
-                        .arg(QString::fromStdString(pack.campaign.name)) +
-                    QLatin1Char('\n') + lines.join(QLatin1Char('\n'));
-        if (!replaced.isEmpty()) {
-            text += QStringLiteral("\n\n") +
-                    tr("These files exist and are replaced (each is kept and can be rolled "
-                       "back):") +
-                    QLatin1Char('\n') + replaced.join(QLatin1Char('\n'));
-        }
-        QMessageBox box(QMessageBox::Question, tr("Import Campaign Pack"),
-                        tr("Put these worlds into the installation?"),
-                        QMessageBox::Yes | QMessageBox::Cancel, this);
-        box.setDetailedText(text);
-        box.setInformativeText(tr("%n world(s), %1 replaced.", nullptr,
-                                  static_cast<int>(pack.campaign.entries.size()))
-                                   .arg(replaced.size()));
-        return box.exec() == QMessageBox::Yes;
-    };
-    prompts.campaignBuilder =
-        [this](const CampaignPlan &plan,
-               const QStringList &findings) -> std::optional<CampaignRequest> {
-        CampaignDialog dialog(plan, findings, this);
-        if (dialog.exec() != QDialog::Accepted) {
-            return std::nullopt;
-        }
-        return dialog.request();
-    };
-    prompts.deployPortNumber = [this](DocumentTab *, int suggested,
-                                      const QString &worldsDirectory) -> std::optional<int> {
-        bool accepted = false;
-        const auto number = QInputDialog::getInt(
-            this, tr("Deploy Current World"),
-            tr("The world of the current tab, as it is now, is put into\n%1\nas world "
-               "number (a file there with that number is replaced; its present content is "
-               "kept and Roll Back Last Deploy puts it back):")
-                .arg(worldsDirectory),
-            suggested, 0, 999, 1, &accepted);
-        return accepted ? std::optional(number) : std::nullopt;
-    };
-    prompts.deploySlot = [this](DocumentTab *, WorldSlot suggested,
-                                const QString &dataDirectory) -> std::optional<WorldSlot> {
-        QDialog dialog(this);
-        dialog.setWindowTitle(tr("Deploy Current World"));
-        auto *layout = new QVBoxLayout(&dialog);
-        layout->addWidget(new QLabel(
-            tr("The world of the current tab, as it is now, is put into\n%1").arg(dataDirectory),
-            &dialog));
-        auto *user = new QRadioButton(tr("As a world you designed"), &dialog);
-        user->setObjectName(QStringLiteral("deployUser"));
-        auto *official = new QRadioButton(tr("In place of one of the game's own worlds"), &dialog);
-        official->setObjectName(QStringLiteral("deployOfficial"));
-        (suggested.user ? user : official)->setChecked(true);
-        auto *form = new QFormLayout;
-        auto *gamer = new QSpinBox(&dialog);
-        gamer->setObjectName(QStringLiteral("deployGamer"));
-        gamer->setRange(1, gamerCount);
-        gamer->setValue(suggested.gamer);
-        auto *number = new QSpinBox(&dialog);
-        number->setObjectName(QStringLiteral("deployNumber"));
-        form->addRow(tr("Player"), gamer);
-        form->addRow(tr("World number"), number);
-        layout->addWidget(user);
-        layout->addWidget(official);
-        layout->addLayout(form);
-        auto *outcome = new QLabel(&dialog);
-        outcome->setObjectName(QStringLiteral("deployOutcome"));
-        outcome->setWordWrap(true);
-        layout->addWidget(outcome);
-        auto *buttons =
-            new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
-        layout->addWidget(buttons);
-        connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
-        connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-        const auto slot = [&] {
-            return WorldSlot{user->isChecked(), gamer->value(), number->value()};
-        };
-        const auto refresh = [&] {
-            gamer->setEnabled(user->isChecked());
-            number->setRange(1, user->isChecked() ? userWorldCount : 999);
-            const auto name = QString::fromStdString(worldSlotFileName(slot()));
-            bool exists = false;
-            for (const auto &entry : QDir(dataDirectory).entryList(QDir::Files)) {
-                exists = exists || entry.compare(name, Qt::CaseInsensitive) == 0;
-            }
-            auto text = exists ? tr("%1 exists and is replaced. Its present content is kept and "
-                                    "Roll Back Last Deploy puts it back.")
-                                     .arg(name)
-                               : tr("%1 is created.").arg(name);
-            if (!user->isChecked()) {
-                text += QLatin1Char('\n') +
-                        tr("This is one of the game's own world numbers: the game will play "
-                           "your world in its place.");
-            }
-            outcome->setText(text);
-        };
-        connect(user, &QRadioButton::toggled, &dialog, refresh);
-        connect(gamer, &QSpinBox::valueChanged, &dialog, refresh);
-        connect(number, &QSpinBox::valueChanged, &dialog, refresh);
-        number->setRange(1, 999);
-        number->setValue(suggested.number);
-        refresh();
-        if (dialog.exec() != QDialog::Accepted) {
-            return std::nullopt;
-        }
-        return slot();
-    };
-    prompts.confirmRollBack = [this](const DeployRecord &record) {
-        return QMessageBox::question(
-                   this, tr("Roll Back Last Deploy"),
-                   record.hadPrevious
-                       ? tr("Put back what %1 held before the deploy of %2?")
-                             .arg(record.targetPath,
-                                  QLocale().toString(record.time.toLocalTime(),
-                                                     QLocale::ShortFormat))
-                       : tr("Remove %1, which the deploy of %2 created?")
-                             .arg(record.targetPath,
-                                  QLocale().toString(record.time.toLocalTime(),
-                                                     QLocale::ShortFormat))) ==
-               QMessageBox::Yes;
-    };
-    prompts.playtestCommand = [this](GameProfile,
-                                     const QString &current) -> std::optional<QString> {
-        bool accepted = false;
-        const auto text = QInputDialog::getText(
-            this, tr("Playtest Command"),
-            tr("The command that starts this game on your computer (for example the game's "
-               "program, or wine followed by it).\nIt is started in the game directory. The "
-               "games have no option to open a particular world, so you still choose it in "
-               "the game."),
-            QLineEdit::Normal, current, &accepted);
-        if (!accepted) {
-            return std::nullopt;
-        }
-        return text.trimmed();
-    };
-    prompts.startProcess = [](const QString &program, const QStringList &arguments,
-                              const QString &workingDirectory) {
-        return QProcess::startDetached(program, arguments, workingDirectory);
-    };
-    prompts.convertGame = [this](DocumentTab *tab, GameProfile target,
-                                 const std::vector<GameConversionNote> &notes)
-        -> std::optional<UnknownPolicy> {
-        QDialog dialog(this);
-        dialog.setWindowTitle(tr("Convert for Other Game"));
-        auto *layout = new QVBoxLayout(&dialog);
-        const auto *info = profileInfo(target);
-        layout->addWidget(new QLabel(
-            tr("A copy of %1 is written for %2; this file is not changed.")
-                .arg(QFileInfo(tab->file().path()).fileName(),
-                     QString::fromUtf8(info->name.data(),
-                                       static_cast<qsizetype>(info->name.size()))),
-            &dialog));
-        const auto unknown = std::ranges::count_if(notes, [](const GameConversionNote &note) {
-            return note.kind == CarryKind::unknownToTarget;
-        });
-        auto *list = new QListWidget(&dialog);
-        list->setObjectName(QStringLiteral("convertGameNotes"));
-        list->setAccessibleName(tr("What the other game does not know or shows differently"));
-        list->setWordWrap(true);
-        for (const auto &note : notes) {
-            auto *item = new QListWidgetItem(conversionNoteLine(note), list);
-            item->setToolTip(QString::fromStdString(note.provenance));
-        }
-        if (notes.empty()) {
-            new QListWidgetItem(tr("Both games know everything this world stores."), list);
-        }
-        layout->addWidget(list, 1);
-        auto *keep = new QRadioButton(
-            tr("Keep the values the other game does not know (it ignores them)"), &dialog);
-        keep->setObjectName(QStringLiteral("convertGameKeep"));
-        auto *remove = new QRadioButton(
-            tr("Remove them: empty those cells, free those object slots, backdrop 2"), &dialog);
-        remove->setObjectName(QStringLiteral("convertGameRemove"));
-        keep->setChecked(true);
-        keep->setVisible(unknown != 0);
-        remove->setVisible(unknown != 0);
-        layout->addWidget(keep);
-        layout->addWidget(remove);
-        auto *buttons =
-            new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
-        layout->addWidget(buttons);
-        connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
-        connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-        dialog.resize(680, 380);
-        if (dialog.exec() != QDialog::Accepted) {
-            return std::nullopt;
-        }
-        return remove->isChecked() ? UnknownPolicy::remove : UnknownPolicy::keep;
-    };
-    prompts.newWorldGame = [this](GameProfile suggested) -> std::optional<GameProfile> {
-        const QStringList games{QString::fromUtf8(speedyBlupi1Info.name.data(),
-                                                  static_cast<qsizetype>(speedyBlupi1Info.name.size())),
-                                QString::fromUtf8(speedyBlupi2Info.name.data(),
-                                                  static_cast<qsizetype>(speedyBlupi2Info.name.size())),
-                                QString::fromUtf8(mobileEggbertInfo.name.data(),
-                                                  static_cast<qsizetype>(mobileEggbertInfo.name.size()))};
-        bool accepted = false;
-        const auto chosen = QInputDialog::getItem(
-            this, tr("New World"),
-            tr("The new world starts as the game's own editor starts one:\n"
-               "a small platform, one treasure and the goal.\n"
-               "A Mobile Eggbert world is written as a text file.\n\nGame:"),
-            games,
-            suggested == GameProfile::speedyBlupi1 ? 0
-                                                   : suggested == GameProfile::mobileEggbert ? 2 : 1,
-            false, &accepted);
-        if (!accepted) {
-            return std::nullopt;
-        }
-        return chosen == games[0]   ? GameProfile::speedyBlupi1
-               : chosen == games[2] ? GameProfile::mobileEggbert
-                                    : GameProfile::speedyBlupi2;
-    };
-    prompts.convertRevision =
-        [this](DocumentTab *tab) -> std::optional<std::pair<FormatRevision, bool>> {
-        QDialog dialog(this);
-        dialog.setWindowTitle(tr("Convert Revision"));
-        auto *layout = new QVBoxLayout(&dialog);
-        layout->addWidget(new QLabel(
-            tr("A copy of %1 is written in another revision; this file is not changed.")
-                .arg(QFileInfo(tab->file().path()).fileName()),
-            &dialog));
-        auto *target = new QComboBox(&dialog);
-        target->setAccessibleName(tr("Revision to convert to"));
-        const auto *own = tab->document().probe().descriptor;
-        for (const auto &revision : knownRevisions) {
-            if (own == nullptr || revision.revision != own->revision) {
-                target->addItem(tr("Revision %1.%2").arg(revision.major).arg(revision.minor),
-                                static_cast<int>(revision.revision));
-            }
-        }
-        layout->addWidget(target);
-        auto *outcome = new QLabel(&dialog);
-        outcome->setWordWrap(true);
-        layout->addWidget(outcome);
-        auto *allowLoss = new QCheckBox(tr("Convert anyway and lose what the target cannot store"),
-                                        &dialog);
-        layout->addWidget(allowLoss);
-        auto *buttons =
-            new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
-        layout->addWidget(buttons);
-        connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
-        connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-        const auto refresh = [&] {
-            const auto revision = static_cast<FormatRevision>(target->currentData().toInt());
-            const auto result = convertRevision(tab->document().currentBytes(), revision,
-                                                allowLoss->isChecked());
-            QStringList lines;
-            bool possible = result.has_value();
-            if (result) {
-                for (const auto &note : result->notes) {
-                    lines << conversionNoteText(note);
-                }
-                if (lines.isEmpty()) {
-                    lines << tr("Nothing is added or dropped.");
-                }
-            } else {
-                lines << conversionFailureText(result.error());
-            }
-            const bool lossQuestion =
-                !result && result.error().error == ConversionError::wouldLoseData;
-            allowLoss->setEnabled(lossQuestion || allowLoss->isChecked());
-            outcome->setText(lines.join(QLatin1Char('\n')));
-            buttons->button(QDialogButtonBox::Ok)->setEnabled(possible);
-        };
-        connect(target, &QComboBox::currentIndexChanged, &dialog, [&] {
-            allowLoss->setChecked(false);
-            refresh();
-        });
-        connect(allowLoss, &QCheckBox::toggled, &dialog, refresh);
-        refresh();
-        dialog.resize(520, 260);
-        if (dialog.exec() != QDialog::Accepted) {
-            return std::nullopt;
-        }
-        return std::make_pair(static_cast<FormatRevision>(target->currentData().toInt()),
-                              allowLoss->isChecked());
-    };
-    prompts.snapshotName = [this](DocumentTab *) -> std::optional<QString> {
-        bool accepted = false;
-        const auto name = QInputDialog::getText(this, tr("Take Snapshot"),
-                                                tr("Name of this snapshot:"), QLineEdit::Normal,
-                                                QString(), &accepted);
-        return accepted ? std::optional<QString>(name) : std::nullopt;
-    };
-    prompts.chooseSnapshot =
-        [this](DocumentTab *tab, const std::vector<RecoveryEntry> &entries)
-        -> std::optional<std::pair<RecoveryEntry, SnapshotAction>> {
-        QDialog dialog(this);
-        dialog.setWindowTitle(tr("Snapshots of %1").arg(QFileInfo(tab->file().path()).fileName()));
-        auto *layout = new QVBoxLayout(&dialog);
-        auto *list = new QListWidget(&dialog);
-        list->setAccessibleName(tr("Snapshots of this world"));
-        for (const auto &entry : entries) {
-            list->addItem(tr("%1 - %2")
-                              .arg(QLocale().toString(entry.saved, QLocale::ShortFormat),
-                                   entry.name.isEmpty() ? tr("(unnamed)") : entry.name));
-        }
-        list->setCurrentRow(entries.empty() ? -1 : 0);
-        layout->addWidget(list);
-        auto *buttons = new QDialogButtonBox(&dialog);
-        auto *restore = buttons->addButton(tr("Restore"), QDialogButtonBox::AcceptRole);
-        auto *remove = buttons->addButton(tr("Delete"), QDialogButtonBox::DestructiveRole);
-        buttons->addButton(QDialogButtonBox::Close);
-        layout->addWidget(buttons);
-        std::optional<SnapshotAction> chosen;
-        connect(restore, &QPushButton::clicked, &dialog, [&] {
-            chosen = SnapshotAction::restore;
-            dialog.accept();
-        });
-        connect(remove, &QPushButton::clicked, &dialog, [&] {
-            chosen = SnapshotAction::remove;
-            dialog.accept();
-        });
-        connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-        dialog.resize(460, 320);
-        if (dialog.exec() != QDialog::Accepted || !chosen || list->currentRow() < 0) {
-            return std::nullopt;
-        }
-        return std::make_pair(entries[static_cast<std::size_t>(list->currentRow())], *chosen);
-    };
-    prompts.confirmRevert = [this](DocumentTab *tab) {
-        return QMessageBox::question(
-                   this, tr("Revert"),
-                   tr("Discard all unsaved changes to %1 and reload it from disk?")
-                       .arg(QFileInfo(tab->file().path()).fileName())) == QMessageBox::Yes;
-    };
-    prompts.error = [this](const QString &title, const QString &text) {
-        QMessageBox::warning(this, title, text);
-    };
-    prompts.confirmBroadEdit = [this](DocumentTab *, const BroadEditPreview &preview) {
-        QMessageBox box(QMessageBox::Question, preview.label,
-                        tr("%1 will change %n cell(s).", nullptr,
-                           static_cast<int>(preview.cellsChanged))
-                            .arg(preview.label),
-                        QMessageBox::Apply | QMessageBox::Cancel, this);
-        box.setInformativeText(
-            tr("%1 byte(s) in %2 range(s) between offsets %3 and %4 will be rewritten. "
-               "Nothing else in the file changes, and the edit is one undo step.")
-                .arg(preview.bytesChanged)
-                .arg(preview.byteRanges)
-                .arg(preview.firstOffset)
-                .arg(preview.lastOffset));
-        box.setDefaultButton(QMessageBox::Apply);
-        return box.exec() == QMessageBox::Apply;
-    };
-    prompts.replaceValues = [this](DocumentTab *tab) -> std::optional<std::pair<int, int>> {
-        QDialog dialog(this);
-        dialog.setWindowTitle(tr("Replace Value"));
-        auto *form = new QFormLayout(&dialog);
-        auto *from = new QSpinBox(&dialog);
-        auto *to = new QSpinBox(&dialog);
-        from->setRange(-32768, 32767);
-        to->setRange(-32768, 32767);
-        const auto cursor = tab->canvas()->cursorCell();
-        if (const auto layer = tab->document().view().layer(tab->activeLayer())) {
-            from->setValue(*layer->cell(cursor.x, cursor.y));
-        }
-        to->setValue(tab->tileId());
-        form->addRow(tr("Replace stored value"), from);
-        form->addRow(tr("With"), to);
-        form->addRow(new QLabel(tab->selection().empty()
-                                    ? tr("In the whole %1 layer").arg(layerDisplayName(tab->activeLayer()))
-                                    : tr("Inside the selection, %1 layer").arg(layerDisplayName(tab->activeLayer())),
-                                &dialog));
-        auto *buttons =
-            new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
-        connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
-        connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-        form->addRow(buttons);
-        if (dialog.exec() != QDialog::Accepted) {
-            return std::nullopt;
-        }
-        return std::pair{from->value(), to->value()};
-    };
-    prompts.editMetadata = [this](DocumentTab *tab, int page) -> std::optional<Metadata> {
-        MetadataDialog dialog(tab->document().view(), tab->profile(), this);
-        dialog.setPage(static_cast<MetadataDialog::Page>(page));
-        dialog.setExperimental(experimental_);
-        dialog.setTextWorld(tab->file().isTextWorld());
-        dialog.setGame(artworkFor(tab->profile()), gameDirectoryFor(tab->profile()));
-        dialog.setMusicControls([this](int number) { return playMusic(number); },
-                                [this] { music_->stop(); },
-                                [this] { return music_->statusText(); });
-        if (dialog.exec() != QDialog::Accepted) {
-            return std::nullopt;
-        }
-        return dialog.metadata();
-    };
-    prompts.exportPng =
-        [this](DocumentTab *tab) -> std::optional<std::pair<PngExportOptions, QString>> {
-        PngExportDialog dialog(tab->canvas()->renderOptions(), artworkFor(tab->profile()), this);
-        dialog.setSelectionBounds(tab->selection().bounds());
-        if (dialog.exec() != QDialog::Accepted) {
-            return std::nullopt;
-        }
-        const QFileInfo source(tab->file().path());
-        const auto path = QFileDialog::getSaveFileName(
-            this, tr("Export World PNG"),
-            source.dir().filePath(source.completeBaseName() + QStringLiteral(".png")),
-            tr("PNG images (*.png)"));
-        if (path.isEmpty()) {
-            return std::nullopt;
-        }
-        return std::pair{dialog.options(), path};
-    };
-    prompts.chooseArtworkDirectory =
-        [this](GameProfile suggested) -> std::optional<std::pair<QString, GameProfile>> {
-        const auto chosen = QFileDialog::getExistingDirectory(this, tr("Open Game Installation"));
-        const auto directory = InstallationSession::gameRoot(chosen);
-        if (directory.isEmpty()) {
-            return std::nullopt;
-        }
-        const auto detection = detectGameProfile(directory);
-        QDialog dialog(this);
-        dialog.setWindowTitle(tr("Game Artwork Directory"));
-        auto *form = new QFormLayout(&dialog);
-        auto *evidence = new QLabel(detection.evidence.join(QLatin1Char('\n')), &dialog);
-        evidence->setWordWrap(true);
-        form->addRow(new QLabel(directory, &dialog));
-        form->addRow(evidence);
-        auto *game = new QComboBox(&dialog);
-        game->addItem(profileDisplayName(GameProfile::speedyBlupi1),
-                      static_cast<int>(GameProfile::speedyBlupi1));
-        game->addItem(profileDisplayName(GameProfile::speedyBlupi2),
-                      static_cast<int>(GameProfile::speedyBlupi2));
-        game->addItem(profileDisplayName(GameProfile::mobileEggbert),
-                      static_cast<int>(GameProfile::mobileEggbert));
-        const auto preselected =
-            detection.profile != GameProfile::unknown ? detection.profile : suggested;
-        game->setCurrentIndex(std::max(0, game->findData(static_cast<int>(preselected))));
-        form->addRow(tr("This directory belongs to"), game);
-        auto *buttons =
-            new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
-        connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
-        connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-        form->addRow(buttons);
-        if (dialog.exec() != QDialog::Accepted) {
-            return std::nullopt;
-        }
-        return std::pair{directory, static_cast<GameProfile>(game->currentData().toInt())};
-    };
-    prompts.confirmFix = [this](DocumentTab *, const QString &description) {
-        QMessageBox box(QMessageBox::Question, tr("Proposed Fix"),
-                        tr("Apply this change? It is one undo step and nothing else is touched."),
-                        QMessageBox::Apply | QMessageBox::Cancel, this);
-        box.setInformativeText(description);
-        box.setDefaultButton(QMessageBox::Cancel);
-        return box.exec() == QMessageBox::Apply;
-    };
-    prompts.showDocument = [this](const QString &title, const QString &text, bool markdown) {
-        QDialog dialog(this);
-        dialog.setWindowTitle(title);
-        auto *layout = new QVBoxLayout(&dialog);
-        auto *view = new QTextBrowser(&dialog);
-        view->setOpenExternalLinks(true);
-        if (markdown) {
-            view->setMarkdown(text);
-        } else {
-            view->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
-            view->setPlainText(text);
-        }
-        layout->addWidget(view);
-        auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, &dialog);
-        connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-        layout->addWidget(buttons);
-        dialog.resize(860, 640);
-        dialog.exec();
-    };
-    prompts.saveTextPath = [this](const QString &suggestedName) {
-        return QFileDialog::getSaveFileName(this, tr("Save Text File"), suggestedName,
-                                            tr("Text files (*.txt);;All files (*)"));
-    };
-    prompts.editPreferences = [this] {
-        QDialog dialog(this);
-        dialog.setWindowTitle(tr("Preferences"));
-        auto *form = new QFormLayout(&dialog);
-        QSettings settings;
-        auto *theme = new QComboBox(&dialog);
-        theme->addItem(tr("Follow the system"), QStringLiteral("system"));
-        theme->addItem(tr("Light"), QStringLiteral("light"));
-        theme->addItem(tr("Dark"), QStringLiteral("dark"));
-        theme->setCurrentIndex(theme->findData(
-            settings.value(QStringLiteral("appearance/theme"), QStringLiteral("system"))));
-        form->addRow(tr("Theme"), theme);
-        auto *language = new QComboBox(&dialog);
-        language->setObjectName(QStringLiteral("languageCombo"));
-        language->addItem(tr("Follow the system"), QStringLiteral("system"));
-        language->addItem(QStringLiteral("English"), QStringLiteral("en"));
-        language->addItem(QStringLiteral("Čeština"), QStringLiteral("cs"));
-        language->setCurrentIndex(std::max(
-            0, language->findData(settings.value(QStringLiteral("appearance/language"),
-                                                 QStringLiteral("system")))));
-        language->setToolTip(tr("Takes effect the next time the editor starts. Texts that are "
-                                "not translated yet stay English."));
-        form->addRow(tr("Language"), language);
-        auto *grid = new QCheckBox(tr("Show the grid in newly opened worlds"), &dialog);
-        grid->setChecked(settings.value(QStringLiteral("view/grid"), false).toBool());
-        form->addRow(grid);
-        auto *labels = new QCheckBox(tr("Show value labels in newly opened worlds"), &dialog);
-        labels->setChecked(settings.value(QStringLiteral("view/labels"), true).toBool());
-        form->addRow(labels);
-        auto *width = new QComboBox(&dialog);
-        for (const int bytes : {8, 16, 24, 32}) {
-            width->addItem(tr("%1 bytes per row").arg(bytes), bytes);
-        }
-        width->setCurrentIndex(
-            width->findData(settings.value(QStringLiteral("inspector/bytesPerRow"), 16)));
-        form->addRow(tr("Binary Inspector"), width);
-        auto *experimental = new QCheckBox(
-            tr("Experimental editing: Edit > Edit Bytes, and any music or region number"),
-            &dialog);
-        experimental->setObjectName(QStringLiteral("experimentalCheck"));
-        experimental->setToolTip(
-            tr("Lets you write values the editor has no evidence for. Every such edit is one "
-               "undo step; preserved ranges ask again; the revision field and the file length "
-               "never change."));
-        experimental->setChecked(
-            settings.value(QStringLiteral("experimental/enabled"), false).toBool());
-        form->addRow(experimental);
-        auto *buttons =
-            new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
-        connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
-        connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-        form->addRow(buttons);
-        if (dialog.exec() != QDialog::Accepted) {
-            return false;
-        }
-        settings.setValue(QStringLiteral("appearance/theme"), theme->currentData());
-        settings.setValue(QStringLiteral("appearance/language"), language->currentData());
-        settings.setValue(QStringLiteral("view/grid"), grid->isChecked());
-        settings.setValue(QStringLiteral("view/labels"), labels->isChecked());
-        settings.setValue(QStringLiteral("inspector/bytesPerRow"), width->currentData());
-        settings.setValue(QStringLiteral("experimental/enabled"), experimental->isChecked());
-        return true;
-    };
-    prompts.showReport = [this](const QString &title, const QString &text) {
-        QDialog dialog(this);
-        dialog.setWindowTitle(title);
-        auto *layout = new QVBoxLayout(&dialog);
-        auto *view = new QPlainTextEdit(text, &dialog);
-        view->setReadOnly(true);
-        view->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
-        layout->addWidget(view);
-        auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, &dialog);
-        connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-        layout->addWidget(buttons);
-        dialog.resize(760, 520);
-        dialog.exec();
-    };
-    prompts.findQuery = [this](DocumentTab *tab) -> std::optional<FindQuery> {
-        QDialog dialog(this);
-        dialog.setWindowTitle(tr("Find"));
-        auto *form = new QFormLayout(&dialog);
-        auto *kind = new QComboBox(&dialog);
-        kind->addItem(tr("Cell coordinate (x, y)"), static_cast<int>(FindQuery::Kind::coordinate));
-        kind->addItem(tr("Stored tile value in the active layer"),
-                      static_cast<int>(FindQuery::Kind::tileValue));
-        kind->addItem(tr("Stored object type"), static_cast<int>(FindQuery::Kind::objectType));
-        kind->addItem(tr("Object slot"), static_cast<int>(FindQuery::Kind::objectSlot));
-        auto *first = new QSpinBox(&dialog);
-        auto *second = new QSpinBox(&dialog);
-        first->setRange(-32768, 32767);
-        second->setRange(0, 99);
-        first->setValue(static_cast<int>(tab->canvas()->cursorCell().x));
-        second->setValue(static_cast<int>(tab->canvas()->cursorCell().y));
-        form->addRow(tr("Find"), kind);
-        form->addRow(tr("Value / x"), first);
-        form->addRow(tr("y (coordinates only)"), second);
-        connect(kind, &QComboBox::currentIndexChanged, &dialog,
-                [second](int index) { second->setEnabled(index == 0); });
-        auto *buttons =
-            new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
-        connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
-        connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-        form->addRow(buttons);
-        if (dialog.exec() != QDialog::Accepted) {
-            return std::nullopt;
-        }
-        return FindQuery{static_cast<FindQuery::Kind>(kind->currentData().toInt()),
-                         first->value(), second->value()};
-    };
+void MainWindow::setKeys(ui::Action *action, const std::string &keys) {
+    std::vector<ui::Shortcut> shortcuts;
+    for (const auto &each : text::split(keys, ' ', true)) {
+        shortcuts.push_back(ui::shortcut(each));
+    }
+    action->setShortcuts(std::move(shortcuts));
+}
+
+ui::Action *MainWindow::addAction(ui::Menu *menu, const std::string &objectName,
+                                  const std::string &text, const std::string &keys) {
+    auto *result = makeAction(objectName, text, keys);
+    menu->addAction(result);
+    ui::addShortcuts(*stage_->getScene(), result, false);
+    return result;
 }
 
 void MainWindow::createActions() {
     // Top-level menus in their fixed order.
-    auto *fileMenu = menuBar()->addMenu(tr("&File"));
-    auto *editMenu = menuBar()->addMenu(tr("&Edit"));
-    auto *viewMenu = menuBar()->addMenu(tr("&View"));
-    auto *worldMenu = menuBar()->addMenu(tr("&World"));
-    auto *layerMenu = menuBar()->addMenu(tr("&Layer"));
-    auto *objectMenu = menuBar()->addMenu(tr("&Object"));
-    auto *helpMenu = menuBar()->addMenu(tr("&Help"));
-    connect(addAction(fileMenu, QStringLiteral("fileNew"), tr("&New World..."),
-                      QKeySequence::New),
-            &QAction::triggered, this, [this] { createWorld(); });
-    auto *open = addAction(fileMenu, QStringLiteral("fileOpen"), tr("&Open World..."),
-                           QKeySequence::Open);
-    connect(open, &QAction::triggered, this, [this] {
+    auto *fileMenu = menuBar_->addMenu(tr("&File"));
+    auto *editMenu = menuBar_->addMenu(tr("&Edit"));
+    auto *viewMenu = menuBar_->addMenu(tr("&View"));
+    auto *worldMenu = menuBar_->addMenu(tr("&World"));
+    auto *layerMenu = menuBar_->addMenu(tr("&Layer"));
+    auto *objectMenu = menuBar_->addMenu(tr("&Object"));
+    auto *helpMenu = menuBar_->addMenu(tr("&Help"));
+    addAction(fileMenu, "fileNew", tr("&New World..."),
+                      "Ctrl+N")->triggered.connect([this] { createWorld(); });
+    auto *open = addAction(fileMenu, "fileOpen", tr("&Open World..."),
+                           "Ctrl+O");
+    open->triggered.connect([this] {
         for (const auto &path : prompts.openPaths()) {
             openPath(path);
         }
     });
-    connect(addAction(fileMenu, QStringLiteral("fileOpenInstallation"), tr("Open Game Installation...")),
-            &QAction::triggered, this, [this] { chooseInstallation(false); });
+    addAction(fileMenu, "fileOpenInstallation", tr("Open Game Installation..."))->triggered.connect([this] { chooseInstallation(false); });
     recentMenu_ = fileMenu->addMenu(tr("Open &Recent"));
     fileMenu->addSeparator();
-    connect(addAction(fileMenu, QStringLiteral("fileSave"), tr("&Save"), QKeySequence::Save),
-            &QAction::triggered, this, [this] { saveTab(currentTab()); });
-    connect(addAction(fileMenu, QStringLiteral("fileSaveAs"), tr("Save &As..."),
-                      QKeySequence::SaveAs),
-            &QAction::triggered, this, [this] { saveTabAs(currentTab()); });
-    connect(addAction(fileMenu, QStringLiteral("fileSaveAll"), tr("Save A&ll"),
-                      QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_S)),
-            &QAction::triggered, this, [this] { saveAll(); });
-    connect(addAction(fileMenu, QStringLiteral("fileRevert"), tr("Re&vert")),
-            &QAction::triggered, this, [this] { revertTab(currentTab()); });
-    connect(addAction(fileMenu, QStringLiteral("fileConvertRevision"),
-                      tr("Convert Re&vision...")),
-            &QAction::triggered, this, [this] { convertRevisionOf(currentTab()); });
-    connect(addAction(fileMenu, QStringLiteral("fileMerge"), tr("&Merge Changes...")),
-            &QAction::triggered, this, [this] { mergeInto(currentTab()); });
-    connect(addAction(fileMenu, QStringLiteral("fileConvertGame"),
-                      tr("Convert for Other &Game...")),
-            &QAction::triggered, this, [this] { convertGameOf(currentTab()); });
-    connect(addAction(fileMenu, QStringLiteral("fileDeploy"), tr("&Deploy to Installation...")),
-            &QAction::triggered, this, [this] { deployWorld(currentTab()); });
-    connect(addAction(fileMenu, QStringLiteral("fileRollBack"), tr("Roll &Back Last Deploy")),
-            &QAction::triggered, this, [this] { rollBackLastDeploy(); });
-    connect(addAction(fileMenu, QStringLiteral("filePlaytest"), tr("Pla&ytest"),
-                      QKeySequence(Qt::Key_F5)),
-            &QAction::triggered, this, [this] { playtest(); });
+    addAction(fileMenu, "fileSave", tr("&Save"), "Ctrl+S")->triggered.connect([this] { saveTab(currentTab()); });
+    addAction(fileMenu, "fileSaveAs", tr("Save &As..."),
+                      "Ctrl+Shift+S")->triggered.connect([this] { saveTabAs(currentTab()); });
+    addAction(fileMenu, "fileSaveAll", tr("Save A&ll"),
+                      "Ctrl+Alt+S")->triggered.connect([this] { saveAll(); });
+    addAction(fileMenu, "fileRevert", tr("Re&vert"))->triggered.connect([this] { revertTab(currentTab()); });
+    addAction(fileMenu, "fileConvertRevision",
+                      tr("Convert Re&vision..."))->triggered.connect([this] { convertRevisionOf(currentTab()); });
+    addAction(fileMenu, "fileMerge", tr("&Merge Changes..."))->triggered.connect([this] { mergeInto(currentTab()); });
+    addAction(fileMenu, "fileConvertGame",
+                      tr("Convert for Other &Game..."))->triggered.connect([this] { convertGameOf(currentTab()); });
+    addAction(fileMenu, "fileDeploy", tr("&Deploy to Installation..."))->triggered.connect([this] { deployWorld(currentTab()); });
+    addAction(fileMenu, "fileRollBack", tr("Roll &Back Last Deploy"))->triggered.connect([this] { rollBackLastDeploy(); });
+    addAction(fileMenu, "filePlaytest", tr("Pla&ytest"),
+                      "F5")->triggered.connect([this] { playtest(); });
     const auto exportSvg = [this](bool schematic) {
         auto *tab = currentTab();
         if (tab == nullptr) {
@@ -1450,34 +374,28 @@ void MainWindow::createActions() {
             }
         }
         const auto path = prompts.saveTextPath(
-            QFileInfo(tab->file().path()).completeBaseName() + QStringLiteral(".svg"));
-        if (path.isEmpty()) {
+            files::baseName(tab->file().path()) + ".svg");
+        if (path.empty()) {
             return;
         }
         if (!destinationAvailable(path)) {
             return;
         }
         const auto svg = renderWorldSvg(tab->document().view(), options);
-        if (svg.isEmpty()) {
+        if (svg.empty()) {
             prompts.error(tr("Export World SVG"), tr("Could not render this world."));
             return;
         }
-        QSaveFile file(path);
-        file.setDirectWriteFallback(false);
-        if (!file.open(QIODevice::WriteOnly) || file.write(svg) != svg.size() ||
-            !file.commit()) {
+        if (!files::write(path, svg)) {
             prompts.error(tr("Export World SVG"), tr("%1 could not be written.").arg(path));
             return;
         }
         statusBar()->showMessage(tr("SVG written to %1").arg(path), 8000);
     };
-    connect(addAction(fileMenu, QStringLiteral("fileExportSvg"), tr("Export World S&VG...")),
-            &QAction::triggered, this, [exportSvg] { exportSvg(false); });
-    connect(addAction(fileMenu, QStringLiteral("fileExportSchematicSvg"),
-                      tr("Export World SVG (Schematic)...")),
-            &QAction::triggered, this, [exportSvg] { exportSvg(true); });
-    connect(addAction(fileMenu, QStringLiteral("fileRecordScenario"), tr("Record Sce&nario...")),
-            &QAction::triggered, this, [this] {
+    addAction(fileMenu, "fileExportSvg", tr("Export World S&VG..."))->triggered.connect([exportSvg] { exportSvg(false); });
+    addAction(fileMenu, "fileExportSchematicSvg",
+                      tr("Export World SVG (Schematic)..."))->triggered.connect([exportSvg] { exportSvg(true); });
+    addAction(fileMenu, "fileRecordScenario", tr("Record Sce&nario..."))->triggered.connect([this] {
                 auto *tab = currentTab();
                 if (tab == nullptr) {
                     return;
@@ -1485,42 +403,35 @@ void MainWindow::createActions() {
                 const auto text =
                     recordScenario(worldFacts(tab->document().view(), tab->profile()));
                 const auto path = prompts.saveTextPath(
-                    QFileInfo(tab->file().path()).completeBaseName() +
-                    QStringLiteral("-scenario.txt"));
-                if (path.isEmpty()) {
+                    files::baseName(tab->file().path()) +
+                    "-scenario.txt");
+                if (path.empty()) {
                     return;
                 }
-                QSaveFile file(path);
-                file.setDirectWriteFallback(false);
-                const auto size = static_cast<qint64>(text.size());
-                if (!file.open(QIODevice::WriteOnly) || file.write(text.data(), size) != size ||
-                    !file.commit()) {
+                if (!files::write(path, text)) {
                     prompts.error(tr("Record Scenario"), tr("%1 could not be written.").arg(path));
                     return;
                 }
                 statusBar()->showMessage(tr("Scenario written to %1").arg(path), 8000);
             });
-    connect(addAction(fileMenu, QStringLiteral("fileCheckScenario"),
-                      tr("Chec&k Against Scenario...")),
-            &QAction::triggered, this, [this] {
+    addAction(fileMenu, "fileCheckScenario",
+                      tr("Chec&k Against Scenario..."))->triggered.connect([this] {
                 auto *tab = currentTab();
                 if (tab == nullptr) {
                     return;
                 }
                 const auto path = prompts.scenarioPath();
-                if (path.isEmpty()) {
+                if (path.empty()) {
                     return;
                 }
-                QFile file(path);
-                if (!file.open(QIODevice::ReadOnly) || file.size() > DocumentFile::maximumBytes) {
+                const auto scenario = files::read(path, DocumentFile::maximumBytes);
+                if (!scenario) {
                     prompts.error(tr("Check Against Scenario"),
                                   tr("%1 could not be read.").arg(path));
                     return;
                 }
-                const auto scenario = file.readAll();
                 const auto result = checkScenario(
-                    std::string_view(scenario.constData(),
-                                     static_cast<std::size_t>(scenario.size())),
+                    *scenario,
                     worldFacts(tab->document().view(), tab->profile()));
                 if (!result) {
                     prompts.error(tr("Check Against Scenario"),
@@ -1528,46 +439,38 @@ void MainWindow::createActions() {
                                       .arg(path, coreText(result.error())));
                     return;
                 }
-                QStringList lines;
+                StringList lines;
                 for (const auto &failure : result->details) {
                     lines << tr("Line %1: %2 is %3, expected %4 %5.")
                                  .arg(failure.line)
-                                 .arg(QString::fromStdString(failure.name))
+                                 .arg(failure.name)
                                  .arg(failure.actual)
-                                 .arg(QString::fromStdString(failure.comparison))
+                                 .arg(failure.comparison)
                                  .arg(failure.wanted);
                 }
                 lines << tr("%1 expectation(s) checked, %2 failed.")
                              .arg(result->checked)
                              .arg(result->failures.size());
-                prompts.showReport(tr("Check Against Scenario"), lines.join(QLatin1Char('\n')));
+                prompts.showReport(tr("Check Against Scenario"), lines.join("\n"));
             });
-    connect(addAction(fileMenu, QStringLiteral("fileCampaignOverview"),
-                      tr("Campaign O&verview")),
-            &QAction::triggered, this,
-            [this] { prompts.showReport(tr("Campaign Overview"), campaignOverview()); });
-    connect(addAction(fileMenu, QStringLiteral("fileBuildCampaign"),
-                      tr("Campaign &Builder...")),
-            &QAction::triggered, this, [this] { buildCampaign(); });
-    connect(addAction(fileMenu, QStringLiteral("fileExportPack"),
-                      tr("E&xport Campaign Pack...")),
-            &QAction::triggered, this, [this] { exportCampaignPack(); });
-    connect(addAction(fileMenu, QStringLiteral("fileImportPack"),
-                      tr("&Import Campaign Pack...")),
-            &QAction::triggered, this, [this] {
+    addAction(fileMenu, "fileCampaignOverview",
+                      tr("Campaign O&verview"))->triggered.connect([this] { prompts.showReport(tr("Campaign Overview"), campaignOverview()); });
+    addAction(fileMenu, "fileBuildCampaign",
+                      tr("Campaign &Builder..."))->triggered.connect([this] { buildCampaign(); });
+    addAction(fileMenu, "fileExportPack",
+                      tr("E&xport Campaign Pack..."))->triggered.connect([this] { exportCampaignPack(); });
+    addAction(fileMenu, "fileImportPack",
+                      tr("&Import Campaign Pack..."))->triggered.connect([this] {
                 const auto path = prompts.importPackPath();
-                if (!path.isEmpty()) {
+                if (!path.empty()) {
                     importCampaignPack(path);
                 }
             });
-    connect(addAction(fileMenu, QStringLiteral("fileSnapshot"), tr("Take S&napshot...")),
-            &QAction::triggered, this, [this] { takeSnapshot(currentTab()); });
-    connect(addAction(fileMenu, QStringLiteral("fileSnapshots"), tr("Snaps&hots...")),
-            &QAction::triggered, this, [this] { manageSnapshots(currentTab()); });
+    addAction(fileMenu, "fileSnapshot", tr("Take S&napshot..."))->triggered.connect([this] { takeSnapshot(currentTab()); });
+    addAction(fileMenu, "fileSnapshots", tr("Snaps&hots..."))->triggered.connect([this] { manageSnapshots(currentTab()); });
     fileMenu->addSeparator();
-    connect(addAction(fileMenu, QStringLiteral("fileExportPng"), tr("&Export World PNG..."),
-                      QKeySequence(Qt::CTRL | Qt::Key_E)),
-            &QAction::triggered, this, [this] {
+    addAction(fileMenu, "fileExportPng", tr("&Export World PNG..."),
+                      "Ctrl+E")->triggered.connect([this] {
                 auto *tab = currentTab();
                 if (tab == nullptr) {
                     return;
@@ -1576,22 +479,17 @@ void MainWindow::createActions() {
                     exportPng(tab, request->first, request->second);
                 }
             });
-    connect(addAction(fileMenu, QStringLiteral("fileProperties"), tr("Document &Properties...")),
-            &QAction::triggered, this, [this] { showProperties(); });
+    addAction(fileMenu, "fileProperties", tr("Document &Properties..."))->triggered.connect([this] { showProperties(); });
     fileMenu->addSeparator();
-    connect(addAction(fileMenu, QStringLiteral("fileClose"), tr("&Close"), QKeySequence::Close),
-            &QAction::triggered, this, [this] { closeTab(currentTab()); });
-    connect(addAction(fileMenu, QStringLiteral("fileQuit"), tr("&Quit"), QKeySequence::Quit),
-            &QAction::triggered, this, &QWidget::close);
+    addAction(fileMenu, "fileClose", tr("&Close"), "Ctrl+W")->triggered.connect([this] { closeTab(currentTab()); });
+    addAction(fileMenu, "fileQuit", tr("&Quit"), "Ctrl+Q")->triggered.connect([this] { close(); });
 
-    connect(addAction(editMenu, QStringLiteral("editUndo"), tr("&Undo"), QKeySequence::Undo),
-            &QAction::triggered, this, [this] {
+    addAction(editMenu, "editUndo", tr("&Undo"), "Ctrl+Z")->triggered.connect([this] {
                 if (auto *tab = currentTab()) {
                     tab->undo();
                 }
             });
-    connect(addAction(editMenu, QStringLiteral("editRedo"), tr("&Redo"), QKeySequence::Redo),
-            &QAction::triggered, this, [this] {
+    addAction(editMenu, "editRedo", tr("&Redo"), "Ctrl+Shift+Z Ctrl+Y")->triggered.connect([this] {
                 if (auto *tab = currentTab()) {
                     tab->redo();
                 }
@@ -1606,34 +504,26 @@ void MainWindow::createActions() {
             }
         };
     };
-    connect(addAction(editMenu, QStringLiteral("editCut"), tr("Cu&t"), QKeySequence::Cut),
-            &QAction::triggered, this, tabCommand(&DocumentTab::cutSelection));
-    connect(addAction(editMenu, QStringLiteral("editCopy"), tr("&Copy"), QKeySequence::Copy),
-            &QAction::triggered, this, tabCommand(&DocumentTab::copySelection));
-    connect(addAction(editMenu, QStringLiteral("editPaste"), tr("&Paste"), QKeySequence::Paste),
-            &QAction::triggered, this, tabCommand(&DocumentTab::paste));
-    connect(addAction(editMenu, QStringLiteral("editDelete"), tr("&Delete"),
-                      QKeySequence::Delete),
-            &QAction::triggered, this, tabCommand(&DocumentTab::deleteSelection));
+    addAction(editMenu, "editCut", tr("Cu&t"), "Ctrl+X")->triggered.connect(tabCommand(&DocumentTab::cutSelection));
+    addAction(editMenu, "editCopy", tr("&Copy"), "Ctrl+C")->triggered.connect(tabCommand(&DocumentTab::copySelection));
+    addAction(editMenu, "editPaste", tr("&Paste"), "Ctrl+V")->triggered.connect(tabCommand(&DocumentTab::paste));
+    addAction(editMenu, "editDelete", tr("&Delete"),
+                      "Delete")->triggered.connect(tabCommand(&DocumentTab::deleteSelection));
     editMenu->addSeparator();
-    connect(addAction(editMenu, QStringLiteral("editSelectAll"), tr("Select &All"),
-                      QKeySequence::SelectAll),
-            &QAction::triggered, this, [this] {
+    addAction(editMenu, "editSelectAll", tr("Select &All"),
+                      "Ctrl+A")->triggered.connect([this] {
                 if (installation_->list()->hasFocus()) {
                     installation_->list()->selectAll();
                 } else if (auto *tab = currentTab()) {
                     tab->selectAll();
                 }
             });
-    connect(addAction(editMenu, QStringLiteral("editSelectNone"), tr("Select &None"),
-                      QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_A)),
-            &QAction::triggered, this, tabCommand(&DocumentTab::selectNone));
-    connect(addAction(editMenu, QStringLiteral("editSelectInverse"), tr("&Invert Selection"),
-                      QKeySequence(Qt::CTRL | Qt::Key_I)),
-            &QAction::triggered, this, tabCommand(&DocumentTab::invertSelection));
+    addAction(editMenu, "editSelectNone", tr("Select &None"),
+                      "Ctrl+Shift+A")->triggered.connect(tabCommand(&DocumentTab::selectNone));
+    addAction(editMenu, "editSelectInverse", tr("&Invert Selection"),
+                      "Ctrl+I")->triggered.connect(tabCommand(&DocumentTab::invertSelection));
     editMenu->addSeparator();
-    connect(addAction(editMenu, QStringLiteral("editFind"), tr("&Find..."), QKeySequence::Find),
-            &QAction::triggered, this, [this] {
+    addAction(editMenu, "editFind", tr("&Find..."), "Ctrl+F")->triggered.connect([this] {
                 auto *tab = currentTab();
                 if (tab == nullptr) {
                     return;
@@ -1645,147 +535,127 @@ void MainWindow::createActions() {
                 }
             });
 
-    connect(addAction(worldMenu, QStringLiteral("worldValidate"),
-                      tr("&Validate (World Doctor)"), QKeySequence(Qt::Key_F8)),
-            &QAction::triggered, this, [this] {
+    addAction(worldMenu, "worldValidate",
+                      tr("&Validate (World Doctor)"), "F8")->triggered.connect([this] {
                 diagnosticsDock_->show();
                 diagnosticsDock_->raise();
                 diagnostics_->validate();
-                statusBar()->showMessage(diagnostics_->summaryText().section(QLatin1Char('.'), 0, 0) +
-                                             QLatin1Char('.'),
+                statusBar()->showMessage(text::before(diagnostics_->summaryText(), ".") + ".",
                                          8000);
             });
-    connect(addAction(worldMenu, QStringLiteral("worldCompareOriginal"),
-                      tr("Compare with &Original...")),
-            &QAction::triggered, this, [this] {
+    addAction(worldMenu, "worldCompareOriginal",
+                      tr("Compare with &Original..."))->triggered.connect([this] {
                 if (auto *tab = currentTab()) {
                     prompts.showReport(tr("Differences from the File as Opened"),
                                        formatByteDifferences(tab->document(), true));
                 }
             });
-    connect(addAction(worldMenu, QStringLiteral("worldCompareSaved"),
-                      tr("Compare with &Saved...")),
-            &QAction::triggered, this, [this] {
+    addAction(worldMenu, "worldCompareSaved",
+                      tr("Compare with &Saved..."))->triggered.connect([this] {
                 if (auto *tab = currentTab()) {
                     prompts.showReport(tr("Unsaved Differences"),
                                        formatByteDifferences(tab->document(), false));
                 }
             });
     worldMenu->addSeparator();
-    connect(addAction(worldMenu, QStringLiteral("worldMetadata"), tr("&Metadata...")),
-            &QAction::triggered, this, [this] { editMetadata(MetadataDialog::worldPage); });
-    connect(addAction(worldMenu, QStringLiteral("worldStarts"), tr("Player &Starts...")),
-            &QAction::triggered, this, [this] { editMetadata(MetadataDialog::startsPage); });
-    connect(addAction(worldMenu, QStringLiteral("worldCopyStart"),
-                      tr("&Copy Selected Start to All Four")),
-            &QAction::triggered, this, [this] {
+    addAction(worldMenu, "worldMetadata", tr("&Metadata..."))->triggered.connect([this] { editMetadata(MetadataDialog::worldPage); });
+    addAction(worldMenu, "worldStarts", tr("Player &Starts..."))->triggered.connect([this] { editMetadata(MetadataDialog::startsPage); });
+    addAction(worldMenu, "worldCopyStart",
+                      tr("&Copy Selected Start to All Four"))->triggered.connect([this] {
                 if (auto *tab = currentTab()) {
                     tab->copyActiveStartToAll();
                 }
             });
 
     editMenu->addSeparator();
-    connect(addAction(editMenu, QStringLiteral("editSaveStamp"),
-                      tr("Save Selection as S&tamp...")),
-            &QAction::triggered, this, [this] { saveSelectionAsStamp(currentTab()); });
-    connect(addAction(editMenu, QStringLiteral("editPlaceStamp"), tr("P&lace Stamp...")),
-            &QAction::triggered, this, [this] { placeStamp(currentTab()); });
-    connect(addAction(editMenu, QStringLiteral("editPlaytestCommand"),
-                      tr("Pla&ytest Command...")),
-            &QAction::triggered, this, [this] {
+    addAction(editMenu, "editSaveStamp",
+                      tr("Save Selection as S&tamp..."))->triggered.connect([this] { saveSelectionAsStamp(currentTab()); });
+    addAction(editMenu, "editPlaceStamp", tr("P&lace Stamp..."))->triggered.connect([this] { placeStamp(currentTab()); });
+    addAction(editMenu, "editPlaytestCommand",
+                      tr("Pla&ytest Command..."))->triggered.connect([this] {
                 const auto profile = installations_.selected();
                 if (profile == GameProfile::unknown) {
                     return;
                 }
                 const auto key = playtestSettingKey(profile);
                 if (const auto text =
-                        prompts.playtestCommand(profile, QSettings().value(key).toString())) {
-                    QSettings().setValue(key, *text);
+                        prompts.playtestCommand(profile, settings::text(key))) {
+                    settings::setText(key, *text);
                 }
             });
-    connect(addAction(editMenu, QStringLiteral("editBytes"), tr("Edit &Bytes...")),
-            &QAction::triggered, this, [this] { editBytes(currentTab()); });
-    connect(addAction(editMenu, QStringLiteral("editBorderRules"),
-                      tr("Load Custom Border R&ules...")),
-            &QAction::triggered, this, [this] {
+    addAction(editMenu, "editBytes", tr("Edit &Bytes..."))->triggered.connect([this] { editBytes(currentTab()); });
+    addAction(editMenu, "editBorderRules",
+                      tr("Load Custom Border R&ules..."))->triggered.connect([this] {
                 const auto path = prompts.borderRulesPath();
-                if (!path.isEmpty()) {
+                if (!path.empty()) {
                     loadCustomBorderRules(path);
                 }
             });
-    connect(addAction(editMenu, QStringLiteral("editPreferences"), tr("Pre&ferences..."),
-                      QKeySequence::Preferences),
-            &QAction::triggered, this, [this] {
+    addAction(editMenu, "editPreferences", tr("Pre&ferences..."),
+                      "")->triggered.connect([this] {
                 if (prompts.editPreferences()) {
                     applyPreferences();
                 }
             });
 
-    connect(addAction(helpMenu, QStringLiteral("helpGuide"), tr("&User Guide"),
-                      QKeySequence::HelpContents),
-            &QAction::triggered, this, [this] {
+    addAction(helpMenu, "helpGuide", tr("&User Guide"),
+                      "F1")->triggered.connect([this] {
                 // The guide in the interface's language when there is one:
                 // a catalogue names its file here.
-                auto guide = resourceText(tr("user-guide.md", "file name of the guide"));
-                if (guide.isEmpty()) {
-                    guide = resourceText(QStringLiteral("user-guide.md"));
+                auto guide = resourceText(tr("user-guide.md"));
+                if (guide.empty()) {
+                    guide = resourceText("user-guide.md");
                 }
                 prompts.showDocument(tr("User Guide"), guide, true);
             });
-    connect(addAction(helpMenu, QStringLiteral("helpEncyclopedia"),
-                      tr("Element &Encyclopedia...")),
-            &QAction::triggered, this, [this] { showEncyclopedia(); });
-    connect(addAction(helpMenu, QStringLiteral("helpShortcuts"), tr("&Keyboard Shortcuts")),
-            &QAction::triggered, this, [this] {
+    addAction(helpMenu, "helpEncyclopedia",
+                      tr("Element &Encyclopedia..."))->triggered.connect([this] { showEncyclopedia(); });
+    addAction(helpMenu, "helpShortcuts", tr("&Keyboard Shortcuts"))->triggered.connect([this] {
                 prompts.showDocument(tr("Keyboard Shortcuts"), shortcutsText(), false);
             });
-    connect(addAction(helpMenu, QStringLiteral("helpFormat"), tr("&Format Notes")),
-            &QAction::triggered, this, [this] {
+    addAction(helpMenu, "helpFormat", tr("&Format Notes"))->triggered.connect([this] {
                 prompts.showDocument(tr("Format Notes"),
-                                     resourceText(QStringLiteral("format-notes.md")), true);
+                                     resourceText("format-notes.md"), true);
             });
     helpMenu->addSeparator();
-    connect(addAction(helpMenu, QStringLiteral("helpDiagnosticsBundle"),
-                      tr("&Diagnostics Bundle...")),
-            &QAction::triggered, this, [this] {
-                const auto path = prompts.saveTextPath(QStringLiteral("eggbert-editor-diagnostics.txt"));
-                if (!path.isEmpty()) {
+    addAction(helpMenu, "helpDiagnosticsBundle",
+                      tr("&Diagnostics Bundle..."))->triggered.connect([this] {
+                const auto path = prompts.saveTextPath("eggbert-editor-diagnostics.txt");
+                if (!path.empty()) {
                     saveDiagnosticsBundle(path);
                 }
             });
-    connect(addAction(helpMenu, QStringLiteral("helpLicense"), tr("&License and Notices")),
-            &QAction::triggered, this, [this] {
+    addAction(helpMenu, "helpLicense", tr("&License and Notices"))->triggered.connect([this] {
                 prompts.showDocument(tr("License and Notices"),
-                                     resourceText(QStringLiteral("NOTICE.md")) +
-                                         QStringLiteral("\n\n----\n\n") +
-                                         resourceText(QStringLiteral("COPYING")),
+                                     resourceText("NOTICE.md") +
+                                         std::string("\n\n----\n\n") +
+                                         resourceText("COPYING"),
                                      false);
             });
-    connect(addAction(helpMenu, QStringLiteral("helpAbout"), tr("&About Eggbert Editor")),
-            &QAction::triggered, this,
-            [this] { prompts.showDocument(tr("About Eggbert Editor"), aboutText(), false); });
+    addAction(helpMenu, "helpAbout", tr("&About Eggbert Editor"))->triggered.connect([this] { prompts.showDocument(tr("About Eggbert Editor"), aboutText(), false); });
 
-    auto *layerGroup = new QActionGroup(this);
-    const auto addLayerChoice = [&](const QString &name, const QString &text, SectionKind layer,
-                                    const QKeySequence &shortcut) {
-        auto *item = addAction(layerMenu, name, text, shortcut);
+    groups_.push_back(std::make_unique<ui::ActionGroup>());
+    auto *layerGroup = groups_.back().get();
+    const auto addLayerChoice = [&](const std::string &name, const std::string &text, SectionKind layer,
+                                    const std::string &keys) {
+        auto *item = addAction(layerMenu, name, text, keys);
         item->setCheckable(true);
         layerGroup->addAction(item);
-        connect(item, &QAction::triggered, this, [this, layer] {
+        item->triggered.connect([this, layer] {
             if (auto *tab = currentTab()) {
                 tab->setActiveLayer(layer);
             }
         });
     };
-    addLayerChoice(QStringLiteral("layerActiveForeground"), tr("Edit &Foreground"),
-                   SectionKind::foreground, QKeySequence(Qt::Key_1));
-    addLayerChoice(QStringLiteral("layerActiveBigDecor"), tr("Edit &bigDecor"),
-                   SectionKind::bigDecor, QKeySequence(Qt::Key_2));
+    addLayerChoice("layerActiveForeground", tr("Edit &Foreground"),
+                   SectionKind::foreground, "1");
+    addLayerChoice("layerActiveBigDecor", tr("Edit &bigDecor"),
+                   SectionKind::bigDecor, "2");
     layerMenu->addSeparator();
-    const auto addLock = [&](const QString &name, const QString &text, SectionKind layer) {
+    const auto addLock = [&](const std::string &name, const std::string &text, SectionKind layer) {
         auto *item = addAction(layerMenu, name, text);
         item->setCheckable(true);
-        connect(item, &QAction::toggled, this, [this, layer](bool locked) {
+        item->toggled.connect([this, layer](bool locked) {
             if (updating_) {
                 return;
             }
@@ -1794,13 +664,13 @@ void MainWindow::createActions() {
             }
         });
     };
-    addLock(QStringLiteral("layerLockForeground"), tr("Lock Foreground"),
+    addLock("layerLockForeground", tr("Lock Foreground"),
             SectionKind::foreground);
-    addLock(QStringLiteral("layerLockBigDecor"), tr("Lock bigDecor"), SectionKind::bigDecor);
-    auto *isolate = addAction(layerMenu, QStringLiteral("layerIsolate"),
+    addLock("layerLockBigDecor", tr("Lock bigDecor"), SectionKind::bigDecor);
+    auto *isolate = addAction(layerMenu, "layerIsolate",
                               tr("&Isolate Active Layer"));
     isolate->setCheckable(true);
-    connect(isolate, &QAction::toggled, this, [this](bool isolated) {
+    isolate->toggled.connect([this](bool isolated) {
         if (updating_) {
             return;
         }
@@ -1810,11 +680,9 @@ void MainWindow::createActions() {
         }
     });
     layerMenu->addSeparator();
-    connect(addAction(layerMenu, QStringLiteral("layerFillSelection"),
-                      tr("Fill &Selection with Tile ID")),
-            &QAction::triggered, this, tabCommand(&DocumentTab::fillSelection));
-    connect(addAction(layerMenu, QStringLiteral("layerReplace"), tr("&Replace Value...")),
-            &QAction::triggered, this, [this] {
+    addAction(layerMenu, "layerFillSelection",
+                      tr("Fill &Selection with Tile ID"))->triggered.connect(tabCommand(&DocumentTab::fillSelection));
+    addAction(layerMenu, "layerReplace", tr("&Replace Value..."))->triggered.connect([this] {
                 auto *tab = currentTab();
                 if (tab == nullptr) {
                     return;
@@ -1824,22 +692,18 @@ void MainWindow::createActions() {
                                             static_cast<std::int16_t>(values->second));
                 }
             });
-    connect(addAction(layerMenu, QStringLiteral("layerReplaceAll"),
-                      tr("Replace Value in &All Open Worlds...")),
-            &QAction::triggered, this, [this] { replaceInAllOpenWorlds(); });
-    connect(addAction(layerMenu, QStringLiteral("layerClearSelection"),
-                      tr("&Clear Selection to Empty (-1)")),
-            &QAction::triggered, this, tabCommand(&DocumentTab::deleteSelection));
-    connect(addAction(layerMenu, QStringLiteral("layerFlipHorizontal"),
-                      tr("Flip Selection &Horizontally")),
-            &QAction::triggered, this, [this] {
+    addAction(layerMenu, "layerReplaceAll",
+                      tr("Replace Value in &All Open Worlds..."))->triggered.connect([this] { replaceInAllOpenWorlds(); });
+    addAction(layerMenu, "layerClearSelection",
+                      tr("&Clear Selection to Empty (-1)"))->triggered.connect(tabCommand(&DocumentTab::deleteSelection));
+    addAction(layerMenu, "layerFlipHorizontal",
+                      tr("Flip Selection &Horizontally"))->triggered.connect([this] {
                 if (auto *tab = currentTab()) {
                     tab->flipSelection(true);
                 }
             });
-    connect(addAction(layerMenu, QStringLiteral("layerFlipVertical"),
-                      tr("Flip Selection &Vertically")),
-            &QAction::triggered, this, [this] {
+    addAction(layerMenu, "layerFlipVertical",
+                      tr("Flip Selection &Vertically"))->triggered.connect([this] {
                 if (auto *tab = currentTab()) {
                     tab->flipSelection(false);
                 }
@@ -1848,8 +712,8 @@ void MainWindow::createActions() {
     createMenu_ = objectMenu->addMenu(tr("&Create Verified Type"));
     {
         auto *alignMenu = objectMenu->addMenu(tr("&Align Objects in Selection"));
-        alignMenu->setObjectName(QStringLiteral("objectAlignMenu"));
-        const std::tuple<const char *, QString, AlignMode> modes[] = {
+        alignMenu->setObjectName("objectAlignMenu");
+        const std::tuple<const char *, std::string, AlignMode> modes[] = {
             {"objectAlignLeft", tr("&Left"), AlignMode::left},
             {"objectAlignRight", tr("&Right"), AlignMode::right},
             {"objectAlignTop", tr("&Top"), AlignMode::top},
@@ -1859,45 +723,39 @@ void MainWindow::createActions() {
             {"objectDistributeV", tr("Distribute &Vertically"), AlignMode::distributeVertically},
         };
         for (const auto &[name, label, mode] : modes) {
-            connect(addAction(alignMenu, QString::fromLatin1(name), label), &QAction::triggered,
-                    this, [this, mode = mode] {
+            addAction(alignMenu, name, label)->triggered.connect([this, mode = mode] {
                         if (auto *tab = currentTab()) {
                             tab->alignSelectedObjects(mode);
                         }
                     });
         }
     }
-    createMenu_->setObjectName(QStringLiteral("objectCreateMenu"));
-    connect(addAction(objectMenu, QStringLiteral("objectDuplicate"), tr("D&uplicate"),
-                      QKeySequence(Qt::CTRL | Qt::Key_D)),
-            &QAction::triggered, this, tabCommand(&DocumentTab::duplicateSelectedObject));
-    connect(addAction(objectMenu, QStringLiteral("objectDelete"), tr("&Delete Object"),
-                      QKeySequence(Qt::SHIFT | Qt::Key_Delete)),
-            &QAction::triggered, this, tabCommand(&DocumentTab::deleteSelectedObject));
+    createMenu_->setObjectName("objectCreateMenu");
+    addAction(objectMenu, "objectDuplicate", tr("D&uplicate"),
+                      "Ctrl+D")->triggered.connect(tabCommand(&DocumentTab::duplicateSelectedObject));
+    addAction(objectMenu, "objectDelete", tr("&Delete Object"),
+                      "Shift+Delete")->triggered.connect(tabCommand(&DocumentTab::deleteSelectedObject));
     objectMenu->addSeparator();
-    const auto addNudge = [&](const QString &name, const QString &text, Qt::Key key, int dx,
-                              int dy) {
-        connect(addAction(objectMenu, name, text, QKeySequence(Qt::ALT | key)),
-                &QAction::triggered, this, [this, dx, dy] {
+    const auto addNudge = [&](const std::string &name, const std::string &text, const char *key,
+                              int dx, int dy) {
+        addAction(objectMenu, name, text, std::string("Alt+") + key)->triggered.connect([this, dx, dy] {
                     if (auto *tab = currentTab()) {
                         tab->moveSelectedObject(
                             {dx * layout::cellPixels, dy * layout::cellPixels});
                     }
                 });
     };
-    addNudge(QStringLiteral("objectNudgeLeft"), tr("Move One Cell &Left"), Qt::Key_Left, -1, 0);
-    addNudge(QStringLiteral("objectNudgeRight"), tr("Move One Cell &Right"), Qt::Key_Right, 1, 0);
-    addNudge(QStringLiteral("objectNudgeUp"), tr("Move One Cell &Up"), Qt::Key_Up, 0, -1);
-    addNudge(QStringLiteral("objectNudgeDown"), tr("Move One Cell Do&wn"), Qt::Key_Down, 0, 1);
+    addNudge("objectNudgeLeft", tr("Move One Cell &Left"), "Left", -1, 0);
+    addNudge("objectNudgeRight", tr("Move One Cell &Right"), "Right", 1, 0);
+    addNudge("objectNudgeUp", tr("Move One Cell &Up"), "Up", 0, -1);
+    addNudge("objectNudgeDown", tr("Move One Cell Do&wn"), "Down", 0, 1);
     objectMenu->addSeparator();
-    connect(addAction(objectMenu, QStringLiteral("objectProperties"),
-                      tr("&Properties and Pool Usage")),
-            &QAction::triggered, this, [this] {
+    addAction(objectMenu, "objectProperties",
+                      tr("&Properties and Pool Usage"))->triggered.connect([this] {
                 objectsDock_->show();
                 objectsDock_->raise();
-                if (auto *tab = currentTab()) {
-                    statusBar()->showMessage(objects_->capacityText().section('\n', 0, 0), 8000);
-                    Q_UNUSED(tab);
+                if (currentTab() != nullptr) {
+                    statusBar()->showMessage(text::before(objects_->capacityText(), "\n"), 8000);
                 }
             });
 
@@ -1908,47 +766,41 @@ void MainWindow::createActions() {
             }
         };
     };
-    connect(addAction(viewMenu, QStringLiteral("viewZoomIn"), tr("Zoom &In"),
-                      QKeySequence::ZoomIn),
-            &QAction::triggered, this, canvasCommand(&WorldCanvas::zoomIn));
-    connect(addAction(viewMenu, QStringLiteral("viewZoomOut"), tr("Zoom &Out"),
-                      QKeySequence::ZoomOut),
-            &QAction::triggered, this, canvasCommand(&WorldCanvas::zoomOut));
-    connect(addAction(viewMenu, QStringLiteral("viewActualPixels"), tr("&Actual Pixels"),
-                      QKeySequence(Qt::CTRL | Qt::Key_1)),
-            &QAction::triggered, this, canvasCommand(&WorldCanvas::actualPixels));
-    connect(addAction(viewMenu, QStringLiteral("viewFitWorld"), tr("&Fit World"),
-                      QKeySequence(Qt::CTRL | Qt::Key_0)),
-            &QAction::triggered, this, canvasCommand(&WorldCanvas::fitWorld));
-    connect(addAction(viewMenu, QStringLiteral("viewFitSelection"), tr("Fit &Selection"),
-                      QKeySequence(Qt::CTRL | Qt::Key_9)),
-            &QAction::triggered, this, [this] { fitSelection(); });
+    addAction(viewMenu, "viewZoomIn", tr("Zoom &In"),
+                      "Ctrl++ Ctrl+=")->triggered.connect(canvasCommand(&WorldCanvas::zoomIn));
+    addAction(viewMenu, "viewZoomOut", tr("Zoom &Out"),
+                      "Ctrl+-")->triggered.connect(canvasCommand(&WorldCanvas::zoomOut));
+    addAction(viewMenu, "viewActualPixels", tr("&Actual Pixels"),
+                      "Ctrl+1")->triggered.connect(canvasCommand(&WorldCanvas::actualPixels));
+    addAction(viewMenu, "viewFitWorld", tr("&Fit World"),
+                      "Ctrl+0")->triggered.connect(canvasCommand(&WorldCanvas::fitWorld));
+    addAction(viewMenu, "viewFitSelection", tr("Fit &Selection"),
+                      "Ctrl+9")->triggered.connect([this] { fitSelection(); });
     viewMenu->addSeparator();
 
     struct Toggle {
         const char *name;
-        QString text;
+        std::string text;
         bool RenderOptions::*member;
-        QKeySequence shortcut;
+        const char *keys;
     };
     const Toggle toggles[] = {
-        {"viewGrid", tr("Show &Grid"), &RenderOptions::showGrid,
-         QKeySequence(Qt::CTRL | Qt::Key_G)},
-        {"viewLabels", tr("Show Value &Labels"), &RenderOptions::showLabels, {}},
-        {"viewForeground", tr("Show F&oreground Layer"), &RenderOptions::showForeground, {}},
-        {"viewBigDecor", tr("Show &bigDecor Layer"), &RenderOptions::showBigDecor, {}},
-        {"viewObjects", tr("Show O&bjects"), &RenderOptions::showObjects, {}},
-        {"viewStarts", tr("Show Player &Starts"), &RenderOptions::showStarts, {}},
-        {"viewPaths", tr("Show Motion &Paths"), &RenderOptions::showPaths, {}},
-        {"viewBackdrop", tr("Show Back&drop Picture"), &RenderOptions::showBackdrop, {}},
+        {"viewGrid", tr("Show &Grid"), &RenderOptions::showGrid, "Ctrl+G"},
+        {"viewLabels", tr("Show Value &Labels"), &RenderOptions::showLabels, ""},
+        {"viewForeground", tr("Show F&oreground Layer"), &RenderOptions::showForeground, ""},
+        {"viewBigDecor", tr("Show &bigDecor Layer"), &RenderOptions::showBigDecor, ""},
+        {"viewObjects", tr("Show O&bjects"), &RenderOptions::showObjects, ""},
+        {"viewStarts", tr("Show Player &Starts"), &RenderOptions::showStarts, ""},
+        {"viewPaths", tr("Show Motion &Paths"), &RenderOptions::showPaths, ""},
+        {"viewBackdrop", tr("Show Back&drop Picture"), &RenderOptions::showBackdrop, ""},
     };
     for (const auto &toggle : toggles) {
-        auto *item = addAction(viewMenu, QString::fromLatin1(toggle.name), toggle.text,
-                               toggle.shortcut);
+        auto *item = addAction(viewMenu, toggle.name, toggle.text,
+                               toggle.keys);
         item->setCheckable(true);
         item->setChecked(RenderOptions{}.*toggle.member);
         const auto member = toggle.member;
-        connect(item, &QAction::toggled, this, [this, member](bool checked) {
+        item->toggled.connect([this, member](bool checked) {
             if (updating_) {
                 return;
             }
@@ -1961,111 +813,106 @@ void MainWindow::createActions() {
     }
 
     viewMenu->addSeparator();
-    auto *artworkToggle = addAction(viewMenu, QStringLiteral("viewArtwork"),
+    auto *artworkToggle = addAction(viewMenu, "viewArtwork",
                                     tr("Draw with Game &Artwork"));
     artworkToggle->setCheckable(true);
-    connect(artworkToggle, &QAction::toggled, this, [this](bool enabled) {
+    artworkToggle->toggled.connect([this](bool enabled) {
         if (!updating_) {
             setArtworkEnabled(enabled);
         }
     });
-    connect(addAction(viewMenu, QStringLiteral("viewArtworkDirectory"),
-                      tr("Game Artwork &Directory...")),
-            &QAction::triggered, this, [this] { chooseInstallation(true); });
+    addAction(viewMenu, "viewArtworkDirectory",
+                      tr("Game Artwork &Directory..."))->triggered.connect([this] { chooseInstallation(true); });
     {
-        auto *animate = addAction(viewMenu, QStringLiteral("viewAnimate"), tr("&Animate"));
+        auto *animate = addAction(viewMenu, "viewAnimate", tr("&Animate"));
         animate->setCheckable(true);
         animate->setChecked(animate_);
         animate->setStatusTip(tr("Show animated tiles and moving objects as time passes, as the "
                                  "games' own editors do. Nothing stored changes."));
-        connect(animate, &QAction::toggled, this, [this](bool checked) {
+        animate->toggled.connect([this](bool checked) {
             if (!updating_) {
                 setAnimated(checked);
             }
         });
     }
-    connect(addAction(viewMenu, QStringLiteral("viewArtworkReport"), tr("Game Artwork Re&port")),
-            &QAction::triggered, this,
-            [this] { prompts.showDocument(tr("Game Artwork"), artworkReport(), false); });
+    addAction(viewMenu, "viewArtworkReport", tr("Game Artwork Re&port"))->triggered.connect([this] { prompts.showDocument(tr("Game Artwork"), artworkReport(), false); });
     viewMenu->addSeparator();
     createDocks(viewMenu);
 
     // Tool bar: tool, active layer, raw tile ID and the game profile.
     // Two bars so the game profile and the brush settings never fall into
     // the overflow menu: settings on the first row, tools on the second.
-    auto *documentBar = addToolBar(tr("Document Settings"));
-    documentBar->setObjectName(QStringLiteral("documentToolBar"));
-    addToolBarBreak();
-    auto *toolBar = addToolBar(tr("Tools"));
-    toolBar->setObjectName(QStringLiteral("toolsToolBar"));
-    toolBar->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
-    toolBar->setIconSize(QSize(28, 28));
-    auto *toolGroup = new QActionGroup(this);
-    const auto addTool = [&](const QString &name, const QString &text, Tool tool,
-                             const QKeySequence &shortcut) {
-        auto *item = new QAction(text, this);
-        item->setObjectName(name);
+    documentBar_ = bars_->make<ToolBar>();
+    documentBar_->setObjectName("documentToolBar");
+    toolsBar_ = bars_->make<ToolBar>();
+    toolsBar_->setObjectName("toolsToolBar");
+    groups_.push_back(std::make_unique<ui::ActionGroup>());
+    auto *toolGroup = groups_.back().get();
+    const auto addTool = [&](const std::string &name, const std::string &text, Tool tool,
+                             const std::string &keys) {
+        auto *item = makeAction(name, text, keys);
         item->setCheckable(true);
-        item->setShortcut(shortcut);
         toolGroup->addAction(item);
-        toolBar->addAction(item);
+        toolsBar_->getItems().add(std::make_shared<ui::ActionButton>(item, 28, true));
+        ui::addShortcuts(*stage_->getScene(), item, true);
         toolActions_.emplace_back(tool, item);
-        connect(item, &QAction::triggered, this, [this, tool] {
+        item->triggered.connect([this, tool] {
             if (auto *tab = currentTab()) {
                 tab->setTool(tool);
             }
         });
         return item;
     };
-    addTool(QStringLiteral("toolBrowse"), tr("Browse"), Tool::browse, QKeySequence(Qt::Key_H))
+    addTool("toolBrowse", tr("Browse"), Tool::browse, "H")
         ->setToolTip(tr("Browse: drag to pan, nothing is edited (H)"));
-    addTool(QStringLiteral("toolSelect"), tr("Select"), Tool::select, QKeySequence(Qt::Key_S))
+    addTool("toolSelect", tr("Select"), Tool::select, "S")
         ->setToolTip(tr("Select (S): drag to select, then drag inside to move the whole section. Shift-drag starts a new selection."));
-    addTool(QStringLiteral("toolPencil"), tr("Pencil"), Tool::pencil, QKeySequence(Qt::Key_B))
+    addTool("toolPencil", tr("Pencil"), Tool::pencil, "B")
         ->setToolTip(tr("Raw pencil: writes exactly the tile ID into one cell of the active "
                         "layer, with no neighbour or object effects (B)"));
-    addTool(QStringLiteral("toolEraser"), tr("Eraser"), Tool::eraser, QKeySequence(Qt::Key_E))
+    addTool("toolEraser", tr("Eraser"), Tool::eraser, "E")
         ->setToolTip(tr("Raw eraser: writes -1 into cells of the active layer only; the other "
                         "layer and all objects are untouched (E)"));
-    addTool(QStringLiteral("toolEyedropper"), tr("Eyedropper"), Tool::eyedropper,
-            QKeySequence(Qt::Key_I))
+    addTool("toolEyedropper", tr("Eyedropper"), Tool::eyedropper,
+            "I")
         ->setToolTip(tr("Eyedropper: picks the stored value under the pointer as the tile ID (I)"));
-    addTool(QStringLiteral("toolLine"), tr("Line"), Tool::line, QKeySequence(Qt::Key_L))
+    addTool("toolLine", tr("Line"), Tool::line, "L")
         ->setToolTip(tr("Line: drag to draw a straight line of the tile ID (L)"));
-    addTool(QStringLiteral("toolRectangle"), tr("Rectangle"), Tool::rectangle,
-            QKeySequence(Qt::Key_R))
+    addTool("toolRectangle", tr("Rectangle"), Tool::rectangle,
+            "R")
         ->setToolTip(tr("Rectangle: drag to fill a rectangle with the tile ID (R)"));
-    addTool(QStringLiteral("toolFill"), tr("Fill"), Tool::fill, QKeySequence(Qt::Key_F))
+    addTool("toolFill", tr("Fill"), Tool::fill, "F")
         ->setToolTip(tr("Fill: replaces the connected region of equal values under the pointer, "
                         "bounded by the selection (F)"));
-    addTool(QStringLiteral("toolAdaptive"), tr("Adaptive"), Tool::adaptive,
-            QKeySequence(Qt::Key_A))
+    addTool("toolAdaptive", tr("Adaptive"), Tool::adaptive,
+            "A")
         ->setToolTip(tr("Adaptive brush: paints the chosen family and recomputes the border "
                         "forms of the cell and its four neighbours as the chosen game's own "
                         "editor does; cells that would change are previewed (A)"));
-    adaptiveCombo_ = new QComboBox(this);
-    adaptiveCombo_->setObjectName(QStringLiteral("adaptiveCombo"));
+    const auto adaptiveCombo = std::make_shared<ui::ComboBox>();
+    adaptiveCombo_ = adaptiveCombo.get();
+    adaptiveCombo_->setObjectName("adaptiveCombo");
     adaptiveCombo_->setToolTip(tr("What the adaptive brush paints"));
-    adaptiveCombo_->setSizeAdjustPolicy(QComboBox::AdjustToContents);
 
-    connect(adaptiveCombo_, &QComboBox::currentIndexChanged, this, [this](int index) {
+    adaptiveCombo_->currentIndexChanged.connect([this](int index) {
         if (updating_ || index < 0) {
             return;
         }
         if (auto *tab = currentTab()) {
-            tab->setAdaptiveBrush(adaptiveCombo_->itemData(index).toString());
+            tab->setAdaptiveBrush(adaptiveCombo_->itemData(index).toText());
         }
     });
-    addTool(QStringLiteral("toolStart"), tr("Start"), Tool::start, QKeySequence(Qt::Key_P))
+    addTool("toolStart", tr("Start"), Tool::start, "P")
         ->setToolTip(tr("Player start: click a cell to move the selected start there; click its "
                         "own cell to turn it around (P)"));
-    startSpin_ = new QSpinBox(this);
-    startSpin_->setObjectName(QStringLiteral("startSpin"));
+    const auto startSpin = std::make_shared<ui::SpinBox>();
+    startSpin_ = startSpin.get();
+    startSpin_->setObjectName("startSpin");
     startSpin_->setRange(1, 4);
     startSpin_->setPrefix(tr("Start "));
     startSpin_->setToolTip(tr("Player start edited by the Start tool"));
 
-    connect(startSpin_, &QSpinBox::valueChanged, this, [this](int value) {
+    startSpin_->valueChanged.connect([this](int value) {
         if (updating_) {
             return;
         }
@@ -2073,32 +920,33 @@ void MainWindow::createActions() {
             tab->setActiveStart(static_cast<std::size_t>(value - 1));
         }
     });
-    addTool(QStringLiteral("toolObject"), tr("Object"), Tool::object, QKeySequence(Qt::Key_O))
+    addTool("toolObject", tr("Object"), Tool::object, "O")
         ->setToolTip(tr("Object: click to select a record (click again to cycle overlapping "
                         "ones by slot), drag to move it by whole cells, drag a path's end box to "
                         "reshape the path (O)"));
-    addTool(QStringLiteral("toolPlaceObject"), tr("Place"), Tool::placeObject,
-            QKeySequence(Qt::Key_N))
+    addTool("toolPlaceObject", tr("Place"), Tool::placeObject,
+            "N")
         ->setToolTip(tr("Place: creates the chosen verified object on a cell; for movers, drag "
                         "to the path's end (N)"));
-    presetCombo_ = new QComboBox(this);
-    presetCombo_->setObjectName(QStringLiteral("objectPresetCombo"));
+    const auto presetCombo = std::make_shared<ui::ComboBox>();
+    presetCombo_ = presetCombo.get();
+    presetCombo_->setObjectName("objectPresetCombo");
     presetCombo_->setToolTip(tr("Verified object presets of the chosen game profile"));
-    presetCombo_->setSizeAdjustPolicy(QComboBox::AdjustToContents);
 
-    connect(presetCombo_, &QComboBox::currentIndexChanged, this, [this](int index) {
+    presetCombo_->currentIndexChanged.connect([this](int index) {
         if (updating_ || index < 0) {
             return;
         }
         if (auto *tab = currentTab()) {
-            tab->setPlacePreset(presetCombo_->itemData(index).toString());
+            tab->setPlacePreset(presetCombo_->itemData(index).toText());
         }
     });
-    layerCombo_ = new QComboBox(this);
-    layerCombo_->setObjectName(QStringLiteral("layerCombo"));
+    const auto layerCombo = std::make_shared<ui::ComboBox>();
+    layerCombo_ = layerCombo.get();
+    layerCombo_->setObjectName("layerCombo");
     layerCombo_->setToolTip(tr("Layer edited by the tools"));
 
-    connect(layerCombo_, &QComboBox::currentIndexChanged, this, [this](int index) {
+    layerCombo_->currentIndexChanged.connect([this](int index) {
         if (updating_ || index < 0) {
             return;
         }
@@ -2107,13 +955,14 @@ void MainWindow::createActions() {
         }
     });
 
-    tileSpin_ = new QSpinBox(this);
-    tileSpin_->setObjectName(QStringLiteral("tileSpin"));
+    const auto tileSpin = std::make_shared<ui::SpinBox>();
+    tileSpin_ = tileSpin.get();
+    tileSpin_->setObjectName("tileSpin");
     tileSpin_->setRange(-32768, 32767);
     tileSpin_->setPrefix(tr("Tile ID "));
     tileSpin_->setToolTip(tr("Raw stored tile ID written by the pencil (-1 is an empty cell)"));
 
-    connect(tileSpin_, &QSpinBox::valueChanged, this, [this](int value) {
+    tileSpin_->valueChanged.connect([this](int value) {
         if (updating_) {
             return;
         }
@@ -2121,8 +970,9 @@ void MainWindow::createActions() {
             tab->setTileId(static_cast<std::int16_t>(value));
         }
     });
-    profileCombo_ = new QComboBox(this);
-    profileCombo_->setObjectName(QStringLiteral("profileCombo"));
+    const auto profileCombo = std::make_shared<ui::ComboBox>();
+    profileCombo_ = profileCombo.get();
+    profileCombo_->setObjectName("profileCombo");
     profileCombo_->setToolTip(
         tr("Game profile for catalogs and previews. The world file does not say which game it "
            "belongs to, and choosing a profile never changes its bytes."));
@@ -2132,7 +982,7 @@ void MainWindow::createActions() {
         profileCombo_->addItem(profileDisplayName(profile), static_cast<int>(profile));
     }
 
-    connect(profileCombo_, &QComboBox::currentIndexChanged, this, [this](int index) {
+    profileCombo_->currentIndexChanged.connect([this](int index) {
         if (updating_ || index < 0) {
             return;
         }
@@ -2149,103 +999,108 @@ void MainWindow::createActions() {
         }
     });
 
-    const auto labelled = [&](const QString &text, QWidget *widget) {
-        auto *label = new QLabel(text, this);
-        label->setBuddy(widget);
-        label->setContentsMargins(6, 0, 2, 0);
-        documentBar->addWidget(label);
-        documentBar->addWidget(widget);
+    const auto separate = [this] {
+        documentBar_->getItems().add(
+            std::make_shared<cnaui::scene::control::Separator>(cnaui::geometry::Orientation::VERTICAL));
     };
-    labelled(tr("Game"), profileCombo_);
-    documentBar->addSeparator();
-    labelled(tr("Layer"), layerCombo_);
-    documentBar->addWidget(tileSpin_);
-    documentBar->addSeparator();
-    labelled(tr("Adaptive"), adaptiveCombo_);
-    labelled(tr("Object"), presetCombo_);
-    documentBar->addWidget(startSpin_);
+    const auto labelled = [this](const std::string &text, const ui::NodePtr &part) {
+        const auto label = std::make_shared<ui::Label>(text);
+        label->setPadding(cnaui::geometry::Insets(0, 0, 0, 6));
+        documentBar_->getItems().add(label);
+        documentBar_->getItems().add(part);
+    };
+    labelled(tr("Game"), profileCombo);
+    separate();
+    labelled(tr("Layer"), layerCombo);
+    documentBar_->getItems().add(tileSpin);
+    separate();
+    labelled(tr("Adaptive"), adaptiveCombo);
+    labelled(tr("Object"), presetCombo);
+    documentBar_->getItems().add(startSpin);
+
+    // The user can put the tool bars away, as the panels.
+    const auto addBar = [this](const std::string &name, const std::string &title, ToolBar *bar) {
+        auto *item = makeAction(name, title, {});
+        item->setCheckable(true);
+        item->setChecked(true);
+        item->toggled.connect([bar](bool shown) { bar->setVisible(shown); });
+        barToggles_.push_back(item);
+        using cnaui::scene::input::ContextMenuEvent;
+        bar->addEventHandler(ContextMenuEvent::CONTEXT_MENU_REQUESTED,
+                             [this, bar](ContextMenuEvent &event) {
+                                 event.consume();
+                                 docks_->showMenu(*bar, event.getX(), event.getY());
+                             });
+    };
+    addBar("viewDocumentBar", tr("Document Settings"), documentBar_);
+    addBar("viewToolsBar", tr("Tools"), toolsBar_);
+    docks_->extendMenu = [this](ui::PopupMenu &menu) {
+        menu.addSeparator();
+        for (auto *item : barToggles_) {
+            menu.addAction(item);
+        }
+    };
 }
 
-void MainWindow::createDocks(QMenu *viewMenu) {
-    minimapDock_ = new QDockWidget(tr("Minimap"), this);
-    minimapDock_->setObjectName(QStringLiteral("minimapDock"));
-    auto *minimapHost = new QWidget(minimapDock_);
-    auto *minimapLayout = new QVBoxLayout(minimapHost);
-    minimapLayout->setContentsMargins(4, 4, 4, 4);
-    auto *modeCombo = new QComboBox(minimapHost);
-    modeCombo->setObjectName(QStringLiteral("minimapModeCombo"));
+void MainWindow::createDocks(ui::Menu *viewMenu) {
+    const auto minimapPage = std::make_shared<ui::Column>();
+    minimapPage->setContentsMargins(4, 4, 4, 4);
+    auto *modeCombo = minimapPage->make<ui::ComboBox>();
+    modeCombo->setObjectName("minimapModeCombo");
     modeCombo->setAccessibleName(tr("What the minimap shows"));
     modeCombo->addItem(tr("Composite"), static_cast<int>(MinimapWidget::Mode::composite));
     modeCombo->addItem(tr("Foreground only"), static_cast<int>(MinimapWidget::Mode::foreground));
     modeCombo->addItem(tr("bigDecor only"), static_cast<int>(MinimapWidget::Mode::bigDecor));
-    minimap_ = new MinimapWidget(minimapHost);
-    minimapLayout->addWidget(modeCombo);
-    minimapLayout->addWidget(minimap_, 1);
-    connect(modeCombo, &QComboBox::currentIndexChanged, this, [this, modeCombo](int index) {
+    minimap_ = minimapPage->makeStretched<MinimapWidget>();
+    modeCombo->currentIndexChanged.connect([this, modeCombo](int index) {
         minimap_->setMode(static_cast<MinimapWidget::Mode>(modeCombo->itemData(index).toInt()));
     });
-    minimapDock_->setWidget(minimapHost);
-    addDockWidget(Qt::RightDockWidgetArea, minimapDock_);
+    minimapDock_ = docks_->addDock("minimapDock", tr("Minimap"), minimapPage, ui::Side::right);
 
-    statisticsDock_ = new QDockWidget(tr("World Statistics"), this);
-    statisticsDock_->setObjectName(QStringLiteral("statisticsDock"));
-    statistics_ = new StatisticsPanel(statisticsDock_);
-    statisticsDock_->setWidget(statistics_);
-    addDockWidget(Qt::RightDockWidgetArea, statisticsDock_);
-    connect(statistics_, &StatisticsPanel::tileValueActivated, this,
-            [this](SectionKind layer, int value) {
+    const auto statistics = std::make_shared<StatisticsPanel>();
+    statistics_ = statistics.get();
+    statisticsDock_ =
+        docks_->addDock("statisticsDock", tr("World Statistics"), statistics, ui::Side::right);
+    statistics_->tileValueActivated.connect([this](SectionKind layer, int value) {
                 locateTileValue(layer, static_cast<std::int16_t>(value));
             });
-    connect(statistics_, &StatisticsPanel::objectKeyActivated, this,
-            [this](ObjectKey key, int value) {
+    statistics_->objectKeyActivated.connect([this](ObjectKey key, int value) {
                 locateObjects(key, static_cast<std::int16_t>(value));
             });
-    connect(statistics_, &StatisticsPanel::startActivated, this,
-            [this](int index) { locateStart(static_cast<std::size_t>(index)); });
-    connect(statistics_, &StatisticsPanel::byteRangeActivated, this,
-            [this](qulonglong offset, qulonglong size) {
+    statistics_->startActivated.connect([this](int index) { locateStart(static_cast<std::size_t>(index)); });
+    statistics_->byteRangeActivated.connect([this](std::uint64_t offset, std::uint64_t size) {
                 locateOffsetRange(static_cast<std::size_t>(offset),
                                   static_cast<std::size_t>(size));
             });
 
-    objectsDock_ = new QDockWidget(tr("Objects"), this);
-    objectsDock_->setObjectName(QStringLiteral("objectsDock"));
-    objects_ = new ObjectsPanel(objectsDock_);
-    objectsDock_->setWidget(objects_);
-    addDockWidget(Qt::RightDockWidgetArea, objectsDock_);
-    tabifyDockWidget(statisticsDock_, objectsDock_);
+    const auto objects = std::make_shared<ObjectsPanel>();
+    objects_ = objects.get();
+    objectsDock_ = docks_->addDock("objectsDock", tr("Objects"), objects, ui::Side::right);
+    docks_->tabify(statisticsDock_, objectsDock_);
     statisticsDock_->raise();
-    connect(objects_, &ObjectsPanel::slotActivated, this,
-            [this](qulonglong slot) { locateSlot(static_cast<std::size_t>(slot)); });
+    objects_->slotActivated.connect([this](std::uint64_t slot) { locateSlot(static_cast<std::size_t>(slot)); });
     // Visual chooser for tiles, objects and border brushes, on the left.
-    paletteDock_ = new QDockWidget(tr("Palette"), this);
-    paletteDock_->setObjectName(QStringLiteral("paletteDock"));
-    palette_ = new PalettePanel(paletteDock_);
-    paletteDock_->setWidget(palette_);
-    addDockWidget(Qt::LeftDockWidgetArea, paletteDock_);
-    installationDock_ = new QDockWidget(tr("Installation"), this);
-    installationDock_->setObjectName(QStringLiteral("installationDock"));
-    installation_ = new InstallationPanel(installationDock_);
-    installationDock_->setWidget(installation_);
-    addDockWidget(Qt::LeftDockWidgetArea, installationDock_);
-    tabifyDockWidget(paletteDock_, installationDock_);
+    const auto palette = std::make_shared<PalettePanel>();
+    palette_ = palette.get();
+    paletteDock_ = docks_->addDock("paletteDock", tr("Palette"), palette, ui::Side::left);
+    const auto installation = std::make_shared<InstallationPanel>();
+    installation_ = installation.get();
+    installationDock_ = docks_->addDock("installationDock", tr("Installation"), installation, ui::Side::left);
+    docks_->tabify(paletteDock_, installationDock_);
     installationDock_->hide();
     paletteDock_->raise();
-    connect(installation_, &InstallationPanel::openRequested, this,
-            [this](const QString &path) { openPath(path); });
-    connect(installation_, &InstallationPanel::convertRequested, this, [this] { convertGameOf(currentTab()); });
-    connect(installation_, &InstallationPanel::deployRequested, this,
-            [this] { deployWorld(currentTab()); });
-    connect(installation_, &InstallationPanel::rollBackRequested, this,
-            [this] { rollBackLastDeploy(); });
-    connect(installation_, &InstallationPanel::playtestRequested, this, [this] { playtest(); });
-    connect(installation_, &InstallationPanel::chooseDirectoryRequested, this, [this] {
-        if (auto *item = action(QStringLiteral("fileOpenInstallation"))) {
+    installation_->openRequested.connect([this](const std::string &path) { openPath(path); });
+    installation_->convertRequested.connect([this] { convertGameOf(currentTab()); });
+    installation_->deployRequested.connect([this] { deployWorld(currentTab()); });
+    installation_->rollBackRequested.connect([this] { rollBackLastDeploy(); });
+    installation_->playtestRequested.connect([this] { playtest(); });
+    installation_->chooseDirectoryRequested.connect([this] {
+        if (auto *item = action("fileOpenInstallation")) {
             item->trigger();
         }
     });
     haveDeploys_ = !deployStore_.records().empty();
-    connect(palette_, &PalettePanel::tileChosen, this, [this](int layer, int value) {
+    palette_->tileChosen.connect([this](int layer, int value) {
         auto *tab = currentTab();
         if (tab == nullptr || !tab->document().isWritable()) {
             return;
@@ -2264,29 +1119,29 @@ void MainWindow::createDocks(QMenu *viewMenu) {
         // only for a foreground tile.)
         const bool adaptiveWithTile =
             tool == Tool::adaptive && wanted == SectionKind::foreground &&
-            tab->adaptiveBrush() == QString::fromLatin1(DocumentTab::adaptiveTileBrush);
+            tab->adaptiveBrush() == DocumentTab::adaptiveTileBrush;
         if (tool != Tool::pencil && tool != Tool::line && tool != Tool::rectangle &&
             tool != Tool::fill && !adaptiveWithTile) {
             tab->setTool(Tool::pencil);
         }
         updateUi();
     });
-    connect(palette_, &PalettePanel::presetChosen, this, [this](const QString &id) {
+    palette_->presetChosen.connect([this](const std::string &id) {
         if (choosePreset(id)) {
             updateUi();
         }
     });
-    connect(palette_, &PalettePanel::presetPictureChosen, this, [this](const QString &id, int picture) {
+    palette_->presetPictureChosen.connect([this](const std::string &id, int picture) {
         if (auto *tab = currentTab(); tab && tab->document().isWritable()) {
             choosePreset(id, static_cast<std::int16_t>(picture));
         }
     });
-    connect(palette_, &PalettePanel::presetChannelChosen, this, [this](const QString &id, int channel) {
+    palette_->presetChannelChosen.connect([this](const std::string &id, int channel) {
         if (auto *tab = currentTab(); tab && tab->document().isWritable()) {
             choosePreset(id, {}, static_cast<std::int16_t>(channel));
         }
     });
-    connect(palette_, &PalettePanel::brushChosen, this, [this](const QString &id) {
+    palette_->brushChosen.connect([this](const std::string &id) {
         auto *tab = currentTab();
         if (tab == nullptr || !tab->document().isWritable() ||
             tab->profile() == GameProfile::unknown) {
@@ -2311,17 +1166,16 @@ void MainWindow::createDocks(QMenu *viewMenu) {
         updateUi();
         return changed;
     };
-    connect(palette_, &PalettePanel::worldSizeChosen, this,
-            [editHeader](bool horizontally, bool vertically) {
+    palette_->worldSizeChosen.connect([editHeader](bool horizontally, bool vertically) {
                 editHeader([&](Metadata &metadata) {
                     metadata.scrollsHorizontally = horizontally;
                     metadata.scrollsVertically = vertically;
                 });
             });
-    connect(palette_, &PalettePanel::regionChosen, this, [editHeader](int region) {
+    palette_->regionChosen.connect([editHeader](int region) {
         editHeader([&](Metadata &metadata) { metadata.region = static_cast<std::int16_t>(region); });
     });
-    connect(palette_, &PalettePanel::musicChosen, this, [this, editHeader](int number) {
+    palette_->musicChosen.connect([this, editHeader](int number) {
         editHeader([&](Metadata &metadata) { metadata.music = static_cast<std::int16_t>(number); });
         if (palette_->playWhenChosen()) {
             if (number > 0) {
@@ -2331,36 +1185,33 @@ void MainWindow::createDocks(QMenu *viewMenu) {
             }
         }
     });
-    connect(palette_, &PalettePanel::musicPlayRequested, this,
-            [this](int number) { playMusic(number); });
-    connect(palette_, &PalettePanel::musicStopRequested, this, [this] { music_->stop(); });
-    music_ = new MusicPlayer(this);
-    connect(music_, &MusicPlayer::stateChanged, this, [this] { updateMusicStatus(); });
+    palette_->musicPlayRequested.connect([this](int number) { playMusic(number); });
+    palette_->musicStopRequested.connect([this] { music_->stop(); });
+    music_ = std::make_unique<MusicPlayer>();
+    music_->stateChanged.connect([this] { updateMusicStatus(); });
 
-    connect(palette_, &PalettePanel::artworkDirectoryRequested, this, [this] {
-        if (auto *item = action(QStringLiteral("viewArtworkDirectory"))) {
+    palette_->artworkDirectoryRequested.connect([this] {
+        if (auto *item = action("viewArtworkDirectory")) {
             item->trigger();
         }
     });
     auto *paletteToggle = paletteDock_->toggleViewAction();
-    paletteToggle->setObjectName(QStringLiteral("viewPalette"));
+    commands_["viewPalette"] = paletteToggle;
     paletteToggle->setText(tr("&Palette"));
 
     auto *installationToggle = installationDock_->toggleViewAction();
-    installationToggle->setObjectName(QStringLiteral("viewInstallation"));
+    commands_["viewInstallation"] = installationToggle;
     installationToggle->setText(tr("&Installation"));
 
     auto *objectsToggle = objectsDock_->toggleViewAction();
-    objectsToggle->setObjectName(QStringLiteral("viewObjectsDock"));
+    commands_["viewObjectsDock"] = objectsToggle;
     objectsToggle->setText(tr("Ob&jects Panel"));
 
-    inspectorDock_ = new QDockWidget(tr("Binary Inspector"), this);
-    inspectorDock_->setObjectName(QStringLiteral("inspectorDock"));
-    inspector_ = new InspectorPanel(inspectorDock_);
-    inspectorDock_->setWidget(inspector_);
-    addDockWidget(Qt::BottomDockWidgetArea, inspectorDock_);
+    const auto inspector = std::make_shared<InspectorPanel>();
+    inspector_ = inspector.get();
+    inspectorDock_ = docks_->addDock("inspectorDock", tr("Binary Inspector"), inspector, ui::Side::bottom);
     inspectorDock_->hide();
-    connect(inspector_, &InspectorPanel::offsetChosenByUser, this, [this](qulonglong offset) {
+    inspector_->offsetChosenByUser.connect([this](std::uint64_t offset) {
         if (syncing_) {
             return;
         }
@@ -2369,39 +1220,37 @@ void MainWindow::createDocks(QMenu *viewMenu) {
         syncing_ = false;
     });
     auto *inspectorToggle = inspectorDock_->toggleViewAction();
-    inspectorToggle->setObjectName(QStringLiteral("viewInspector"));
+    commands_["viewInspector"] = inspectorToggle;
     inspectorToggle->setText(tr("&Binary Inspector"));
-    inspectorToggle->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_B));
+    setKeys(inspectorToggle, "Ctrl+B");
 
-    diagnosticsDock_ = new QDockWidget(tr("Diagnostics"), this);
-    diagnosticsDock_->setObjectName(QStringLiteral("diagnosticsDock"));
-    diagnostics_ = new DiagnosticsPanel(diagnosticsDock_);
-    diagnosticsDock_->setWidget(diagnostics_);
-    addDockWidget(Qt::BottomDockWidgetArea, diagnosticsDock_);
-    tabifyDockWidget(inspectorDock_, diagnosticsDock_);
+    const auto diagnostics = std::make_shared<DiagnosticsPanel>();
+    diagnostics_ = diagnostics.get();
+    diagnosticsDock_ = docks_->addDock("diagnosticsDock", tr("Diagnostics"), diagnostics, ui::Side::bottom);
+    docks_->tabify(inspectorDock_, diagnosticsDock_);
     diagnosticsDock_->hide();
-    connect(diagnostics_, &DiagnosticsPanel::findingActivated, this, [this](int index) {
+    diagnostics_->findingActivated.connect([this](int index) {
         const auto &findings = diagnostics_->report().findings;
         if (index >= 0 && static_cast<std::size_t>(index) < findings.size()) {
             locateFinding(findings[static_cast<std::size_t>(index)]);
         }
     });
-    connect(diagnostics_, &DiagnosticsPanel::fixRequested, this, [this](int index) {
+    diagnostics_->fixRequested.connect([this](int index) {
         const auto findings = diagnostics_->report().findings; // copy: applying revalidates
         if (index >= 0 && static_cast<std::size_t>(index) < findings.size()) {
             reviewFix(findings[static_cast<std::size_t>(index)]);
         }
     });
     auto *diagnosticsToggle = diagnosticsDock_->toggleViewAction();
-    diagnosticsToggle->setObjectName(QStringLiteral("viewDiagnostics"));
+    commands_["viewDiagnostics"] = diagnosticsToggle;
     diagnosticsToggle->setText(tr("&Diagnostics"));
 
     auto *minimapToggle = minimapDock_->toggleViewAction();
-    minimapToggle->setObjectName(QStringLiteral("viewMinimap"));
+    commands_["viewMinimap"] = minimapToggle;
     minimapToggle->setText(tr("&Minimap"));
     viewMenu->addAction(minimapToggle);
     auto *statisticsToggle = statisticsDock_->toggleViewAction();
-    statisticsToggle->setObjectName(QStringLiteral("viewStatistics"));
+    commands_["viewStatistics"] = statisticsToggle;
     statisticsToggle->setText(tr("World S&tatistics"));
     viewMenu->addAction(statisticsToggle);
     viewMenu->addAction(paletteToggle);
@@ -2410,30 +1259,27 @@ void MainWindow::createDocks(QMenu *viewMenu) {
     viewMenu->addAction(inspectorToggle);
     viewMenu->addAction(diagnosticsToggle);
     auto *layoutMenu = viewMenu->addMenu(tr("La&yout"));
-    connect(addAction(layoutMenu, QStringLiteral("viewLayoutMapping"), tr("&Mapping")),
-            &QAction::triggered, this, [this] { applyLayout(DockLayout::mapping); });
-    connect(addAction(layoutMenu, QStringLiteral("viewLayoutObjects"), tr("&Objects")),
-            &QAction::triggered, this, [this] { applyLayout(DockLayout::objects); });
-    connect(addAction(layoutMenu, QStringLiteral("viewLayoutValidation"), tr("&Validation")),
-            &QAction::triggered, this, [this] { applyLayout(DockLayout::validation); });
-    connect(addAction(viewMenu, QStringLiteral("viewResetLayout"), tr("&Reset Layout")),
-            &QAction::triggered, this, [this] { resetLayout(); });
+    addAction(layoutMenu, "viewLayoutMapping", tr("&Mapping"))->triggered.connect([this] { applyLayout(DockLayout::mapping); });
+    addAction(layoutMenu, "viewLayoutObjects", tr("&Objects"))->triggered.connect([this] { applyLayout(DockLayout::objects); });
+    addAction(layoutMenu, "viewLayoutValidation", tr("&Validation"))->triggered.connect([this] { applyLayout(DockLayout::validation); });
+    addAction(viewMenu, "viewResetLayout", tr("&Reset Layout"))->triggered.connect([this] { resetLayout(); });
 
     auto *themeMenu = viewMenu->addMenu(tr("&Theme"));
-    auto *themeGroup = new QActionGroup(this);
-    const auto addTheme = [&](const QString &name, const QString &text, Theme theme) {
+    groups_.push_back(std::make_unique<ui::ActionGroup>());
+    auto *themeGroup = groups_.back().get();
+    const auto addTheme = [&](const std::string &name, const std::string &text, Theme theme) {
         auto *item = addAction(themeMenu, name, text);
         item->setCheckable(true);
         themeGroup->addAction(item);
-        connect(item, &QAction::triggered, this, [this, theme] { setTheme(themeKey(theme)); });
+        item->triggered.connect([this, theme] { setTheme(themeKey(theme)); });
     };
-    addTheme(QStringLiteral("viewThemeSystem"), tr("&System"), Theme::system);
-    addTheme(QStringLiteral("viewThemeLight"), tr("&Light"), Theme::light);
-    addTheme(QStringLiteral("viewThemeDark"), tr("&Dark"), Theme::dark);
+    addTheme("viewThemeSystem", tr("&System"), Theme::system);
+    addTheme("viewThemeLight", tr("&Light"), Theme::light);
+    addTheme("viewThemeDark", tr("&Dark"), Theme::dark);
 }
 
 void MainWindow::applyLayout(DockLayout layout) {
-    const auto show = [](QDockWidget *dock, bool visible) {
+    const auto show = [](ui::Dock *dock, bool visible) {
         dock->setVisible(visible);
         if (visible) {
             dock->raise();
@@ -2468,77 +1314,75 @@ void MainWindow::applyLayout(DockLayout layout) {
     }
 }
 
-void MainWindow::setTheme(const QString &key) {
+void MainWindow::setTheme(const std::string &key) {
     const auto theme = themeFromKey(key);
     applyTheme(theme);
-    QSettings().setValue(QStringLiteral("appearance/theme"), themeKey(theme));
+    settings::setText("appearance/theme", themeKey(theme));
     const char *name = theme == Theme::light  ? "viewThemeLight"
                        : theme == Theme::dark ? "viewThemeDark"
                                               : "viewThemeSystem";
-    if (auto *item = action(QString::fromLatin1(name))) {
+    if (auto *item = action(name)) {
         item->setChecked(true);
     }
     refreshToolIcons();
 }
 
 void MainWindow::refreshToolIcons() {
-    const auto ink = QApplication::palette().color(QPalette::WindowText);
+    const auto ink = eggbert::palette().text;
     for (const auto &[tool, item] : toolActions_) {
         item->setIcon(toolIcon(tool, ink));
     }
 }
 
 bool MainWindow::welcomeVisible() const {
-    return central_->currentWidget() == welcome_;
+    return central_->currentIndex() == 0;
 }
 
 void MainWindow::refreshWelcome() {
-    central_->setCurrentWidget(tabCount() == 0 ? welcome_ : static_cast<QWidget *>(tabs_));
+    central_->setCurrentIndex(tabCount() == 0 ? 0 : 1);
     if (tabCount() != 0) {
         return;
     }
-    const auto files = recentFiles();
-    QStringList shown;
+    const auto recent = recentFiles();
+    StringList shown;
     for (int row = 0; row < welcomeRecent_->count(); ++row) {
-        shown << welcomeRecent_->item(row)->data(Qt::UserRole).toString();
+        shown << welcomeRecent_->item(row)->data().toText();
     }
-    if (shown == files) {
+    if (shown == recent) {
         return;
     }
     welcomeRecent_->clear();
-    for (const auto &path : files) {
-        auto *item = new QListWidgetItem(QFileInfo(path).fileName(), welcomeRecent_);
-        item->setData(Qt::UserRole, path);
+    for (const auto &path : recent) {
+        auto *item = welcomeRecent_->addItem(files::name(path));
+        item->setData(path);
         item->setToolTip(path);
     }
 }
 
-GameProfile MainWindow::rememberedProfile(const QString &path) {
+GameProfile MainWindow::rememberedProfile(const std::string &path) {
     const auto key = samePathKey(path);
-    for (const auto &entry : QSettings().value(QStringLiteral("files/games")).toStringList()) {
-        if (entry.mid(2) == key) {
-            return entry.startsWith(QLatin1Char('2'))   ? GameProfile::speedyBlupi2
-                   : entry.startsWith(QLatin1Char('1')) ? GameProfile::speedyBlupi1
+    for (const auto &entry : settings::list("files/games")) {
+        if (entry.substr(std::min<std::size_t>(2, entry.size())) == key) {
+            return entry.starts_with('2')   ? GameProfile::speedyBlupi2
+                   : entry.starts_with('1') ? GameProfile::speedyBlupi1
                                                         : GameProfile::unknown;
         }
     }
     return GameProfile::unknown;
 }
 
-void MainWindow::rememberProfile(const QString &path, GameProfile profile) {
+void MainWindow::rememberProfile(const std::string &path, GameProfile profile) {
     const auto key = samePathKey(path);
-    QSettings settings;
-    auto entries = settings.value(QStringLiteral("files/games")).toStringList();
-    entries.removeIf([&](const QString &entry) { return entry.mid(2) == key; });
+    auto entries = settings::list("files/games");
+    std::erase_if(entries, [&](const std::string &entry) { return entry.substr(std::min<std::size_t>(2, entry.size())) == key; });
     if (profile != GameProfile::unknown) {
-        entries.prepend((profile == GameProfile::speedyBlupi2 ? QStringLiteral("2|")
-                                                               : QStringLiteral("1|")) +
-                        key);
+        entries.insert(entries.begin(),
+                       (profile == GameProfile::speedyBlupi2 ? "2|" : "1|") + key);
     }
     while (entries.size() > 300) {
-        entries.removeLast();
+        entries.pop_back();
     }
-    settings.setValue(QStringLiteral("files/games"), entries);
+    settings::setList("files/games", entries);
 }
 
 void MainWindow::adoptGameOfFolder(DocumentTab *tab) {
@@ -2549,15 +1393,17 @@ void MainWindow::adoptGameOfFolder(DocumentTab *tab) {
     if (tab->file().isTextWorld()) {
         tab->setProfile(GameProfile::mobileEggbert);
         if (gameDirectoryFor(GameProfile::mobileEggbert) == nullptr) {
-            auto folder = QFileInfo(tab->file().path()).dir();
+            auto folder = files::parent(tab->file().path());
             for (int level = 0; level < 3; ++level) {
-                if (!GameAssets::mobileContentDirectory(folder.absolutePath()).isEmpty()) {
-                    loadArtwork(folder.absolutePath(), GameProfile::mobileEggbert, false);
+                if (!GameAssets::mobileContentDirectory(folder).empty()) {
+                    loadArtwork(folder, GameProfile::mobileEggbert, false);
                     break;
                 }
-                if (!folder.cdUp()) {
+                const auto above = files::parent(folder);
+                if (above.empty() || above == folder) {
                     break;
                 }
+                folder = above;
             }
         }
         return;
@@ -2569,68 +1415,40 @@ void MainWindow::adoptGameOfFolder(DocumentTab *tab) {
         return;
     }
     // A world inside a game's DATA folder belongs to that game.
-    const QFileInfo info(tab->file().path());
-    const auto folder = info.dir();
-    if (folder.dirName().compare(QLatin1String("data"), Qt::CaseInsensitive) != 0) {
+    const auto folder = files::parent(tab->file().path());
+    if (!text::equalsIgnoringCase(files::name(folder), "data")) {
         return;
     }
-    auto gameDirectory = folder;
-    if (!gameDirectory.cdUp()) {
-        return;
-    }
+    const auto gameDirectory = files::parent(folder);
     if (installedGame == GameProfile::speedyBlupi1 || installedGame == GameProfile::speedyBlupi2) {
         tab->setProfile(installedGame);
         return;
     }
-    const auto detected = detectGameProfile(gameDirectory.absolutePath());
+    const auto detected = detectGameProfile(gameDirectory);
     if (detected.profile == GameProfile::unknown) {
         return;
     }
     tab->setProfile(detected.profile);
     // Its graphics too, unless a directory was already chosen for that game.
     if (gameDirectoryFor(detected.profile) == nullptr) {
-        loadArtwork(gameDirectory.absolutePath(), detected.profile, false);
+        loadArtwork(gameDirectory, detected.profile, false);
     }
     statusBar()->showMessage(
         tr("%1: recognised from its folder as %2.")
-            .arg(info.fileName(), profileDisplayName(detected.profile)),
+            .arg(files::name(tab->file().path()), profileDisplayName(detected.profile)),
         8000);
 }
 
-void MainWindow::dragEnterEvent(QDragEnterEvent *event) {
-    if (event->mimeData()->hasUrls()) {
-        for (const auto &url : event->mimeData()->urls()) {
-            if (url.isLocalFile()) {
-                event->acceptProposedAction();
-                return;
-            }
-        }
-    }
-}
-
-void MainWindow::dropEvent(QDropEvent *event) {
-    bool opened = false;
-    for (const auto &url : event->mimeData()->urls()) {
-        if (url.isLocalFile() && QFileInfo(url.toLocalFile()).isFile()) {
-            opened = openPath(url.toLocalFile()) != nullptr || opened;
-        }
-    }
-    if (opened) {
-        event->acceptProposedAction();
-    }
-}
-
 void MainWindow::applyPreferences() {
-    const QSettings settings;
-    setTheme(settings.value(QStringLiteral("appearance/theme"), QStringLiteral("system")).toString());
-    inspector_->setBytesPerRow(settings.value(QStringLiteral("inspector/bytesPerRow"), 16).toInt());
-    experimental_ = settings.value(QStringLiteral("experimental/enabled"), false).toBool();
+    setTheme(settings::text("appearance/theme", "system"));
+    inspector_->setBytesPerRow(settings::number("inspector/bytesPerRow", 16));
+    experimental_ = settings::flag("experimental/enabled", false);
     shareCustomRules();
     updateUi();
 }
 
 void MainWindow::setExperimental(bool enabled) {
-    QSettings().setValue(QStringLiteral("experimental/enabled"), enabled);
+    settings::setFlag("experimental/enabled", enabled);
     experimental_ = enabled;
     shareCustomRules();
     updateUi();
@@ -2647,28 +1465,26 @@ void MainWindow::shareCustomRules() {
     rebuildPresets(currentTab() != nullptr ? currentTab()->profile() : GameProfile::unknown);
 }
 
-bool MainWindow::loadCustomBorderRules(const QString &path) {
-    QFile file(path);
-    if (!file.open(QIODevice::ReadOnly) || file.size() > 1024 * 1024) {
+bool MainWindow::loadCustomBorderRules(const std::string &path) {
+    const auto content = files::read(path, 1024 * 1024);
+    if (!content) {
         prompts.error(tr("Custom Border Rules"),
                       tr("%1 cannot be read (or is larger than 1 MiB).").arg(path));
         return false;
     }
-    const auto text = file.readAll();
-    auto parsed = parseCustomBorderRules(
-        std::string_view(text.constData(), static_cast<std::size_t>(text.size())));
+    auto parsed = parseCustomBorderRules(*content);
     if (!parsed) {
         prompts.error(tr("Custom Border Rules"),
-                      tr("%1\n%2").arg(path, QString::fromStdString(parsed.error())));
+                      tr("%1\n%2").arg(path, parsed.error()));
         return false;
     }
     customRules_ =
         std::make_shared<const std::vector<CustomBorderRule>>(std::move(parsed.value()));
-    QSettings().setValue(QStringLiteral("experimental/borderRules"), path);
+    settings::setText("experimental/borderRules", path);
     shareCustomRules();
     updateUi();
     statusBar()->showMessage(
-        tr("%n custom border rule(s) loaded", nullptr, static_cast<int>(customRules_->size())),
+        tr("%n custom border rule(s) loaded", static_cast<int>(customRules_->size())),
         6000);
     return true;
 }
@@ -2678,16 +1494,14 @@ bool MainWindow::editBytes(DocumentTab *tab) {
         return false;
     }
     const auto choice =
-        prompts.editBytes(tab, static_cast<qulonglong>(inspector_->cursorOffset()));
-    if (!choice || choice->second.isEmpty()) {
+        prompts.editBytes(tab, static_cast<std::uint64_t>(inspector_->cursorOffset()));
+    if (!choice || choice->second.empty()) {
         return false;
     }
     const auto offset = static_cast<std::size_t>(choice->first);
     const auto &bytes = choice->second;
     EditBuilder builder(tab->document());
-    if (!builder.setBytes(offset, std::span<const std::byte>(
-                                      reinterpret_cast<const std::byte *>(bytes.constData()),
-                                      static_cast<std::size_t>(bytes.size())))) {
+    if (!builder.setBytes(offset, bytesOf(bytes))) {
         prompts.error(tr("Edit Bytes"),
                       tr("%1 byte(s) at offset %2 do not fit in the file (%3 bytes); its "
                          "length never changes.")
@@ -2697,7 +1511,7 @@ bool MainWindow::editBytes(DocumentTab *tab) {
         return false;
     }
     auto transaction =
-        builder.build(tr("Edit bytes at offset %1").arg(offset).toStdString());
+        builder.build(tr("Edit bytes at offset %1").arg(offset));
     if (transaction.empty()) {
         statusBar()->showMessage(tr("Nothing would change."), 5000);
         return false;
@@ -2712,14 +1526,12 @@ bool MainWindow::editBytes(DocumentTab *tab) {
     }
     const auto parts = tab->document().protectedPartsOf(transaction);
     if (!parts.empty()) {
-        QStringList lines;
+        StringList lines;
         for (const auto &part : parts) {
             const auto location = locateOffset(tab->document().probe(), part.offset);
             const auto what =
                 location.headerField
-                    ? QString::fromUtf8(headerField(*location.headerField).name.data(),
-                                        static_cast<qsizetype>(
-                                            headerField(*location.headerField).name.size()))
+                    ? std::string(headerField(*location.headerField).name)
                     : tr("bytes after the world");
             lines << tr("offsets %1 to %2 (%3)")
                          .arg(part.offset)
@@ -2729,7 +1541,7 @@ bool MainWindow::editBytes(DocumentTab *tab) {
         if (!prompts.confirmProtectedEdit(
                 tab, tr("This edit changes bytes the editor normally preserves because their "
                         "meaning is not verified:\n%1\n\nChange them anyway?")
-                         .arg(lines.join(QLatin1Char('\n'))))) {
+                         .arg(lines.join("\n")))) {
             return false;
         }
         return tab->applyExpertTransaction(std::move(transaction));
@@ -2758,87 +1570,79 @@ bool MainWindow::fitSelection() {
     return false;
 }
 
-QString MainWindow::resourceText(const QString &name) {
-    QFile file(QStringLiteral(":/docs/") + name);
-    if (!file.open(QIODevice::ReadOnly)) {
-        return {};
-    }
-    return QString::fromUtf8(file.readAll());
+std::string MainWindow::resourceText(const std::string &name) {
+    const auto page = resource("docs/" + name);
+    return std::string(page.empty() ? resource(name) : page);
 }
 
-QString MainWindow::shortcutsText() const {
-    QStringList lines;
-    for (const auto *item : findChildren<QAction *>()) {
-        if (item->shortcut().isEmpty() || item->objectName().isEmpty()) {
+std::string MainWindow::shortcutsText() const {
+    StringList lines;
+    for (const auto &[name, item] : commands_) {
+        if (item->shortcuts().empty()) {
             continue;
         }
-        lines << QStringLiteral("%1\t%2")
-                     .arg(item->shortcut().toString(QKeySequence::NativeText).leftJustified(18),
-                          item->text().remove(QLatin1Char('&')));
+        auto keys = item->shortcut().getDisplayText();
+        keys.resize(std::max<std::size_t>(keys.size(), 18), ' ');
+        lines << keys + "\t" + ui::withoutMnemonic(item->text());
     }
-    lines.sort(Qt::CaseInsensitive);
-    lines << QString()
+    std::ranges::sort(lines, {}, [](const std::string &line) { return text::lower(line); });
+    lines << std::string()
           << tr("Canvas: arrow keys move the cell cursor (Shift: ten cells, Ctrl: pan); Space or "
                 "Enter applies the tool; Ctrl+wheel zooms; middle button or Alt+drag pans.");
-    return lines.join(QLatin1Char('\n'));
+    return lines.join("\n");
 }
 
-QString MainWindow::aboutText() {
+std::string MainWindow::aboutText() {
     return tr("Eggbert Editor %1\n\nA lossless desktop editor for individual world files of "
               "Speedy Blupi / Speedy Eggbert, Speedy Blupi II / Speedy Eggbert 2 and Mobile "
               "Eggbert.\n\n"
               "Licensed under the GNU General Public License version 3 only. It comes with no "
-              "warranty. It contains no game artwork or game data.\n\nBuilt with Qt %2, "
-              "running on Qt %3.")
-        .arg(QStringLiteral(EGGBERT_EDITOR_VERSION), QStringLiteral(QT_VERSION_STR),
-             QString::fromLatin1(qVersion()));
+              "warranty. It contains no game artwork or game data.\n\nIts windows are "
+              "drawn with cna-ui.")
+        .arg(EGGBERT_EDITOR_VERSION);
 }
 
-QString MainWindow::diagnosticsBundleText(const DocumentTab *tab) {
-    QStringList lines;
-    lines << QStringLiteral("Eggbert Editor diagnostics bundle");
-    lines << QStringLiteral("Editor version: %1").arg(QStringLiteral(EGGBERT_EDITOR_VERSION));
-    lines << QStringLiteral("Qt: built with %1, running %2")
-                 .arg(QStringLiteral(QT_VERSION_STR), QString::fromLatin1(qVersion()));
-    lines << QStringLiteral("Platform: %1, %2, %3")
-                 .arg(QSysInfo::prettyProductName(), QSysInfo::currentCpuArchitecture(),
-                      QGuiApplication::platformName());
+std::string MainWindow::diagnosticsBundleText(const DocumentTab *tab) {
+    StringList lines;
+    lines << "Eggbert Editor diagnostics bundle";
+    lines << Phrase("Editor version: %1").arg(EGGBERT_EDITOR_VERSION);
+    lines << "Interface: cna-ui";
+    lines << Phrase("Platform: %1, %2").arg(systemName(), processorName());
     if (tab == nullptr) {
-        lines << QString() << QStringLiteral("No document is open.");
-        return lines.join(QLatin1Char('\n'));
+        lines << std::string() << "No document is open.";
+        return lines.join("\n");
     }
-    lines << QString() << QStringLiteral("== Document ==");
+    lines << std::string() << "== Document ==";
     // The file name only: a full path can reveal personal folder names.
-    lines << propertiesText(*tab).replace(tab->file().path(),
-                                          QFileInfo(tab->file().path()).fileName());
-    lines << QString() << QStringLiteral("== World Doctor ==");
+    lines << text::replaced(propertiesText(*tab), tab->file().path(),
+                            files::name(tab->file().path()));
+    lines << std::string() << "== World Doctor ==";
     const auto report = runDoctor(tab->document().view(), tab->profile());
     for (const auto &finding : report.findings) {
         const auto severity = severityName(finding.severity);
-        lines << QStringLiteral("[%1] %2 @%3+%4: %5")
-                     .arg(QString::fromUtf8(severity.data(), static_cast<qsizetype>(severity.size())),
-                          QString::fromUtf8(finding.ruleId.data(),
-                                            static_cast<qsizetype>(finding.ruleId.size())))
+        lines << Phrase("[%1] %2 @%3+%4: %5")
+                     .arg(std::string(severity),
+                          std::string(finding.ruleId))
                      .arg(finding.range.offset)
                      .arg(finding.range.size)
-                     .arg(QString::fromStdString(finding.message));
+                     .arg(finding.message);
     }
     if (report.findings.empty()) {
-        lines << QStringLiteral("No findings.");
+        lines << "No findings.";
     }
-    lines << QString() << QStringLiteral("== Changes since opened ==");
+    lines << std::string() << "== Changes since opened ==";
     lines << formatByteDifferences(tab->document(), true);
-    lines << QString() << QStringLiteral("== Unsaved changes ==");
+    lines << std::string() << "== Unsaved changes ==";
     lines << formatByteDifferences(tab->document(), false);
-    return lines.join(QLatin1Char('\n'));
+    return lines.join("\n");
 }
 
-bool MainWindow::saveDiagnosticsBundle(const QString &path) {
-    QSaveFile file(path);
-    const auto text = diagnosticsBundleText(currentTab()).toUtf8();
-    if (!file.open(QIODevice::WriteOnly) || file.write(text) != text.size() || !file.commit()) {
+bool MainWindow::saveDiagnosticsBundle(const std::string &path) {
+    std::string error;
+    const auto text = diagnosticsBundleText(currentTab());
+    if (!files::write(path, text, &error)) {
         prompts.error(tr("Diagnostics Bundle"),
-                      tr("%1 was not written.\n%2").arg(path, file.errorString()));
+                      tr("%1 was not written.\n%2").arg(path, error));
         return false;
     }
     statusBar()->showMessage(tr("Diagnostics bundle saved to %1").arg(path), 6000);
@@ -2846,7 +1650,10 @@ bool MainWindow::saveDiagnosticsBundle(const QString &path) {
 }
 
 void MainWindow::resetLayout() {
-    restoreState(defaultState_);
+    docks_->restoreState(defaultState_);
+    for (auto *item : barToggles_) {
+        item->setChecked(true);
+    }
     paletteDock_->show();
     minimapDock_->show();
     statisticsDock_->show();
@@ -2872,7 +1679,7 @@ std::size_t MainWindow::locateTileValue(SectionKind layer, std::int16_t value) {
     tab->canvas()->setHighlights(std::move(cells), {});
     updateUi();
     statusBar()->showMessage(
-        tr("%n cell(s) store value %1 in the %2 layer", nullptr, static_cast<int>(count))
+        tr("%n cell(s) store value %1 in the %2 layer", static_cast<int>(count))
             .arg(value)
             .arg(layer == SectionKind::foreground ? tr("foreground") : tr("bigDecor")),
         8000);
@@ -2892,8 +1699,7 @@ std::size_t MainWindow::locateObjects(ObjectKey key, std::int16_t value) {
         tab->canvas()->centerOnWorld(record.posCurrent.x, record.posCurrent.y);
     }
     tab->canvas()->setHighlights({}, std::move(matches));
-    statusBar()->showMessage(tr("%n active object record(s) match", nullptr,
-                                static_cast<int>(count)),
+    statusBar()->showMessage(tr("%n active object record(s) match", static_cast<int>(count)),
                              8000);
     return count;
 }
@@ -2919,7 +1725,7 @@ bool MainWindow::locateOffsetRange(std::size_t offset, std::size_t size) {
     }
     const auto view = tab->document().view();
     const auto location = locateOffset(view.probe(), offset);
-    QString where;
+    std::string where;
     switch (location.area) {
     case OffsetArea::foreground:
     case OffsetArea::bigDecor:
@@ -2944,9 +1750,7 @@ bool MainWindow::locateOffsetRange(std::size_t offset, std::size_t size) {
     case OffsetArea::header:
         where = location.headerField
                     ? tr("header field %1")
-                          .arg(QString::fromUtf8(headerField(*location.headerField).name.data(),
-                                                 static_cast<qsizetype>(
-                                                     headerField(*location.headerField).name.size())))
+                          .arg(std::string(headerField(*location.headerField).name))
                     : tr("header");
         break;
     case OffsetArea::suffix:
@@ -3001,20 +1805,19 @@ bool MainWindow::locateSlot(std::size_t slot) {
     return true;
 }
 
-bool MainWindow::destinationAvailable(const QString &path, QWidget *owner) {
+bool MainWindow::destinationAvailable(const std::string &path, const void *owner) {
     for (int index = 0; index < tabCount(); ++index) {
         auto *tab = tabAt(index);
-        if (tab != owner && sameWorldPath(path, tab->file().path())) {
+        if (tab != owner && files::same(path, tab->file().path())) {
             setCurrentTab(tab);
             prompts.error(tr("File in use"), tr("The destination is open in the editor. Choose another file.\n%1").arg(path));
             return false;
         }
     }
     for (auto *editor : textWorldEditors()) {
-        if (editor != owner && sameWorldPath(path, editor->path())) {
+        if (editor != owner && files::same(path, editor->path())) {
             editor->show();
-            editor->raise();
-            editor->activateWindow();
+            editor->activate();
             prompts.error(tr("File in use"), tr("The destination is open in the editor. Choose another file.\n%1").arg(path));
             return false;
         }
@@ -3023,7 +1826,7 @@ bool MainWindow::destinationAvailable(const QString &path, QWidget *owner) {
 }
 
 bool MainWindow::exportPng(DocumentTab *tab, const PngExportOptions &options,
-                           const QString &path) {
+                           const std::string &path) {
     if (tab == nullptr) {
         return false;
     }
@@ -3064,7 +1867,7 @@ void MainWindow::chooseInstallation(bool showArtworkReport) {
     }
 }
 
-bool MainWindow::loadArtwork(const QString &directory, GameProfile profile, bool selectInstallation) {
+bool MainWindow::loadArtwork(const std::string &directory, GameProfile profile, bool selectInstallation) {
     const auto assets = installations_.load(directory, profile, selectInstallation);
     if (!assets) {
         return false;
@@ -3079,14 +1882,14 @@ bool MainWindow::loadArtwork(const QString &directory, GameProfile profile, bool
 
 void MainWindow::setArtworkEnabled(bool enabled) {
     artworkEnabled_ = enabled;
-    QSettings().setValue(QStringLiteral("artwork/enabled"), enabled);
+    settings::setFlag("artwork/enabled", enabled);
     applyArtworkToTabs();
     updateUi();
 }
 
 void MainWindow::setAnimated(bool animated) {
     animate_ = animated;
-    QSettings().setValue(QStringLiteral("view/animate"), animated);
+    settings::setFlag("view/animate", animated);
     applyArtworkToTabs();
     updateUi();
 }
@@ -3101,8 +1904,8 @@ void MainWindow::applyArtworkToTabs() {
     }
 }
 
-QString MainWindow::artworkReport() const {
-    QStringList lines;
+std::string MainWindow::artworkReport() const {
+    StringList lines;
     lines << tr("Artwork is read from a game directory you choose. The directory is never "
                 "modified, nothing from it is copied into world files, and the editor works "
                 "without it.");
@@ -3111,18 +1914,18 @@ QString MainWindow::artworkReport() const {
                 "Speedy Eggbert 1 and Speedy Eggbert 2; other editions may differ, and anything "
                 "that cannot be validated is drawn schematically.");
     for (const auto profile : gamesWithArtwork) {
-        lines << QString() << profileDisplayName(profile);
+        lines << std::string() << profileDisplayName(profile);
         const auto &assets = installations_.assets(profile);
         if (assets == nullptr) {
             lines << tr("  No directory chosen.");
             continue;
         }
-        lines << QStringLiteral("  ") + assets->directory();
+        lines << std::string("  ") + assets->directory();
         for (const auto &line : assets->report()) {
-            lines << QStringLiteral("  ") + line;
+            lines << std::string("  ") + line;
         }
     }
-    return lines.join(QLatin1Char('\n'));
+    return lines.join("\n");
 }
 
 bool MainWindow::locateFinding(const Finding &finding) {
@@ -3196,21 +1999,19 @@ bool MainWindow::find(const FindQuery &query) {
 }
 
 void MainWindow::connectTab(DocumentTab *tab) {
-    connect(tab, &DocumentTab::documentChanged, tab,
-            [tab] { tab->canvas()->clearHighlights(); });
-    connect(tab, &DocumentTab::documentChanged, this, [this] { updateUi(); });
-    connect(tab, &DocumentTab::documentChanged, autosaveTimer_, qOverload<>(&QTimer::start));
-    connect(tab, &DocumentTab::toolStateChanged, this, [this] { updateUi(); });
-    connect(tab, &DocumentTab::selectionChanged, this, [this] { updateUi(); });
-    connect(tab, &DocumentTab::objectSelectionChanged, this, [this] { updateUi(); });
+    tab->documentChanged.connect([tab] { tab->canvas()->clearHighlights(); });
+    tab->documentChanged.connect([this] { updateUi(); });
+    tab->documentChanged.connect([this] { autosaveTimer_->start(); });
+    tab->toolStateChanged.connect([this] { updateUi(); });
+    tab->selectionChanged.connect([this] { updateUi(); });
+    tab->objectSelectionChanged.connect([this] { updateUi(); });
     tab->confirmBroadEdit = [this, tab](const BroadEditPreview &preview) {
         return prompts.confirmBroadEdit(tab, preview);
     };
-    connect(tab, &DocumentTab::profileChanged, this, [this] { updateUi(); });
-    connect(tab, &DocumentTab::statusMessage, this,
-            [this](const QString &message) { statusBar()->showMessage(message, 6000); });
-    connect(tab->canvas(), &WorldCanvas::hoveredCellChanged, this, [this] { updateStatus(); });
-    connect(tab->canvas(), &WorldCanvas::cursorCellChanged, this, [this, tab] {
+    tab->profileChanged.connect([this] { updateUi(); });
+    tab->statusMessage.connect([this](const std::string &message) { statusBar()->showMessage(message, 6000); });
+    tab->canvas()->hoveredCellChanged.connect([this] { updateStatus(); });
+    tab->canvas()->cursorCellChanged.connect([this, tab] {
         updateStatus();
         if (tab != currentTab() || tab->document().probe().descriptor == nullptr) {
             return;
@@ -3220,7 +2021,7 @@ void MainWindow::connectTab(DocumentTab *tab) {
             showInInspector(range->offset, range->size);
         }
     });
-    connect(tab, &DocumentTab::objectSelectionChanged, this, [this, tab] {
+    tab->objectSelectionChanged.connect([this, tab] {
         if (tab != currentTab() || !tab->selectedSlot() ||
             tab->document().probe().descriptor == nullptr) {
             return;
@@ -3230,10 +2031,10 @@ void MainWindow::connectTab(DocumentTab *tab) {
             showInInspector(range->offset, range->size);
         }
     });
-    connect(tab->canvas(), &WorldCanvas::viewChanged, this, [this] { updateStatus(); });
+    tab->canvas()->viewChanged.connect([this] { updateStatus(); });
 }
 
-DocumentTab *MainWindow::openPath(const QString &path) {
+DocumentTab *MainWindow::openPath(const std::string &path) {
     const auto key = samePathKey(path);
     for (int index = 0; index < tabCount(); ++index) {
         if (samePathKey(tabAt(index)->file().path()) == key) {
@@ -3244,15 +2045,10 @@ DocumentTab *MainWindow::openPath(const QString &path) {
     // A demo recording starts with the same four bytes as a revision 1.0
     // world; it is shown as what it is instead of as a damaged world.
     {
-        QFile file(path);
-        if (file.size() <= 1024 * 1024 && file.open(QIODevice::ReadOnly)) {
-            const auto bytes = file.readAll();
-            if (looksLikeDemoRecording({reinterpret_cast<const std::byte *>(bytes.constData()),
-                                        static_cast<std::size_t>(bytes.size())})) {
-                file.close();
-                openDemoRecording(path);
-                return nullptr; // not a world: it has a window of its own
-            }
+        const auto start = files::read(path, 1024 * 1024);
+        if (start && looksLikeDemoRecording(bytesOf(*start))) {
+            openDemoRecording(path);
+            return nullptr; // not a world: it has a window of its own
         }
     }
     auto loaded = DocumentFile::load(path);
@@ -3268,19 +2064,20 @@ DocumentTab *MainWindow::openPath(const QString &path) {
                       tr("%1 could not be opened.\n%2").arg(path, loaded.error().detail));
         return nullptr;
     }
-    auto *tab = new DocumentTab(std::move(loaded.value()), tabs_);
+    const auto page = std::make_shared<DocumentTab>(std::move(loaded.value()));
+    auto *tab = page.get();
     tab->setCustomBorderRules(experimental_ ? customRules_ : nullptr);
     {
-        const QSettings settings;
         auto options = tab->canvas()->renderOptions();
-        options.showGrid = settings.value(QStringLiteral("view/grid"), options.showGrid).toBool();
+        options.showGrid = settings::flag("view/grid", options.showGrid);
         options.showLabels =
-            settings.value(QStringLiteral("view/labels"), options.showLabels).toBool();
+            settings::flag("view/labels", options.showLabels);
         tab->canvas()->setRenderOptions(options);
     }
     connectTab(tab);
     adoptGameOfFolder(tab);
-    const auto index = tabs_->addTab(tab, tab->title());
+    tabs_->addTab(page, tab->title());
+    const auto index = tabs_->indexOf(tab);
     tabs_->setTabToolTip(index, tab->file().path());
     tabs_->setCurrentIndex(index);
     addRecentFile(tab->file().path());
@@ -3340,7 +2137,7 @@ bool MainWindow::saveTabAs(DocumentTab *tab) {
     const auto previousPath = tab->file().path();
     const auto path = tab->file().isTextWorld() ? prompts.saveTextWorldAsPath(previousPath)
                                                 : prompts.saveAsPath(previousPath);
-    if (path.isEmpty()) {
+    if (path.empty()) {
         return false;
     }
     if (!destinationAvailable(path, tab)) {
@@ -3368,7 +2165,7 @@ bool MainWindow::saveTabAs(DocumentTab *tab) {
 }
 
 bool MainWindow::saveAll() {
-    QStringList paths;
+    StringList paths;
     std::vector<DocumentTab *> modified;
     bool installationFiles = false;
     for (int index = 0; index < tabCount(); ++index) {
@@ -3389,14 +2186,14 @@ bool MainWindow::saveAll() {
                 const auto &file = tab->file();
                 const auto bytes = file.savedContent();
                 if (file.diskState() != DiskState::unchanged ||
-                    !recovery_.writeSnapshot(file.path(), tr("Before Save All"), asBytes(bytes), asBytes(bytes))) {
+                    !recovery_.writeSnapshot(file.path(), tr("Before Save All"), bytesOf(bytes), bytesOf(bytes))) {
                     prompts.error(tr("Save All"), tr("Could not back up %1. Check the file on disk and the recovery directory. No worlds were saved.").arg(file.path()));
                     return false;
                 }
             }
         }
     }
-    QStringList results;
+    StringList results;
     bool allSaved = true;
     for (auto *tab : modified) {
         const bool saved = saveTab(tab);
@@ -3404,7 +2201,7 @@ bool MainWindow::saveAll() {
         allSaved &= saved;
     }
     if (installationFiles) {
-        prompts.showDocument(tr("Save All"), results.join(QLatin1Char('\n')), false);
+        prompts.showDocument(tr("Save All"), results.join("\n"), false);
     }
     return allSaved;
 }
@@ -3428,7 +2225,7 @@ bool MainWindow::revertTab(DocumentTab *tab) {
 }
 
 void MainWindow::flushAutosave() {
-    QStringList failures;
+    StringList failures;
     autosaveTimer_->stop();
     for (int index = 0; index < tabCount(); ++index) {
         auto *tab = tabAt(index);
@@ -3436,31 +2233,30 @@ void MainWindow::flushAutosave() {
         if (document.isModified()) {
             // What Save would write: a text world is kept as text here too.
             const auto current = tab->file().currentContent();
-            if (current && recovery_.writeAutosave(tab->file().path(), asBytes(tab->file().savedContent()), asBytes(*current))) {
-                tab->setProperty("lastAutosave", QDateTime::currentDateTime());
+            if (current && recovery_.writeAutosave(tab->file().path(), bytesOf(tab->file().savedContent()), bytesOf(*current))) {
+                lastAutosave_[tab] = now();
             } else {
-                const auto last = tab->property("lastAutosave").toDateTime();
+                const auto last = lastAutosave_.find(tab);
                 failures << tr("%1 — %2. Last successful copy: %3")
                     .arg(tab->file().path(), current ? tr("Could not write to %1").arg(recovery_.directory()) : current.error(),
-                         last.isValid() ? QLocale().toString(last, QLocale::ShortFormat) : tr("none this session"));
+                         last != lastAutosave_.end() ? shownTime(last->second) : tr("none this session"));
             }
         } else {
             recovery_.removeAutosave(tab->file().path());
         }
     }
-    autosaveWarning_->setText(tr("Autosave failed: %1").arg(failures.value(0).section(QStringLiteral(" — "), 0, 0)));
-    autosaveWarning_->setToolTip(failures.join(QLatin1Char('\n')));
-    autosaveWarning_->setVisible(!failures.isEmpty());
+    autosaveWarning_->setText(tr("Autosave failed: %1").arg(failures.empty() ? std::string() : text::before(failures.front(), " — ")));
+    autosaveWarning_->setToolTip(failures.join("\n"));
+    autosaveWarning_->setVisible(!failures.empty());
 }
 
 int MainWindow::checkRecovery() {
     int restored = 0;
     const auto damaged = recovery_.damagedFiles();
-    if (!damaged.isEmpty()) {
+    if (!damaged.empty()) {
         prompts.error(tr("Recovery"),
-                      tr("%n file(s) in the recovery folder are damaged and were not used:\n%1",
-                         nullptr, static_cast<int>(damaged.size()))
-                          .arg(damaged.join(QLatin1Char('\n'))));
+                      tr("%n file(s) in the recovery folder are damaged and were not used:\n%1", static_cast<int>(damaged.size()))
+                          .arg(damaged.join("\n")));
     }
     for (const auto &entry : recovery_.autosaves()) {
         const auto payload = recovery_.read(entry);
@@ -3468,23 +2264,20 @@ int MainWindow::checkRecovery() {
             continue;
         }
         // Restoring is offered only onto the very bytes the copy was made from.
-        QString detail = tr("The world file is unchanged since then.");
+        std::string detail = tr("The world file is unchanged since then.");
         bool canRestore = false;
         {
-            QFile file(entry.originalPath);
-            if (!file.exists()) {
+            const auto onDisk = files::read(entry.originalPath);
+            if (!files::exists(entry.originalPath)) {
                 detail = tr("The world file no longer exists; the changes can be saved as a copy.");
-            } else if (!file.open(QIODevice::ReadOnly)) {
+            } else if (!onDisk) {
                 detail = tr("The world file cannot be read; the changes can be saved as a copy.");
             } else {
-                const auto onDisk = file.readAll();
                 // A text world's copy is text of any length.
-                const bool text = looksLikeTextWorld(std::string_view(
-                    payload->constData(), static_cast<std::size_t>(payload->size())));
-                canRestore = onDisk.size() == entry.baseSize &&
-                             QCryptographicHash::hash(onDisk, QCryptographicHash::Sha256) ==
-                                 entry.baseSha256 &&
-                             (text || onDisk.size() == payload->size());
+                const bool text = looksLikeTextWorld(*payload);
+                canRestore = static_cast<std::int64_t>(onDisk->size()) == entry.baseSize &&
+                             sha256(*onDisk) == entry.baseSha256 &&
+                             (text || onDisk->size() == payload->size());
                 if (!canRestore) {
                     detail = tr("The world file has changed since then; the changes can be saved "
                                 "as a copy.");
@@ -3497,7 +2290,7 @@ int MainWindow::checkRecovery() {
                 break;
             }
             auto *tab = openPath(entry.originalPath);
-            std::expected<std::vector<std::byte>, QString> wanted = std::unexpected(QString());
+            std::expected<std::vector<std::byte>, std::string> wanted = std::unexpected(std::string());
             if (tab != nullptr) {
                 wanted = tab->file().documentBytesOf(*payload);
             }
@@ -3514,14 +2307,11 @@ int MainWindow::checkRecovery() {
             break;
         }
         case RecoveryChoice::saveCopy: {
-            const auto target = prompts.saveAsPath(entry.originalPath + QStringLiteral(".recovered"));
-            if (target.isEmpty()) {
+            const auto target = prompts.saveAsPath(entry.originalPath + ".recovered");
+            if (target.empty()) {
                 break;
             }
-            QSaveFile file(target);
-            file.setDirectWriteFallback(false);
-            if (file.open(QIODevice::WriteOnly) && file.write(*payload) == payload->size() &&
-                file.commit()) {
+            if (files::write(target, *payload)) {
                 recovery_.remove(entry);
             } else {
                 prompts.error(tr("Recovery"), tr("%1 was not written.").arg(target));
@@ -3540,16 +2330,20 @@ int MainWindow::checkRecovery() {
 
 EncyclopediaDialog *MainWindow::showEncyclopedia() {
     if (encyclopedia_ == nullptr) {
-        encyclopedia_ = new EncyclopediaDialog(this);
+        encyclopedia_ = std::make_unique<EncyclopediaDialog>(stage_);
         // The same choices the Palette makes, through the same handlers.
-        connect(encyclopedia_, &EncyclopediaDialog::tileChosen, palette_,
-                &PalettePanel::tileChosen);
-        connect(encyclopedia_, &EncyclopediaDialog::presetPictureChosen, palette_, &PalettePanel::presetPictureChosen);
-        connect(encyclopedia_, &EncyclopediaDialog::presetChannelChosen, palette_, &PalettePanel::presetChannelChosen);
-        connect(encyclopedia_, &EncyclopediaDialog::presetChosen, palette_,
-                &PalettePanel::presetChosen);
-        connect(encyclopedia_, &EncyclopediaDialog::brushChosen, palette_,
-                &PalettePanel::brushChosen);
+        encyclopedia_->tileChosen.connect(
+            [this](int layer, int value) { palette_->tileChosen(layer, value); });
+        encyclopedia_->presetPictureChosen.connect([this](const std::string &id, int picture) {
+            palette_->presetPictureChosen(id, picture);
+        });
+        encyclopedia_->presetChannelChosen.connect([this](const std::string &id, int channel) {
+            palette_->presetChannelChosen(id, channel);
+        });
+        encyclopedia_->presetChosen.connect(
+            [this](const std::string &id) { palette_->presetChosen(id); });
+        encyclopedia_->brushChosen.connect(
+            [this](const std::string &id) { palette_->brushChosen(id); });
     }
     auto *tab = currentTab();
     const auto profile = tab != nullptr ? tab->profile() : GameProfile::unknown;
@@ -3557,29 +2351,28 @@ EncyclopediaDialog *MainWindow::showEncyclopedia() {
     // artwork is on.
     encyclopedia_->setGame(profile, artworkEnabled_ ? artworkFor(profile) : nullptr);
     encyclopedia_->show();
-    encyclopedia_->raise();
-    encyclopedia_->activateWindow();
-    return encyclopedia_;
+            encyclopedia_->activate();
+    return encyclopedia_.get();
 }
 
 DocumentTab *MainWindow::createWorld() {
     auto suggestedGame = GameProfile::speedyBlupi2;
-    QString directory;
+    std::string directory;
     if (auto *tab = currentTab()) {
         if (tab->profile() != GameProfile::unknown) {
             suggestedGame = tab->profile();
         }
-        directory = QFileInfo(tab->file().path()).absolutePath();
+        directory = files::parent(tab->file().path());
     }
     const auto game = prompts.newWorldGame(suggestedGame);
     if (!game || *game == GameProfile::unknown) {
         return nullptr;
     }
     const bool text = *game == GameProfile::mobileEggbert;
-    const auto name = text ? QStringLiteral("new-world.txt") : QStringLiteral("new-world.blp");
-    const auto suggested = directory.isEmpty() ? name : QDir(directory).filePath(name);
+    const std::string name = text ? "new-world.txt" : "new-world.blp";
+    const auto suggested = directory.empty() ? name : files::join(directory, name);
     const auto path = text ? prompts.saveTextWorldAsPath(suggested) : prompts.saveAsPath(suggested);
-    if (path.isEmpty()) {
+    if (path.empty()) {
         return nullptr;
     }
     const auto key = samePathKey(path);
@@ -3590,18 +2383,14 @@ DocumentTab *MainWindow::createWorld() {
             return nullptr;
         }
     }
-    QByteArray content;
+    std::string content;
     if (text) {
-        content = QByteArray::fromStdString(newTextWorld());
+        content = newTextWorld();
     } else {
         const auto bytes = newWorld(*game);
-        content = QByteArray(reinterpret_cast<const char *>(bytes.data()),
-                             static_cast<qsizetype>(bytes.size()));
+        content = stringOf(bytes);
     }
-    QSaveFile file(path);
-    file.setDirectWriteFallback(false);
-    if (!file.open(QIODevice::WriteOnly) || file.write(content) != content.size() ||
-        !file.commit()) {
+    if (!files::write(path, content)) {
         prompts.error(tr("New World"), tr("%1 was not written.").arg(path));
         return nullptr;
     }
@@ -3623,7 +2412,7 @@ void MainWindow::refreshInstallationActions() {
     auto *tab = currentTab();
     const auto profile = installations_.selected();
     const auto game = gameDirectoryFor(profile);
-    const auto directory = game != nullptr ? game->directory() : QString();
+    const auto directory = game != nullptr ? game->directory() : std::string();
     if (installation_->gameDirectory() != directory || installation_->profile() != profile) {
         installation_->setInstallation(directory, profile);
     }
@@ -3636,7 +2425,7 @@ void MainWindow::refreshInstallationActions() {
         complete = probe.descriptor != nullptr && (probe.status == ProbeStatus::sizeMatches ||
                                                    probe.status == ProbeStatus::surplus);
     }
-    QString hint;
+    std::string hint;
     if (haveDeploys_) {
         const auto records = deployStore_.records();
         if (!records.empty()) {
@@ -3656,50 +2445,50 @@ void MainWindow::setCurrentTab(DocumentTab *tab) {
     }
 }
 
-TextWorldEditor *MainWindow::openTextWorld(const QString &path) {
-    const QFileInfo wanted(path);
-    for (auto *editor : textWorldEditors()) {
-        if (QFileInfo(editor->path()) == wanted) {
+TextWorldEditor *MainWindow::openTextWorld(const std::string &path) {
+        for (auto *editor : textWorldEditors()) {
+        if (files::same(editor->path(), path)) {
             editor->show();
-            editor->raise();
-            editor->activateWindow();
+            editor->activate();
             return editor;
         }
     }
-    QString error;
-    auto *editor = TextWorldEditor::open(path, this, &error);
+    std::string error;
+    auto opened = TextWorldEditor::open(path, stage_, &error);
+    auto *editor = opened.get();
     if (editor == nullptr) {
         prompts.error(tr("Mobile Eggbert Text World"), error);
         return nullptr;
     }
-    editor->canSaveAs = [this, editor](const QString &target) {
+    editor->canSaveAs = [this, editor](const std::string &target) {
         return destinationAvailable(target, editor);
     };
-    textEditors_.emplace_back(editor);
+    std::erase_if(textEditors_, [](const auto &old) { return !old->isVisible(); });
+    textEditors_.push_back(std::move(opened));
     editor->show();
     statusBar()->showMessage(
         tr("%1 is a Mobile Eggbert text world: opened in its own window").arg(path), 8000);
     return editor;
 }
 
-DemoViewer *MainWindow::openDemoRecording(const QString &path) {
-    const QFileInfo wanted(path);
-    for (auto *viewer : demoViewers()) {
-        if (QFileInfo(viewer->path()) == wanted) {
+DemoViewer *MainWindow::openDemoRecording(const std::string &path) {
+        for (auto *viewer : demoViewers()) {
+        if (files::same(viewer->path(), path)) {
             viewer->show();
-            viewer->raise();
-            viewer->activateWindow();
+            viewer->activate();
             return viewer;
         }
     }
-    QString error;
-    auto *viewer = DemoViewer::open(path, this, &error);
+    std::string error;
+    auto opened = DemoViewer::open(path, stage_, &error);
+    auto *viewer = opened.get();
     if (viewer == nullptr) {
         prompts.error(tr("Demo Recording"), error);
         return nullptr;
     }
-    viewer->openWorldFile = [this](const QString &world) { openPath(world); };
-    demoViewers_.emplace_back(viewer);
+    viewer->openWorldFile = [this](const std::string &world) { openPath(world); };
+    std::erase_if(demoViewers_, [](const auto &old) { return !old->isVisible(); });
+    demoViewers_.push_back(std::move(opened));
     viewer->show();
     statusBar()->showMessage(
         tr("%1 is a demo recording of the games: shown in its own window").arg(path), 8000);
@@ -3709,8 +2498,8 @@ DemoViewer *MainWindow::openDemoRecording(const QString &path) {
 std::vector<DemoViewer *> MainWindow::demoViewers() const {
     std::vector<DemoViewer *> viewers;
     for (const auto &viewer : demoViewers_) {
-        if (viewer != nullptr) {
-            viewers.push_back(viewer.data());
+        if (viewer->isVisible()) {
+            viewers.push_back(viewer.get());
         }
     }
     return viewers;
@@ -3719,8 +2508,8 @@ std::vector<DemoViewer *> MainWindow::demoViewers() const {
 std::vector<TextWorldEditor *> MainWindow::textWorldEditors() const {
     std::vector<TextWorldEditor *> editors;
     for (const auto &editor : textEditors_) {
-        if (editor != nullptr) {
-            editors.push_back(editor.data());
+        if (editor->isVisible()) {
+            editors.push_back(editor.get());
         }
     }
     return editors;
@@ -3730,21 +2519,21 @@ bool MainWindow::mergeInto(DocumentTab *tab) {
     if (tab == nullptr || !tab->document().isWritable()) {
         return false;
     }
-    const auto files = prompts.mergeFiles(tab);
-    if (!files) {
+    const auto chosen = prompts.mergeFiles(tab);
+    if (!chosen) {
         return false;
     }
-    const auto read = [this](const QString &path) -> std::optional<QByteArray> {
-        QFile file(path);
-        if (file.size() > 64 * 1024 * 1024 || !file.open(QIODevice::ReadOnly)) {
+    const auto read = [this](const std::string &path) -> std::optional<std::string> {
+        auto content = files::read(path, 64 * 1024 * 1024);
+        if (!content) {
             prompts.error(tr("Merge Changes"), tr("%1 cannot be read.").arg(path));
             return std::nullopt;
         }
-        return file.readAll();
+        return content;
     };
     // The two other copies as this tab holds worlds: a .blp world's bytes,
     // or the image of a Mobile Eggbert text world.
-    const auto readWorld = [&](const QString &path) -> std::optional<std::vector<std::byte>> {
+    const auto readWorld = [&](const std::string &path) -> std::optional<std::vector<std::byte>> {
         const auto content = read(path);
         if (!content) {
             return std::nullopt;
@@ -3756,8 +2545,8 @@ bool MainWindow::mergeInto(DocumentTab *tab) {
         }
         return std::move(*bytes);
     };
-    const auto base = readWorld(files->first);
-    const auto theirs = base ? readWorld(files->second) : std::nullopt;
+    const auto base = readWorld(chosen->first);
+    const auto theirs = base ? readWorld(chosen->second) : std::nullopt;
     if (!base || !theirs) {
         return false;
     }
@@ -3799,7 +2588,7 @@ bool MainWindow::mergeInto(DocumentTab *tab) {
         }
     }
     if (!tab->replaceBytes(wanted, tr("Merge Changes from %1")
-                                       .arg(QFileInfo(files->second).fileName()))) {
+                                       .arg(files::name(chosen->second)))) {
         statusBar()->showMessage(
             preserved != 0 ? tr("Nothing was merged: the other copy differs only in bytes the "
                                 "editor preserves (%1 byte(s)).")
@@ -3818,23 +2607,21 @@ bool MainWindow::mergeInto(DocumentTab *tab) {
     return true;
 }
 
-QString MainWindow::stampDirectory() {
-    return QDir(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation))
-        .filePath(QStringLiteral("stamps"));
+std::string MainWindow::stampDirectory() {
+    return files::join(files::dataDirectory(), "stamps");
 }
 
 std::vector<Stamp> MainWindow::stamps() const {
     std::vector<Stamp> result;
-    const QDir directory(stampDirectory());
-    for (const auto &name :
-         directory.entryList({QStringLiteral("*.stamp")}, QDir::Files, QDir::Name)) {
-        QFile file(directory.filePath(name));
-        if (file.size() > 4 * 1024 * 1024 || !file.open(QIODevice::ReadOnly)) {
+    const auto directory = stampDirectory();
+    auto names = files::list(directory, files::Kind::files, false, {"stamp"});
+    std::ranges::sort(names);
+    for (const auto &name : names) {
+        const auto text = files::read(files::join(directory, name), 4 * 1024 * 1024);
+        if (!text) {
             continue;
         }
-        const auto text = file.readAll();
-        if (auto stamp = readStamp(
-                std::string_view(text.constData(), static_cast<std::size_t>(text.size())))) {
+        if (auto stamp = readStamp(*text)) {
             result.push_back(std::move(*stamp));
         }
     }
@@ -3851,37 +2638,35 @@ bool MainWindow::saveSelectionAsStamp(DocumentTab *tab) {
         return false;
     }
     const auto choice = prompts.stampName(tab);
-    if (!choice || choice->first.trimmed().isEmpty()) {
+    if (!choice || text::trimmed(choice->first).empty()) {
         return false;
     }
-    const auto stamp = tab->stampFromSelection(choice->first.trimmed(), choice->second);
+    const auto stamp = tab->stampFromSelection(text::trimmed(choice->first), choice->second);
     if (!stamp) {
         return false;
     }
     // A file name from the name's letters and digits.
-    QString base;
-    for (const auto character : choice->first.trimmed()) {
-        base += character.isLetterOrNumber() && character.unicode() < 128 ? character
-                                                                          : QLatin1Char('-');
+    std::string base;
+    for (const auto character : text::decode(text::trimmed(choice->first))) {
+        const bool plain = (character >= U'0' && character <= U'9') ||
+                           (character >= U'A' && character <= U'Z') ||
+                           (character >= U'a' && character <= U'z');
+        base += plain ? static_cast<char>(character) : '-';
     }
-    const QDir directory(stampDirectory());
-    const auto path = directory.filePath(base.left(60) + QStringLiteral(".stamp"));
-    if (QFileInfo::exists(path)) {
+    const auto directory = stampDirectory();
+    const auto path = files::join(directory, text::left(base, 60) + ".stamp");
+    if (files::exists(path)) {
         prompts.error(tr("Save Selection as Stamp"),
                       tr("A stamp is already stored as %1. Choose another name.").arg(path));
         return false;
     }
     const auto text = writeStamp(*stamp);
-    QSaveFile file(path);
-    if (!QDir().mkpath(directory.path()) || !file.open(QIODevice::WriteOnly) ||
-        file.write(text.data(), static_cast<qint64>(text.size())) !=
-            static_cast<qint64>(text.size()) ||
-        !file.commit()) {
+    if (!files::createDirectories(directory) || !files::write(path, text)) {
         prompts.error(tr("Save Selection as Stamp"), tr("%1 could not be written.").arg(path));
         return false;
     }
     statusBar()->showMessage(tr("Stamp \"%1\" saved: %2 x %3 cells, %4 object(s)")
-                                 .arg(choice->first.trimmed())
+                                 .arg(text::trimmed(choice->first))
                                  .arg(stamp->width)
                                  .arg(stamp->height)
                                  .arg(stamp->objects.size()),
@@ -3926,10 +2711,10 @@ int MainWindow::replaceInAllOpenWorlds() {
     const auto to = static_cast<std::int16_t>(values->second);
     const auto layer = tab->activeLayer();
     std::vector<std::pair<DocumentTab *, std::size_t>> targets;
-    QStringList lines;
+    StringList lines;
     for (int index = 0; index < tabCount(); ++index) {
         auto *other = tabAt(index);
-        const auto name = QFileInfo(other->file().path()).fileName();
+        const auto name = files::name(other->file().path());
         if (other->profile() != tab->profile()) {
             lines << tr("%1: skipped (another game)").arg(name);
             continue;
@@ -3939,7 +2724,7 @@ int MainWindow::replaceInAllOpenWorlds() {
             continue;
         }
         const auto count = other->countValue(layer, from);
-        lines << tr("%1: %n cell(s)", nullptr, static_cast<int>(count)).arg(name);
+        lines << tr("%1: %n cell(s)", static_cast<int>(count)).arg(name);
         if (count != 0 && from != to) {
             targets.emplace_back(other, count);
         }
@@ -3948,7 +2733,7 @@ int MainWindow::replaceInAllOpenWorlds() {
         statusBar()->showMessage(tr("No open world holds %1 in that layer.").arg(from), 6000);
         return 0;
     }
-    lines.prepend(tr("Replace %1 with %2 in the whole %3 layer of every open world of this game, "
+    lines.insert(lines.begin(), tr("Replace %1 with %2 in the whole %3 layer of every open world of this game, "
                      "whatever is selected (one undo step in each):")
                       .arg(from)
                       .arg(to)
@@ -3964,7 +2749,7 @@ int MainWindow::replaceInAllOpenWorlds() {
         }
     }
     updateUi();
-    statusBar()->showMessage(tr("%n world(s) changed", nullptr, changed), 8000);
+    statusBar()->showMessage(tr("%n world(s) changed", changed), 8000);
     return changed;
 }
 
@@ -3981,10 +2766,8 @@ std::vector<PackCandidate> MainWindow::packCandidates() const {
             // Official numbers hold the game's own files unless the editor
             // put this very content there.
             candidate.gameOwn = true;
-            QFile file(entry.path);
-            if (file.open(QIODevice::ReadOnly)) {
-                const auto hash =
-                    QCryptographicHash::hash(file.readAll(), QCryptographicHash::Sha256);
+            if (const auto content = files::read(entry.path)) {
+                const auto hash = sha256(*content);
                 for (const auto &record : records) {
                     if (samePathKey(record.targetPath) == samePathKey(entry.path) &&
                         record.deployedSha256 == hash) {
@@ -4007,25 +2790,25 @@ bool MainWindow::exportCampaignPack() {
         return false;
     }
     const auto choice = prompts.exportPack(candidates);
-    if (!choice || choice->chosen.empty() || choice->path.isEmpty()) {
+    if (!choice || choice->chosen.empty() || choice->path.empty()) {
         return false;
     }
     std::vector<WorldSlot> places;
-    std::vector<QByteArray> worlds;
+    std::vector<std::string> worlds;
     for (const auto index : choice->chosen) {
         if (index >= candidates.size()) {
             return false;
         }
-        QFile file(candidates[index].path);
-        if (!file.open(QIODevice::ReadOnly)) {
+        auto content = files::read(candidates[index].path);
+        if (!content) {
             prompts.error(tr("Export Campaign Pack"),
                           tr("%1 cannot be read.").arg(candidates[index].path));
             return false;
         }
         places.push_back(candidates[index].slot);
-        worlds.push_back(file.readAll());
+        worlds.push_back(std::move(*content));
     }
-    const auto pack = makePack(choice->name.isEmpty() ? tr("Campaign") : choice->name,
+    const auto pack = makePack(choice->name.empty() ? tr("Campaign") : choice->name,
                                installation_->profile(), std::move(places), std::move(worlds));
     if (!pack) {
         prompts.error(tr("Export Campaign Pack"), pack.error());
@@ -4035,26 +2818,23 @@ bool MainWindow::exportCampaignPack() {
         prompts.error(tr("Export Campaign Pack"), written.error());
         return false;
     }
-    statusBar()->showMessage(tr("%n world(s) written to %1", nullptr,
-                                static_cast<int>(pack->worlds.size()))
+    statusBar()->showMessage(tr("%n world(s) written to %1", static_cast<int>(pack->worlds.size()))
                                  .arg(choice->path),
                              8000);
     return true;
 }
 
-int MainWindow::importCampaignPack(const QString &path) {
+int MainWindow::importCampaignPack(const std::string &path) {
     const auto dataDirectory = installation_->dataDirectory();
-    if (dataDirectory.isEmpty()) {
+    if (dataDirectory.empty()) {
         prompts.error(tr("Import Campaign Pack"),
                       tr("Open a world of the game the pack is for and choose that game's "
                          "directory first."));
         return 0;
     }
     // Choosing the manifest of a folder pack means the folder.
-    const QFileInfo chosen(path);
-    const auto packPath = chosen.isFile() && chosen.fileName() == QLatin1String(packManifestName)
-                              ? chosen.absolutePath()
-                              : path;
+    const auto packPath =
+        files::isFile(path) && files::name(path) == packManifestName ? files::parent(path) : path;
     const auto pack = readPack(packPath);
     if (!pack) {
         prompts.error(tr("Import Campaign Pack"), tr("%1\n%2").arg(packPath, pack.error()));
@@ -4074,12 +2854,12 @@ int MainWindow::importCampaignPack(const QString &path) {
                                 "installation."));
         return 0;
     }
-    const auto existing = QDir(dataDirectory).entryList(QDir::Files);
-    QStringList replaced;
+    const auto existing = files::list(dataDirectory, files::Kind::files);
+    StringList replaced;
     for (const auto &world : pack->worlds) {
-        const auto key = samePathKey(QDir(dataDirectory).filePath(world.name)).toLower();
+        const auto key = text::lower(samePathKey(files::join(dataDirectory, world.name)));
         for (int index = 0; index < tabCount(); ++index) {
-            if (samePathKey(tabAt(index)->file().path()).toLower() == key) {
+            if (text::lower(samePathKey(tabAt(index)->file().path())) == key) {
                 prompts.error(tr("Import Campaign Pack"),
                               tr("%1 is open in the editor. Close that tab first.")
                                   .arg(world.name));
@@ -4087,7 +2867,7 @@ int MainWindow::importCampaignPack(const QString &path) {
             }
         }
         for (const auto &entry : existing) {
-            if (entry.compare(world.name, Qt::CaseInsensitive) == 0) {
+            if (text::equalsIgnoringCase(entry, world.name)) {
                 replaced << entry;
             }
         }
@@ -4099,11 +2879,10 @@ int MainWindow::importCampaignPack(const QString &path) {
     for (const auto &world : pack->worlds) {
         const auto record = deployStore_.deploy(
             dataDirectory, world.name,
-            std::span<const std::byte>(reinterpret_cast<const std::byte *>(world.bytes.constData()),
-                                       static_cast<std::size_t>(world.bytes.size())));
+            bytesOf(world.bytes));
         if (!record) {
             // All or nothing: take out what was already placed.
-            QStringList stuck;
+            StringList stuck;
             for (auto placed = done.rbegin(); placed != done.rend(); ++placed) {
                 if (!deployStore_.rollBack(*placed)) {
                     stuck << placed->targetPath;
@@ -4113,13 +2892,13 @@ int MainWindow::importCampaignPack(const QString &path) {
             installation_->refresh();
             updateUi();
             prompts.error(tr("Import Campaign Pack"),
-                          stuck.isEmpty()
+                          stuck.empty()
                               ? tr("%1\nNothing was imported: the worlds already placed were "
                                    "taken out again.")
                                     .arg(record.error())
                               : tr("%1\nThese files could not be put back and stay as "
                                    "imported:\n%2")
-                                    .arg(record.error(), stuck.join(QLatin1Char('\n'))));
+                                    .arg(record.error(), stuck.join("\n")));
             return 0;
         }
         done.push_back(*record);
@@ -4128,8 +2907,7 @@ int MainWindow::importCampaignPack(const QString &path) {
     installation_->refresh();
     updateUi();
     statusBar()->showMessage(
-        tr("%n world(s) imported; Roll Back Last Deploy takes them out one at a time", nullptr,
-           static_cast<int>(done.size())),
+        tr("%n world(s) imported; Roll Back Last Deploy takes them out one at a time", static_cast<int>(done.size())),
         10000);
     return static_cast<int>(done.size());
 }
@@ -4150,21 +2928,19 @@ std::map<int, std::vector<std::byte>> MainWindow::campaignWorlds() const {
                 open = true;
             }
         }
-        QFile file(entry.path);
-        if (open || !file.open(QIODevice::ReadOnly)) {
+        const auto content = open ? std::nullopt : files::read(entry.path);
+        if (!content) {
             continue;
         }
-        const auto bytes = file.readAll();
-        const auto *data = reinterpret_cast<const std::byte *>(bytes.constData());
         // A text world is read as its tab would hold it.
-        if (const std::string_view text(bytes.constData(), static_cast<std::size_t>(bytes.size()));
-            installation_->profile() == GameProfile::mobileEggbert && looksLikeTextWorld(text)) {
-            if (auto image = makeTextWorldImage(TextWorld::parse(text))) {
+        if (installation_->profile() == GameProfile::mobileEggbert && looksLikeTextWorld(*content)) {
+            if (auto image = makeTextWorldImage(TextWorld::parse(*content))) {
                 worlds[entry.name.number] = std::move(image->bytes);
             }
             continue;
         }
-        worlds[entry.name.number].assign(data, data + bytes.size());
+        const auto bytes = bytesOf(*content);
+        worlds[entry.name.number].assign(bytes.begin(), bytes.end());
     }
     return worlds;
 }
@@ -4178,7 +2954,7 @@ CampaignPlan MainWindow::campaignPlan() const {
     return planCampaign(installation_->profile(), views);
 }
 
-QStringList MainWindow::campaignFindings() const {
+StringList MainWindow::campaignFindings() const {
     const auto game = installation_->profile();
     const auto contents = campaignWorlds();
     std::map<int, WorldView> views;
@@ -4194,9 +2970,9 @@ QStringList MainWindow::campaignFindings() const {
              {},
              {}});
     }
-    QStringList lines;
-    const auto line = [&](bool warning, const QString &text) {
-        lines << QStringLiteral("[%1] %2").arg(warning ? tr("warning") : tr("note"), text);
+    StringList lines;
+    const auto line = [&](bool warning, const std::string &text) {
+        lines << Phrase("[%1] %2").arg(warning ? tr("warning") : tr("note"), text);
     };
     for (const auto &finding : reviewCampaign(campaign)) {
         line(finding.severity == CampaignSeverity::warning, coreText(finding.text));
@@ -4221,7 +2997,7 @@ QStringList MainWindow::campaignFindings() const {
 }
 
 bool MainWindow::buildCampaign() {
-    if (installation_->dataDirectory().isEmpty() ||
+    if (installation_->dataDirectory().empty() ||
         !campaignShape(installation_->profile())) {
         prompts.error(tr("Campaign Builder"),
                       tr("Open a world of the game and choose that game's directory first "
@@ -4255,7 +3031,7 @@ DocumentTab *MainWindow::createCampaignWorld(int number, bool withKey) {
     const auto game = installation_->profile();
     const auto dataDirectory = installation_->dataDirectory();
     const auto role = officialWorldRole(game, number);
-    if (dataDirectory.isEmpty() || (role != WorldRole::hub && role != WorldRole::mission)) {
+    if (dataDirectory.empty() || (role != WorldRole::hub && role != WorldRole::mission)) {
         prompts.error(tr("Campaign Builder"),
                       tr("World %1 is not the number of a hub or a mission of this game.")
                           .arg(number));
@@ -4271,22 +3047,21 @@ DocumentTab *MainWindow::createCampaignWorld(int number, bool withKey) {
                       : withKey              ? CampaignWorldKind::keyMission
                                              : CampaignWorldKind::mission;
     const auto world = newCampaignWorld(game, kind);
-    QByteArray content;
-    QString fileName;
+    std::string content;
+    std::string fileName;
     if (game == GameProfile::mobileEggbert) {
-        content = QByteArray::fromStdString(newTextWorld(world));
-        fileName = QString::fromStdString(portWorldFileName(number));
+        content = newTextWorld(world);
+        fileName = portWorldFileName(number);
     } else {
-        content = QByteArray(reinterpret_cast<const char *>(world.data()),
-                             static_cast<qsizetype>(world.size()));
-        fileName = QString::fromStdString(worldSlotFileName({false, 1, number}));
+        content = stringOf(world);
+        fileName = worldSlotFileName({false, 1, number});
     }
-    if (content.isEmpty() || fileName.isEmpty()) {
+    if (content.empty() || fileName.empty()) {
         prompts.error(tr("Campaign Builder"), tr("World %1 could not be made.").arg(number));
         return nullptr;
     }
     // Through the deploy store, so that the new file can be taken out again.
-    const auto result = deployStore_.deploy(dataDirectory, fileName, asBytes(content), DeployMode::createOnly);
+    const auto result = deployStore_.deploy(dataDirectory, fileName, bytesOf(content), DeployMode::createOnly);
     if (!result) {
         prompts.error(tr("Campaign Builder"), result.error());
         return nullptr;
@@ -4323,14 +3098,14 @@ bool MainWindow::placeCampaignSign(int number) {
     }
     const int parent = role == WorldRole::hub ? 1 : number / 10 * 10;
     const int index = role == WorldRole::hub ? number / 10 : number % 10;
-    QString parentPath;
+    std::string parentPath;
     for (const auto &entry : installation_->entries()) {
         if (entry.name.kind == DataFileKind::officialWorld && entry.name.number == parent &&
             entry.complete) {
             parentPath = entry.path;
         }
     }
-    if (parentPath.isEmpty()) {
+    if (parentPath.empty()) {
         return false;
     }
     auto *tab = openPath(parentPath);
@@ -4341,17 +3116,17 @@ bool MainWindow::placeCampaignSign(int number) {
     stamp.game = tab->profile();
     stamp.height = 1;
     if (role == WorldRole::hub) {
-        stamp.name = tr("sign of hub %1").arg(number).toStdString();
+        stamp.name = tr("sign of hub %1").arg(number);
         stamp.width = 1;
         stamp.foreground = {hubSignTile(game, index)};
     } else if (index == 1) {
         // The first mission of a hub is open from the start: no door.
-        stamp.name = tr("sign of mission %1").arg(number).toStdString();
+        stamp.name = tr("sign of mission %1").arg(number);
         stamp.width = 1;
         stamp.foreground = {missionSignTile(index)};
     } else {
         // The door the game opens stands beside the sign.
-        stamp.name = tr("door and sign of mission %1").arg(number).toStdString();
+        stamp.name = tr("door and sign of mission %1").arg(number);
         stamp.width = 2;
         stamp.foreground = {missionDoorTile, missionSignTile(index)};
     }
@@ -4377,7 +3152,7 @@ bool MainWindow::placeCampaignSign(int number) {
     return true;
 }
 
-QString MainWindow::campaignOverview() const {
+std::string MainWindow::campaignOverview() const {
     Campaign campaign;
     campaign.game = installation_->profile();
     for (const auto &entry : installation_->entries()) {
@@ -4388,16 +3163,16 @@ QString MainWindow::campaignOverview() const {
                                                              : worldSlotFileName(*slot),
                  0,
                  {},
-                 entry.title.toStdString()});
+                 entry.title});
         }
     }
     if (campaign.entries.empty()) {
         return tr("No installation with complete worlds is selected.");
     }
-    QStringList lines;
-    lines << installation_->dataDirectory() << QString();
+    StringList lines;
+    lines << installation_->dataDirectory() << std::string();
     for (const auto &entry : campaignOrder(campaign)) {
-        QString role;
+        std::string role;
         if (entry.slot.user) {
             role = tr("player %1, world %2").arg(entry.slot.gamer).arg(entry.slot.number);
         } else {
@@ -4406,25 +3181,25 @@ QString MainWindow::campaignOverview() const {
         const bool indent = !entry.slot.user &&
                             officialWorldRole(campaign.game, entry.slot.number) ==
                                 WorldRole::mission;
-        lines << QStringLiteral("%1%2  %3%4")
-                     .arg(indent ? QStringLiteral("    ") : QString(),
-                          QString::fromStdString(entry.fileName), role,
+        lines << Phrase("%1%2  %3%4")
+                     .arg(indent ? "    " : std::string(),
+                          entry.fileName, role,
                           entry.title.empty()
-                              ? QString()
-                              : QStringLiteral("  \"%1\"").arg(QString::fromStdString(entry.title)));
+                              ? std::string()
+                              : Phrase("  \"%1\"").arg(entry.title));
     }
     const auto findings = reviewCampaign(campaign);
-    lines << QString()
+    lines << std::string()
           << (findings.empty() ? tr("By their numbers the official worlds form a complete chain.")
                                : tr("What the numbering shows:"));
     for (const auto &finding : findings) {
-        lines << QStringLiteral("[%1] %2")
+        lines << Phrase("[%1] %2")
                      .arg(finding.severity == CampaignSeverity::warning ? tr("warning")
                                                                          : tr("note"),
                           coreText(finding.text));
     }
     if (!findings.empty()) {
-        lines << QString()
+        lines << std::string()
               << tr("Basis: %1.").arg(coreText(findings.front().basis));
     }
     // Doors: which worlds the door tiles of the official worlds lead to.
@@ -4434,7 +3209,7 @@ QString MainWindow::campaignOverview() const {
         views.emplace(number, WorldView(bytes, probeWorld(bytes)));
     }
     const auto doors = reviewDoors(campaign.game, views);
-    lines << QString() << tr("Doors between the official worlds:");
+    lines << std::string() << tr("Doors between the official worlds:");
     // The campaign graph: which worlds each world's doors lead to.
     for (const auto &[number, view] : views) {
         const auto role = officialWorldRole(campaign.game, number);
@@ -4448,11 +3223,11 @@ QString MainWindow::campaignOverview() const {
         if (targets.empty()) {
             continue;
         }
-        QStringList numbers;
+        StringList numbers;
         for (const auto target : targets) {
-            numbers << QString::number(target);
+            numbers << std::to_string(target);
         }
-        lines << tr("World %1 -> %2").arg(number).arg(numbers.join(QStringLiteral(", ")));
+        lines << tr("World %1 -> %2").arg(number).arg(numbers.join(", "));
     }
     for (const auto &missing : doors.missingTargets) {
         lines << tr("[warning] World %1 has a door (tile %2 at cell %3, %4) to world %5, which "
@@ -4473,22 +3248,22 @@ QString MainWindow::campaignOverview() const {
     lines << tr("Basis: the games' door rule (from world 1 a door leads to its number times "
                 "ten; elsewhere to the group's hub plus its number, and tile 184 back to "
                 "world 1).");
-    return lines.join(QLatin1Char('\n'));
+    return lines.join("\n");
 }
 
-WorldSlot MainWindow::suggestedSlot(DocumentTab *tab, const QString &dataDirectory) const {
+WorldSlot MainWindow::suggestedSlot(DocumentTab *tab, const std::string &dataDirectory) const {
     if (tab != nullptr) {
         const auto name = classifyDataFileName(
-            QFileInfo(tab->file().path()).fileName().toStdString());
+            files::name(tab->file().path()));
         if (const auto own = worldSlotOf(name)) {
             return *own;
         }
     }
-    const auto existing = QDir(dataDirectory).entryList(QDir::Files);
+    const auto existing = files::list(dataDirectory, files::Kind::files);
     for (int number = 1; number <= userWorldCount; ++number) {
-        const auto name = QString::fromStdString(worldSlotFileName({true, 1, number}));
-        const bool taken = std::ranges::any_of(existing, [&](const QString &entry) {
-            return entry.compare(name, Qt::CaseInsensitive) == 0;
+        const auto name = worldSlotFileName({true, 1, number});
+        const bool taken = std::ranges::any_of(existing, [&](const std::string &entry) {
+            return text::equalsIgnoringCase(entry, name);
         });
         if (!taken) {
             return {true, 1, number};
@@ -4502,7 +3277,7 @@ std::optional<DeployRecord> MainWindow::deployWorld(DocumentTab *tab) {
         return std::nullopt;
     }
     const auto dataDirectory = installation_->dataDirectory();
-    if (dataDirectory.isEmpty()) {
+    if (dataDirectory.empty()) {
         prompts.error(tr("Deploy Current World"),
                       tr("Choose the directory of this world's game first (View > Game Artwork "
                          "Directory); it must contain a DATA folder, or for Mobile Eggbert have "
@@ -4525,8 +3300,8 @@ std::optional<DeployRecord> MainWindow::deployWorld(DocumentTab *tab) {
                       tr("Select the installation for this world. To use it in the other PC game, choose File > Convert for Other Game and review the changes first."));
         return std::nullopt;
     }
-    QString fileName;
-    QByteArray content;
+    std::string fileName;
+    std::string content;
     if (port) {
         const auto current = tab->file().currentContent();
         if (!current) {
@@ -4535,13 +3310,13 @@ std::optional<DeployRecord> MainWindow::deployWorld(DocumentTab *tab) {
         }
         content = *current;
         // Its own number when the file is named like a world of the game.
-        const auto own = portWorldNumber(QFileInfo(tab->file().path()).fileName().toStdString());
+        const auto own = portWorldNumber(files::name(tab->file().path()));
         const auto number = prompts.deployPortNumber(tab, own.value_or(1), dataDirectory);
         if (!number) {
             return std::nullopt;
         }
-        fileName = QString::fromStdString(portWorldFileName(*number));
-        if (fileName.isEmpty()) {
+        fileName = portWorldFileName(*number);
+        if (fileName.empty()) {
             prompts.error(tr("Deploy Current World"),
                           tr("Mobile Eggbert numbers its worlds from 0 to 999."));
             return std::nullopt;
@@ -4552,27 +3327,26 @@ std::optional<DeployRecord> MainWindow::deployWorld(DocumentTab *tab) {
         if (!slot) {
             return std::nullopt;
         }
-        fileName = QString::fromStdString(worldSlotFileName(*slot));
-        if (fileName.isEmpty()) {
+        fileName = worldSlotFileName(*slot);
+        if (fileName.empty()) {
             prompts.error(tr("Deploy Current World"),
                           tr("That is not a slot the games use (players 1 to 8, worlds 1 to "
                              "20)."));
             return std::nullopt;
         }
-        content = QByteArray(reinterpret_cast<const char *>(tab->document().currentBytes().data()),
-                             static_cast<qsizetype>(tab->document().currentBytes().size()));
+        content = stringOf(tab->document().currentBytes());
     }
     // A file that is open in the editor would be changed behind its tab.
-    const auto key = samePathKey(QDir(dataDirectory).filePath(fileName)).toLower();
+    const auto key = text::lower(samePathKey(files::join(dataDirectory, fileName)));
     for (int index = 0; index < tabCount(); ++index) {
-        if (samePathKey(tabAt(index)->file().path()).toLower() == key) {
+        if (text::lower(samePathKey(tabAt(index)->file().path())) == key) {
             prompts.error(tr("Deploy Current World"),
                           tr("%1 is open in the editor. Close that tab or save into it instead.")
                               .arg(fileName));
             return std::nullopt;
         }
     }
-    const auto result = deployStore_.deploy(dataDirectory, fileName, asBytes(content));
+    const auto result = deployStore_.deploy(dataDirectory, fileName, bytesOf(content));
     if (!result) {
         prompts.error(tr("Deploy Current World"), result.error());
         return std::nullopt;
@@ -4619,20 +3393,20 @@ MainWindow::playtestCommandFor(GameProfile profile) const {
     if (game == nullptr || profile == GameProfile::unknown) {
         return std::nullopt;
     }
-    const auto text = QSettings().value(playtestSettingKey(profile)).toString();
-    auto parts = QProcess::splitCommand(text);
-    if (parts.isEmpty()) {
+    const auto text = settings::text(playtestSettingKey(profile));
+    auto parts = splitCommand(text);
+    if (parts.empty()) {
         return std::nullopt;
     }
     PlaytestCommand command;
-    command.program = parts.takeFirst();
+    command.program = parts.front();
+    parts.erase(parts.begin());
     command.arguments = parts;
     // Mobile Eggbert's program is next to its Content folder, not in it.
     command.workingDirectory =
         profile == GameProfile::mobileEggbert &&
-                QFileInfo(game->directory()).fileName().compare(QLatin1String("Content"),
-                                                                Qt::CaseInsensitive) == 0
-            ? QFileInfo(game->directory()).absolutePath()
+                text::equalsIgnoringCase(files::name(game->directory()), "Content")
+            ? files::parent(game->directory())
             : game->directory();
     return command;
 }
@@ -4646,11 +3420,11 @@ bool MainWindow::playtest() {
     }
     const auto key = playtestSettingKey(profile);
     if (!playtestCommandFor(profile)) {
-        const auto text = prompts.playtestCommand(profile, QSettings().value(key).toString());
-        if (!text || text->isEmpty()) {
+        const auto text = prompts.playtestCommand(profile, settings::text(key));
+        if (!text || text->empty()) {
             return false;
         }
-        QSettings().setValue(key, *text);
+        settings::setText(key, *text);
     }
     const auto command = playtestCommandFor(profile);
     if (!command) {
@@ -4690,14 +3464,15 @@ DocumentTab *MainWindow::convertGameOf(DocumentTab *tab) {
         prompts.error(tr("Convert for Other Game"), conversionFailureText(converted.error()));
         return nullptr;
     }
-    const QFileInfo source(tab->file().path());
-    const auto suggested = source.dir().filePath(
-        QStringLiteral("%1-game%2.%3")
-            .arg(source.completeBaseName())
+    const auto source = tab->file().path();
+    const auto extension = files::extension(source);
+    const auto suggested = files::join(files::parent(source),
+        Phrase("%1-game%2.%3")
+            .arg(files::baseName(source))
             .arg(to == GameProfile::speedyBlupi1 ? 1 : 2)
-            .arg(source.suffix().isEmpty() ? QStringLiteral("blp") : source.suffix()));
+            .arg(extension.empty() ? std::string("blp") : extension));
     const auto path = prompts.saveAsPath(suggested);
-    if (path.isEmpty()) {
+    if (path.empty()) {
         return nullptr;
     }
     const auto key = samePathKey(path);
@@ -4710,12 +3485,7 @@ DocumentTab *MainWindow::convertGameOf(DocumentTab *tab) {
             return nullptr;
         }
     }
-    QSaveFile file(path);
-    file.setDirectWriteFallback(false);
-    const auto size = static_cast<qint64>(converted->bytes.size());
-    if (!file.open(QIODevice::WriteOnly) ||
-        file.write(reinterpret_cast<const char *>(converted->bytes.data()), size) != size ||
-        !file.commit()) {
+    if (!files::write(path, stringOf(converted->bytes))) {
         prompts.error(tr("Convert for Other Game"), tr("%1 was not written.").arg(path));
         return nullptr;
     }
@@ -4726,8 +3496,7 @@ DocumentTab *MainWindow::convertGameOf(DocumentTab *tab) {
     }
     statusBar()->showMessage(
         converted->removedCount != 0
-            ? tr("Converted copy written to %1; %n place(s) cleared", nullptr,
-                 static_cast<int>(converted->removedCount))
+            ? tr("Converted copy written to %1; %n place(s) cleared", static_cast<int>(converted->removedCount))
                   .arg(path)
             : tr("Converted copy written to %1").arg(path),
         8000);
@@ -4750,15 +3519,16 @@ DocumentTab *MainWindow::convertRevisionOf(DocumentTab *tab) {
         return nullptr;
     }
     const auto *descriptor = findRevision(choice->first);
-    const QFileInfo source(tab->file().path());
-    const auto suggested = source.dir().filePath(
-        QStringLiteral("%1-rev%2.%3.%4")
-            .arg(source.completeBaseName())
+    const auto source = tab->file().path();
+    const auto extension = files::extension(source);
+    const auto suggested = files::join(files::parent(source),
+        Phrase("%1-rev%2.%3.%4")
+            .arg(files::baseName(source))
             .arg(descriptor->major)
             .arg(descriptor->minor)
-            .arg(source.suffix().isEmpty() ? QStringLiteral("blp") : source.suffix()));
+            .arg(extension.empty() ? std::string("blp") : extension));
     const auto path = prompts.saveAsPath(suggested);
-    if (path.isEmpty()) {
+    if (path.empty()) {
         return nullptr;
     }
     for (int index = 0; index < tabCount(); ++index) {
@@ -4770,12 +3540,7 @@ DocumentTab *MainWindow::convertRevisionOf(DocumentTab *tab) {
             return nullptr;
         }
     }
-    QSaveFile file(path);
-    file.setDirectWriteFallback(false);
-    const auto size = static_cast<qint64>(converted->bytes.size());
-    if (!file.open(QIODevice::WriteOnly) ||
-        file.write(reinterpret_cast<const char *>(converted->bytes.data()), size) != size ||
-        !file.commit()) {
+    if (!files::write(path, stringOf(converted->bytes))) {
         prompts.error(tr("Convert Revision"), tr("%1 was not written.").arg(path));
         return nullptr;
     }
@@ -4804,8 +3569,8 @@ bool MainWindow::takeSnapshot(DocumentTab *tab) {
         prompts.error(tr("Take Snapshot"), current.error());
         return false;
     }
-    if (!recovery_.writeSnapshot(tab->file().path(), *name, asBytes(tab->file().savedContent()),
-                                 asBytes(*current))) {
+    if (!recovery_.writeSnapshot(tab->file().path(), *name, bytesOf(tab->file().savedContent()),
+                                 bytesOf(*current))) {
         prompts.error(tr("Take Snapshot"), tr("The snapshot could not be stored in %1.")
                                                .arg(recovery_.directory()));
         return false;
@@ -4873,8 +3638,10 @@ bool MainWindow::closeTab(DocumentTab *tab) {
     }
     // Whatever was chosen (saved or discarded), nothing is left to recover.
     recovery_.removeAutosave(tab->file().path());
+    lastAutosave_.erase(tab);
+    // It ends later: one of its own commands may have closed it.
+    cnaui::application::Platform::runLater([page = tab->shared_from_this()] {});
     tabs_->removeTab(tabs_->indexOf(tab));
-    tab->deleteLater();
     if (!autosaveWarning_->isHidden()) {
         flushAutosave();
     }
@@ -4882,38 +3649,64 @@ bool MainWindow::closeTab(DocumentTab *tab) {
     return true;
 }
 
-void MainWindow::closeEvent(QCloseEvent *event) {
+bool MainWindow::closing() {
     while (tabCount() > 0) {
         if (!closeTab(tabAt(tabCount() - 1))) {
-            event->ignore();
-            return;
+            return false;
         }
     }
     // Text-world windows ask about their own unsaved changes.
     for (auto *editor : textWorldEditors()) {
-        if (!editor->close()) {
-            event->ignore();
-            return;
+        editor->close();
+        if (editor->isVisible()) {
+            return false;
         }
     }
-    QSettings settings;
-    settings.setValue(QStringLiteral("window/geometry"), saveGeometry());
-    settings.setValue(QStringLiteral("window/state"), saveState());
-    event->accept();
-}
-
-QStringList MainWindow::recentFiles() const {
-    return QSettings().value(QStringLiteral("recentFiles")).toStringList();
-}
-
-void MainWindow::addRecentFile(const QString &path) {
-    auto files = recentFiles();
-    files.removeAll(path);
-    files.prepend(path);
-    while (files.size() > maximumRecentFiles) {
-        files.removeLast();
+    settings::setFlag("window/maximized", stage_->isMaximized());
+    if (!stage_->isMaximized() && !stage_->isFullScreen()) {
+        settings::setText("window/size", Phrase("%1x%2")
+                                             .arg(std::lround(stage_->getScene()->getWidth()),
+                                                  std::lround(stage_->getScene()->getHeight())));
     }
-    QSettings().setValue(QStringLiteral("recentFiles"), files);
+    settings::setText("window/layout", docks_->saveState());
+    StringList hidden;
+    for (const auto *item : barToggles_) {
+        if (!item->isChecked()) {
+            hidden << item->objectName();
+        }
+    }
+    settings::setList("window/hiddenToolBars", hidden);
+    music_->stop();
+    return true;
+}
+
+bool MainWindow::close() {
+    if (!stage_->isShowing()) {
+        return true;
+    }
+    if (!closing()) {
+        return false;
+    }
+    stage_->hide();
+    return true;
+}
+
+void MainWindow::show() {
+    stage_->show();
+}
+
+StringList MainWindow::recentFiles() const {
+    return settings::list("recentFiles");
+}
+
+void MainWindow::addRecentFile(const std::string &path) {
+    auto recent = recentFiles();
+    std::erase(recent, path);
+    recent.insert(recent.begin(), path);
+    if (recent.size() > maximumRecentFiles) {
+        recent.resize(maximumRecentFiles);
+    }
+    settings::setList("recentFiles", recent);
     rebuildRecentMenu();
 }
 
@@ -4925,59 +3718,50 @@ void MainWindow::rebuildPresets(GameProfile profile) {
     const int iconSize = 24;
     adaptiveCombo_->clear();
     adaptiveCombo_->addItem(tr("Tile ID, refresh neighbours"),
-                            QString::fromLatin1(DocumentTab::adaptiveTileBrush));
+                            DocumentTab::adaptiveTileBrush);
     adaptiveCombo_->addItem(tr("Erase, refresh neighbours"),
-                            QString::fromLatin1(DocumentTab::adaptiveEraseBrush));
+                            DocumentTab::adaptiveEraseBrush);
     for (const auto &family : adaptiveFamilies(profile)) {
         adaptiveCombo_->addItem(
             catalogText(family.name),
-            QString::fromUtf8(family.id.data(), static_cast<qsizetype>(family.id.size())));
-        adaptiveCombo_->setItemIcon(
+            std::string(family.id));
+        adaptiveCombo_->setItemPicture(
             adaptiveCombo_->count() - 1,
-            QIcon(tileThumbnail(SectionKind::foreground, family.seed, artwork, iconSize)));
-        adaptiveCombo_->setItemData(
+            tileThumbnail(SectionKind::foreground, family.seed, artwork, iconSize));
+        adaptiveCombo_->setItemToolTip(
             adaptiveCombo_->count() - 1,
             tr("Writes %1, then recomputes border forms. Evidence: %2")
                 .arg(family.seed)
-                .arg(QString::fromUtf8(family.provenance.data(),
-                                       static_cast<qsizetype>(family.provenance.size()))),
-            Qt::ToolTipRole);
+                .arg(std::string(family.provenance)));
     }
     if (experimental_ && customRules_ != nullptr) {
         for (std::size_t index = 0; index < customRules_->size(); ++index) {
             const auto &rule = (*customRules_)[index];
             adaptiveCombo_->addItem(
-                tr("Custom: %1").arg(QString::fromStdString(rule.name)),
-                QString::fromLatin1(DocumentTab::customBrushPrefix) + QString::number(index));
-            adaptiveCombo_->setItemIcon(
+                tr("Custom: %1").arg(rule.name),
+                DocumentTab::customBrushPrefix + std::to_string(index));
+            adaptiveCombo_->setItemPicture(
                 adaptiveCombo_->count() - 1,
-                QIcon(tileThumbnail(SectionKind::foreground, rule.forms[15], artwork, iconSize)));
-            adaptiveCombo_->setItemData(
+                tileThumbnail(SectionKind::foreground, rule.forms[15], artwork, iconSize));
+            adaptiveCombo_->setItemToolTip(
                 adaptiveCombo_->count() - 1,
                 tr("Your own rule, not a game's: writes one of its sixteen tile numbers "
-                   "according to the joined neighbours."),
-                Qt::ToolTipRole);
+                   "according to the joined neighbours."));
         }
     }
     presetCombo_->clear();
     createMenu_->clear();
     for (const auto &preset : objectPresets(profile)) {
         const auto id =
-            QString::fromUtf8(preset.id.data(), static_cast<qsizetype>(preset.id.size()));
+            std::string(preset.id);
         const auto name =
             catalogText(preset.name);
-        const QIcon icon(
-            objectThumbnail(preset.type, preset.channel, preset.icon, artwork, iconSize));
+        const auto icon = objectThumbnail(preset.type, preset.channel, preset.icon, artwork, iconSize);
         presetCombo_->addItem(icon, name, id);
-        const auto provenance = QString::fromUtf8(
-            preset.provenance.data(), static_cast<qsizetype>(preset.provenance.size()));
-        presetCombo_->setItemData(presetCombo_->count() - 1,
-                                  tr("Stored type %1. Evidence: %2").arg(preset.type).arg(provenance),
-                                  Qt::ToolTipRole);
-        auto *item = createMenu_->addAction(icon, name);
-        item->setIconVisibleInMenu(true);
-        item->setObjectName(QStringLiteral("objectCreate_") + id);
-        connect(item, &QAction::triggered, this, [this, id] { choosePreset(id); });
+        const auto provenance = std::string(preset.provenance);
+        presetCombo_->setItemToolTip(presetCombo_->count() - 1,
+                                  tr("Stored type %1. Evidence: %2").arg(preset.type).arg(provenance));
+        createMenu_->addAction(name, [this, id] { choosePreset(id); })->setIcon(icon);
     }
 }
 
@@ -5002,7 +3786,7 @@ void MainWindow::updateMusicStatus() {
     auto *tab = currentTab();
     const bool haveGame = tab != nullptr && gameDirectoryFor(tab->profile()) != nullptr;
     auto text = music_->statusText();
-    if (!music_->isPlaying() && !musicNote_.isEmpty()) {
+    if (!music_->isPlaying() && !musicNote_.empty()) {
         text = musicNote_;
     } else if (!music_->isPlaying() && !haveGame && music_->available()) {
         text = tr("Choose the game directory (View menu) to listen to its music.");
@@ -5010,10 +3794,10 @@ void MainWindow::updateMusicStatus() {
     palette_->setMusicStatus(text, music_->playingNumber(), music_->available() && haveGame);
 }
 
-bool MainWindow::choosePreset(const QString &id, std::optional<std::int16_t> picture,
+bool MainWindow::choosePreset(const std::string &id, std::optional<std::int16_t> picture,
                               std::optional<std::int16_t> channel) {
     auto *tab = currentTab();
-    if (tab == nullptr || findObjectPreset(tab->profile(), id.toStdString()) == nullptr) {
+    if (tab == nullptr || findObjectPreset(tab->profile(), id) == nullptr) {
         return false;
     }
     tab->setPlacePreset(id, picture, channel);
@@ -5023,24 +3807,24 @@ bool MainWindow::choosePreset(const QString &id, std::optional<std::int16_t> pic
 
 void MainWindow::rebuildRecentMenu() {
     recentMenu_->clear();
-    const auto files = recentFiles();
-    for (const auto &path : files) {
-        connect(recentMenu_->addAction(path), &QAction::triggered, this,
-                [this, path] { openPath(path); });
+    const auto recent = recentFiles();
+    for (const auto &path : recent) {
+        // "&" in a name is no mark for the keyboard.
+        recentMenu_->addAction(text::replaced(path, "&", "&&"), [this, path] { openPath(path); });
     }
-    recentMenu_->setEnabled(!files.isEmpty());
+    recentMenu_->setEnabled(!recent.empty());
 }
 
-QString MainWindow::propertiesText(const DocumentTab &tab) {
+std::string MainWindow::propertiesText(const DocumentTab &tab) {
     const auto view = tab.document().view();
     auto text = formatProbeReport(tab.file().path(), view.probe());
-    if (const auto summary = formatWorldSummary(view); !summary.isEmpty()) {
-        text += QStringLiteral("\n\n") + summary;
+    if (const auto summary = formatWorldSummary(view); !summary.empty()) {
+        text += std::string("\n\n") + summary;
     }
     const auto access = writeAccessReason(tab.document().writeAccess());
-    text += QStringLiteral("\n\n") +
-            QString::fromUtf8(access.data(), static_cast<qsizetype>(access.size()));
-    text += QStringLiteral("\n") + tr("Profile: %1").arg(profileDisplayName(tab.profile()));
+    text += std::string("\n\n") +
+            std::string(access);
+    text += std::string("\n") + tr("Profile: %1").arg(profileDisplayName(tab.profile()));
     return text;
 }
 
@@ -5049,16 +3833,13 @@ void MainWindow::showProperties() {
     if (tab == nullptr) {
         return;
     }
-    QDialog dialog(this);
+    ui::Dialog dialog(stage_);
     dialog.setWindowTitle(tr("Document Properties"));
-    auto *layout = new QVBoxLayout(&dialog);
-    auto *text = new QPlainTextEdit(propertiesText(*tab), &dialog);
+    auto *layout = dialog.layout();
+    auto *text = layout->makeStretched<ui::TextBox>(propertiesText(*tab));
     text->setReadOnly(true);
-    text->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
-    layout->addWidget(text);
-    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, &dialog);
-    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-    layout->addWidget(buttons);
+    text->setFixedFont();
+    dialog.addButtons({ui::Standard::close});
     dialog.resize(720, 560);
     dialog.exec();
 }
@@ -5070,7 +3851,7 @@ void MainWindow::updateUi() {
     for (int index = 0; index < tabCount(); ++index) {
         tabs_->setTabText(index, tabAt(index)->title());
     }
-    setWindowTitle(tab != nullptr ? tr("%1 - Eggbert Editor").arg(tab->title())
+    stage_->setTitle(tab != nullptr ? tr("%1 - Eggbert Editor").arg(tab->title())
                                   : tr("Eggbert Editor"));
 
     const bool hasTab = tab != nullptr;
@@ -5082,7 +3863,7 @@ void MainWindow::updateUi() {
         anyModified = anyModified || tabAt(index)->document().isModified();
     }
     const auto enable = [this](const char *name, bool enabled) {
-        if (auto *item = action(QString::fromLatin1(name))) {
+        if (auto *item = action(name)) {
             item->setEnabled(enabled);
         }
     };
@@ -5094,10 +3875,10 @@ void MainWindow::updateUi() {
     enable("fileRevert", hasTab);
     enable("fileSnapshot", hasTab);
     enable("editBytes", writable && experimental_ && !textWorld);
-    if (auto *item = action(QStringLiteral("editBytes"))) {
+    if (auto *item = action("editBytes")) {
         item->setVisible(experimental_);
     }
-    if (auto *item = action(QStringLiteral("editBorderRules"))) {
+    if (auto *item = action("editBorderRules")) {
         item->setVisible(experimental_);
         item->setEnabled(experimental_);
     }
@@ -5106,7 +3887,7 @@ void MainWindow::updateUi() {
     enable("fileDeploy", installation_->deployButton()->isEnabled());
     enable("fileRollBack", haveDeploys_);
     {
-        const bool installed = !installation_->dataDirectory().isEmpty();
+        const bool installed = !installation_->dataDirectory().empty();
         enable("fileCampaignOverview", installed);
         enable("fileBuildCampaign", installed);
         enable("fileExportPack", installed);
@@ -5125,7 +3906,7 @@ void MainWindow::updateUi() {
     enable("fileSnapshots", hasTab);
     enable("fileProperties", hasTab);
     enable("fileExportPng", hasTab);
-    if (auto *toggle = action(QStringLiteral("viewArtwork"))) {
+    if (auto *toggle = action("viewArtwork")) {
         toggle->setChecked(artworkEnabled_);
         toggle->setEnabled(installations_.selected() != GameProfile::unknown);
     }
@@ -5139,7 +3920,7 @@ void MainWindow::updateUi() {
         tab->canvas()->setProfile(tab->profile());
         tab->canvas()->setAnimated(animate_);
     }
-    if (auto *item = action(QStringLiteral("viewAnimate"))) {
+    if (auto *item = action("viewAnimate")) {
         item->setChecked(animate_);
     }
     enable("viewFitSelection",
@@ -5147,17 +3928,15 @@ void MainWindow::updateUi() {
     enable("fileClose", hasTab);
     enable("editUndo", hasTab && tab->document().canUndo());
     enable("editRedo", hasTab && tab->document().canRedo());
-    if (auto *undo = action(QStringLiteral("editUndo"))) {
+    if (auto *undo = action("editUndo")) {
         const auto label = hasTab ? tab->document().undoLabel() : std::string_view{};
         undo->setText(label.empty() ? tr("&Undo")
-                                    : tr("&Undo %1").arg(QString::fromUtf8(
-                                          label.data(), static_cast<qsizetype>(label.size()))));
+                                    : tr("&Undo %1").arg(std::string(label)));
     }
-    if (auto *redo = action(QStringLiteral("editRedo"))) {
+    if (auto *redo = action("editRedo")) {
         const auto label = hasTab ? tab->document().redoLabel() : std::string_view{};
         redo->setText(label.empty() ? tr("&Redo")
-                                    : tr("&Redo %1").arg(QString::fromUtf8(
-                                          label.data(), static_cast<qsizetype>(label.size()))));
+                                    : tr("&Redo %1").arg(std::string(label)));
     }
     for (const char *name : {"viewZoomIn", "viewZoomOut", "viewActualPixels", "viewFitWorld",
                              "viewGrid", "viewLabels", "viewForeground", "viewBigDecor",
@@ -5176,12 +3955,11 @@ void MainWindow::updateUi() {
         rebuildPresets(profile);
     }
     if (hasTab && tab->placePreset() == nullptr && presetCombo_->count() > 0) {
-        tab->setPlacePreset(presetCombo_->itemData(0).toString());
+        tab->setPlacePreset(presetCombo_->itemData(0).toText());
     }
     if (hasTab && tab->placePreset() != nullptr) {
         presetCombo_->setCurrentIndex(presetCombo_->findData(
-            QString::fromUtf8(tab->placePreset()->id.data(),
-                              static_cast<qsizetype>(tab->placePreset()->id.size()))));
+            std::string(tab->placePreset()->id)));
     }
     const bool adaptiveAvailable = writable && profile != GameProfile::unknown;
     enable("toolAdaptive", adaptiveAvailable);
@@ -5190,7 +3968,7 @@ void MainWindow::updateUi() {
         auto index = adaptiveCombo_->findData(tab->adaptiveBrush());
         if (index < 0) {
             // The brush belonged to another game: fall back to the raw tile.
-            tab->setAdaptiveBrush(QString::fromLatin1(DocumentTab::adaptiveTileBrush));
+            tab->setAdaptiveBrush(DocumentTab::adaptiveTileBrush);
             index = adaptiveCombo_->findData(tab->adaptiveBrush());
         }
         adaptiveCombo_->setCurrentIndex(index);
@@ -5262,7 +4040,7 @@ void MainWindow::updateUi() {
             {"viewBackdrop", options.showBackdrop},
         };
         for (const auto &[name, checked] : checks) {
-            action(QString::fromLatin1(name))->setChecked(checked);
+            action(name)->setChecked(checked);
         }
         static constexpr std::pair<Tool, const char *> toolActions[] = {
             {Tool::browse, "toolBrowse"},       {Tool::select, "toolSelect"},
@@ -5274,17 +4052,17 @@ void MainWindow::updateUi() {
         };
         for (const auto &[tool, name] : toolActions) {
             if (tab->tool() == tool) {
-                action(QString::fromLatin1(name))->setChecked(true);
+                action(name)->setChecked(true);
             }
         }
-        action(QStringLiteral("layerLockForeground"))
+        action("layerLockForeground")
             ->setChecked(tab->isLayerLocked(SectionKind::foreground));
-        action(QStringLiteral("layerLockBigDecor"))
+        action("layerLockBigDecor")
             ->setChecked(tab->isLayerLocked(SectionKind::bigDecor));
-        action(QStringLiteral("layerIsolate"))->setChecked(tab->isIsolated());
+        action("layerIsolate")->setChecked(tab->isIsolated());
         action(tab->activeLayer() == SectionKind::bigDecor
-                   ? QStringLiteral("layerActiveBigDecor")
-                   : QStringLiteral("layerActiveForeground"))
+                   ? "layerActiveBigDecor"
+                   : "layerActiveForeground")
             ->setChecked(true);
     }
 
@@ -5333,7 +4111,7 @@ void MainWindow::updateUi() {
         palette_->setCurrentBrush(tab->adaptiveBrush());
         if (tab->placePreset() != nullptr) {
             const auto *preset = tab->placePreset();
-            palette_->setCurrentPreset(QString::fromUtf8(preset->id.data(), qsizetype(preset->id.size())),
+            palette_->setCurrentPreset(std::string(preset->id),
                                        preset->iconIsChoice ? tab->placePicture() : tab->placeChannel());
         }
     }
@@ -5346,7 +4124,7 @@ void MainWindow::updateUi() {
     // would only mislead there.
     const bool textTab = tab != nullptr && tab->file().isTextWorld();
     inspector_->setTab(textTab ? nullptr : tab);
-    if (auto *toggle = action(QStringLiteral("viewInspector"))) {
+    if (auto *toggle = action("viewInspector")) {
         toggle->setEnabled(!textTab);
     }
     if (textTab && inspectorDock_->isVisible()) {
@@ -5368,17 +4146,17 @@ void MainWindow::updateStatus() {
     }
     const auto cell = tab->canvas()->hoveredCell().value_or(tab->canvas()->cursorCell());
     cellLabel_->setText(tab->describeCell(cell));
-    zoomLabel_->setText(tr("%1%").arg(qRound(tab->canvas()->zoom() * 100)));
+    zoomLabel_->setText(tr("%1%").arg(std::lround(tab->canvas()->zoom() * 100)));
     {
-        const QSignalBlocker blocker(zoomSlider_);
+        const ui::Quiet quiet(zoomSlider_);
         const double ratio = ViewTransform::maximumScale / ViewTransform::minimumScale;
         zoomSlider_->setEnabled(true);
-        zoomSlider_->setValue(qRound(
+        zoomSlider_->setValue(std::lround(
             1000.0 * std::log(tab->canvas()->zoom() / ViewTransform::minimumScale) /
             std::log(ratio)));
     }
     const auto capacity = poolCapacity(tab->document().view());
-    poolLabel_->setText(capacity.stored == 0 ? QString()
+    poolLabel_->setText(capacity.stored == 0 ? std::string()
                                              : tr("Objects %1/%2, %3 free")
                                                    .arg(capacity.active)
                                                    .arg(capacity.stored)

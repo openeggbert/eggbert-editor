@@ -1,18 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-only
-#include "smoke_test.hpp"
+#include "app/smoke_test.hpp"
 
-#include <QApplication>
-#include <QFile>
-#include <QImageReader>
-#include <QTemporaryDir>
-
+#include <algorithm>
 #include <cstdio>
-#include <vector>
 
 #include "app/document_file.hpp"
 #include "app/game_assets.hpp"
 #include "app/main_window.hpp"
+#include "app/picture.hpp"
 #include "app/png_export.hpp"
+#include "base/files.hpp"
+#include "ui/headless.hpp"
 #include "world/doctor.hpp"
 
 namespace eggbert {
@@ -21,14 +19,14 @@ namespace {
 
 // A minimal revision 1.3 world: zero header with the revision and scroll
 // flags set, both layers empty (-1), all object slots free.
-QByteArray syntheticWorld() {
-    QByteArray bytes(50'468, '\0');
+std::string syntheticWorld() {
+    std::string bytes(50'468, '\0');
     bytes[0] = 1;
     bytes[2] = 3;
     bytes[212] = 100;
     bytes[216] = 100;
     bytes[222] = 1;
-    for (int offset = 868; offset < 40'868; ++offset) {
+    for (std::size_t offset = 868; offset < 40'868; ++offset) {
         bytes[offset] = static_cast<char>(0xFF);
     }
     return bytes;
@@ -43,19 +41,15 @@ bool step(bool passed, const char *what) {
 
 } // namespace
 
-int runSmokeTest(const QString &gameDirectory) {
-    QTemporaryDir dir;
+int runSmokeTest(const std::string &gameDirectory) {
+    const TemporaryDirectory dir;
     if (!step(dir.isValid(), "create a temporary directory")) {
         return 1;
     }
-    const auto path = dir.filePath(QStringLiteral("smoke.blp"));
+    const auto path = dir.filePath("smoke.blp");
     const auto original = syntheticWorld();
-    {
-        QFile file(path);
-        if (!step(file.open(QIODevice::WriteOnly) && file.write(original) == original.size(),
-                  "write the synthetic world")) {
-            return 1;
-        }
+    if (!step(files::write(path, original), "write the synthetic world")) {
+        return 1;
     }
 
     // Headless path: load, probe, edit, save, reload.
@@ -79,7 +73,7 @@ int runSmokeTest(const QString &gameDirectory) {
     if (!step(reloaded.has_value(), "reload the saved world")) {
         return 1;
     }
-    const auto saved = toByteArray(reloaded.value()->document().currentBytes());
+    const auto saved = stringOf(reloaded.value()->document().currentBytes());
     auto expected = original;
     expected[1608] = static_cast<char>(153); // 868 + 2 * (100 * 3 + 70)
     expected[1609] = 0;
@@ -95,16 +89,17 @@ int runSmokeTest(const QString &gameDirectory) {
     // Rendering path.
     PngExportOptions options;
     options.pixelsPerCell = 4;
-    const auto pngPath = dir.filePath(QStringLiteral("smoke.png"));
+    const auto pngPath = dir.filePath("smoke.png");
     const auto exported = exportWorldPng(reloaded.value()->document().view(),
                                          GameProfile::speedyBlupi1, options, pngPath);
-    if (!step(exported.ok && QImageReader(pngPath).size() == QSize(400, 400),
+    const auto picture = Picture::decoded(files::read(pngPath).value_or(std::string()));
+    if (!step(exported.ok && picture.width() == 400 && picture.height() == 400,
               "export a PNG of the world")) {
         return 1;
     }
 
     // Optional artwork path: a game directory named by the caller.
-    if (!gameDirectory.isEmpty()) {
+    if (!gameDirectory.empty()) {
         const auto detected = detectGameProfile(gameDirectory);
         if (!step(detected.profile != GameProfile::unknown, "recognise the game directory")) {
             return 1;
@@ -113,7 +108,7 @@ int runSmokeTest(const QString &gameDirectory) {
         if (!step(assets->usable(), "load the game's tile artwork") ||
             !step(assets->sprite(1, 153).has_value(), "find the picture of tile 153")) {
             for (const auto &line : assets->report()) {
-                std::fprintf(stderr, "  %s\n", line.toLocal8Bit().constData());
+                std::fprintf(stderr, "  %s\n", line.c_str());
             }
             return 1;
         }
@@ -123,11 +118,12 @@ int runSmokeTest(const QString &gameDirectory) {
         PngExportOptions schematicOptions;
         schematicOptions.pixelsPerCell = 64;
         const auto &view = reloaded.value()->document().view();
-        const QRect cell(3 * 64, 70 * 64, 64, 64);
-        const auto withArtwork = renderWorldForExport(view, artworkOptions).copy(cell);
-        const auto schematic = renderWorldForExport(view, schematicOptions).copy(cell);
-        const auto artworkPath = dir.filePath(QStringLiteral("smoke-artwork.png"));
-        if (!step(!withArtwork.isNull() && withArtwork != schematic,
+        const Box cell{3 * 64, 70 * 64, 64, 64};
+        const auto withArtwork = renderWorldForExport(view, artworkOptions).cut(cell);
+        const auto schematic = renderWorldForExport(view, schematicOptions).cut(cell);
+        const auto artworkPath = dir.filePath("smoke-artwork.png");
+        if (!step(!withArtwork.empty() && !schematic.empty() &&
+                      !std::ranges::equal(withArtwork.rgba(), schematic.rgba()),
                   "draw the edited cell with the game's artwork") ||
             !step(exportWorldPng(view, detected.profile, artworkOptions, artworkPath).ok,
                   "export a PNG drawn with artwork")) {
@@ -138,15 +134,17 @@ int runSmokeTest(const QString &gameDirectory) {
     }
 
     // Window path: open the document in the real main window and close it.
-    MainWindow window;
-    window.prompts.error = [](const QString &, const QString &) {};
+    // Laid out and painted without a display.
+    ui::Headless screen;
+    MainWindow window(screen.stage());
+    window.prompts.error = [](const std::string &, const std::string &) {};
     window.show();
-    QApplication::processEvents();
-    auto *tab = window.openPath(path);
-    QApplication::processEvents();
+    screen.resize(1100, 760);
+    screen.frame();
+    const auto *tab = window.openPath(path);
     if (!step(tab != nullptr && window.tabCount() == 1, "open the world in the main window") ||
-        !step(window.grab().width() > 0, "paint the main window") ||
-        !step(!MainWindow::resourceText(QStringLiteral("user-guide.md")).isEmpty(),
+        !step(screen.frame() > 0, "paint the main window") ||
+        !step(!MainWindow::resourceText("user-guide.md").empty(),
               "find the embedded user guide") ||
         !step(window.close(), "close the main window")) {
         return 1;
