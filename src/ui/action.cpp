@@ -5,12 +5,19 @@
 
 #include "CNAUI/scene/control/SeparatorMenuItem.hpp"
 
+#include "base/text.hpp"
+
 namespace eggbert::ui {
 
 namespace control = cnaui::scene::control;
 
 Shortcut shortcut(const std::string &keys) {
+#ifdef __APPLE__
+    // Commands are given with the Command key there.
+    return Shortcut::valueOf(text::replaced(keys, "Ctrl+", "Meta+"));
+#else
     return Shortcut::valueOf(keys);
+#endif
 }
 
 namespace {

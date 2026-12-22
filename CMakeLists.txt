@@ -8,6 +8,11 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 
+if(MINGW)
+    # The program needs no libraries of the compiler beside it.
+    set(ZLIB_USE_STATIC_LIBS ON)
+    add_link_options(-static)
+endif()
 find_package(ZLIB REQUIRED) # for PNG files
 include(CnaUi)
 
@@ -19,6 +24,10 @@ if(MSVC)
 endif()
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     add_compile_options(-Wall -Wextra -Wpedantic)
+    if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+        # A mixin cannot know whether its base has what it replaces.
+        add_compile_options(-Wno-inconsistent-missing-override)
+    endif()
     if(EGGBERT_SANITIZE)
         add_compile_options(-fsanitize=address,undefined -fno-sanitize-recover=undefined
                             -fno-omit-frame-pointer)
@@ -261,6 +270,11 @@ elseif(APPLE)
     set_target_properties(eggbert-editor PROPERTIES INSTALL_RPATH "@executable_path/../Frameworks")
     install(FILES ${EGGBERT_CNA_RUNTIME} ${EGGBERT_SDL_LIBRARIES}
         DESTINATION "${eggbert_library_dir}")
+    # Installing changes the files, and macOS runs none whose signature does
+    # not fit. This one names nobody; the system asks before the first start.
+    install(CODE "
+        execute_process(COMMAND codesign --force --deep --sign -
+            \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/eggbert-editor.app\" COMMAND_ERROR_IS_FATAL ANY)")
 else()
     # In a directory of their own, so that they are nobody else's libraries.
     set(eggbert_library_dir "${CMAKE_INSTALL_LIBDIR}/eggbert-editor")

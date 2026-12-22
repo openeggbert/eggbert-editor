@@ -5,6 +5,8 @@
 #include <charconv>
 #include <cmath>
 #include <cstdint>
+#include <locale>
+#include <sstream>
 
 #include "base/text.hpp"
 
@@ -13,6 +15,22 @@ namespace eggbert {
 namespace {
 
 constexpr int deepest = 200;
+
+// The number a text begins with, and how long it is; 0 when there is none.
+std::size_t readNumber(std::string_view from, double &into) {
+#if defined(__cpp_lib_to_chars) || defined(_MSC_VER)
+    const auto parsed = std::from_chars(from.data(), from.data() + from.size(), into);
+    return parsed.ec == std::errc() ? static_cast<std::size_t>(parsed.ptr - from.data()) : 0;
+#else
+    // The library of macOS reads no fractions with from_chars().
+    std::istringstream stream{std::string(from.substr(0, from.find_first_not_of("+-.0123456789eE")))};
+    stream.imbue(std::locale::classic());
+    if (!(stream >> into)) {
+        return 0;
+    }
+    return stream.eof() ? stream.view().size() : static_cast<std::size_t>(stream.tellg());
+#endif
+}
 
 class Parser {
 public:
@@ -168,12 +186,14 @@ private:
         }
         const auto rest = text_.substr(at_);
         double number = 0;
-        const auto parsed = std::from_chars(rest.data(), rest.data() + rest.size(), number);
-        if (rest.empty() || !(rest[0] == '-' || (rest[0] >= '0' && rest[0] <= '9')) ||
-            parsed.ec != std::errc() || !std::isfinite(number)) {
+        const auto length =
+            !rest.empty() && (rest[0] == '-' || (rest[0] >= '0' && rest[0] <= '9'))
+                ? readNumber(rest, number)
+                : 0;
+        if (length == 0 || !std::isfinite(number)) {
             return fail("illegal value");
         }
-        at_ += static_cast<std::size_t>(parsed.ptr - rest.data());
+        at_ += length;
         into = Json(number);
         return true;
     }

@@ -188,7 +188,9 @@ void preferences() {
     // Damaged files give what can be read.
     CHECK(IniDocument("[a\nb\n=c\n[x]\ny=1").raw("x/y") != nullptr);
 
-    // The settings themselves, with what another program added.
+#if !defined(_WIN32) && !defined(__APPLE__)
+    // The settings themselves, with what another program added. The other
+    // systems keep them in a place of their own, not in a file.
     const TemporaryDirectory home;
     setenv("XDG_CONFIG_HOME", home.path().c_str(), 1);
     files::setProgramName("base-test", "Settings");
@@ -210,6 +212,7 @@ void preferences() {
     settings::remove("view/size");
     CHECK(!settings::contains("view/size"));
     CHECK(files::read(file).value_or("").find("keep=@ByteArray(x)") != std::string::npos);
+#endif
 }
 
 void documents() {

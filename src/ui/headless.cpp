@@ -128,7 +128,11 @@ Headless::Modifiers Headless::shift() {
 
 Headless::Modifiers Headless::control() {
     Modifiers result;
+#ifdef __APPLE__
+    result.meta = true;
+#else
     result.control = true;
+#endif
     return result;
 }
 

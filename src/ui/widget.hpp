@@ -150,4 +150,14 @@ private:
     std::weak_ptr<Node> alive_;
 };
 
+// Whether a key is held that belongs neither to typing nor to commands: Alt,
+// and Meta or, on macOS, Control.
+template <typename E> [[nodiscard]] bool foreignKeyDown(const E &event) {
+#ifdef __APPLE__
+    return event.isAltDown() || event.isControlDown();
+#else
+    return event.isAltDown() || event.isMetaDown();
+#endif
+}
+
 } // namespace eggbert::ui

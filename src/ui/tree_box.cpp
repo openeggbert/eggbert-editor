@@ -557,7 +557,7 @@ void TreeBox::enterText(TreeItem *item, int column, const std::string &text) {
 }
 
 void TreeBox::keyPressed(KeyEvent &event) {
-    if (event.isAltDown() || event.isMetaDown() || event.isShortcutDown()) {
+    if (foreignKeyDown(event) || event.isShortcutDown()) {
         return;
     }
     arrange();

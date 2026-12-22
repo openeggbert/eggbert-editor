@@ -526,7 +526,7 @@ void ListBox::moveTo(int row, bool extend) {
 }
 
 void ListBox::keyPressed(KeyEvent &event) {
-    if (event.isAltDown() || event.isMetaDown()) {
+    if (foreignKeyDown(event)) {
         return;
     }
     const bool extend = event.isShiftDown() && several_;

@@ -1,6 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "base/system.hpp"
 
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+// After the header above.
+#include <shellapi.h>
+#elif defined(__APPLE__)
+#include <CoreFoundation/CoreFoundation.h>
+#endif
+
+#include <algorithm>
+
 #include "base/files.hpp"
 #include "base/text.hpp"
 
@@ -34,6 +47,54 @@ std::string processorName() {
 #else
     return "unknown";
 #endif
+}
+
+std::optional<bool> systemIsDark() {
+#if defined(_WIN32)
+    DWORD light = 1;
+    DWORD size = sizeof light;
+    RegGetValueW(HKEY_CURRENT_USER,
+                 L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+                 L"AppsUseLightTheme", RRF_RT_REG_DWORD, nullptr, &light, &size);
+    return light == 0;
+#elif defined(__APPLE__)
+    // There is a value only when the windows are dark.
+    const auto style = CFPreferencesCopyAppValue(CFSTR("AppleInterfaceStyle"),
+                                                 kCFPreferencesCurrentApplication);
+    if (style == nullptr) {
+        return false;
+    }
+    CFRelease(style);
+    return true;
+#else
+    return std::nullopt;
+#endif
+}
+
+StringList argumentsOf(int argc, char **argv) {
+    StringList result;
+#ifdef _WIN32
+    // As UTF-8, which the ordinary ones are not.
+    (void)argc;
+    (void)argv;
+    int count = 0;
+    if (auto **wide = CommandLineToArgvW(GetCommandLineW(), &count)) {
+        for (int index = 1; index < count; ++index) {
+            const int size =
+                WideCharToMultiByte(CP_UTF8, 0, wide[index], -1, nullptr, 0, nullptr, nullptr);
+            std::string text(static_cast<std::size_t>(std::max(size, 1)), '\0');
+            WideCharToMultiByte(CP_UTF8, 0, wide[index], -1, text.data(), size, nullptr, nullptr);
+            text.pop_back(); // the zero at the end
+            result.push_back(std::move(text));
+        }
+        LocalFree(static_cast<HLOCAL>(wide));
+    }
+#else
+    for (int index = 1; index < argc; ++index) {
+        result.emplace_back(argv[index]);
+    }
+#endif
+    return result;
 }
 
 } // namespace eggbert

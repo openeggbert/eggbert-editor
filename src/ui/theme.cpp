@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "base/files.hpp"
+#include "base/system.hpp"
 #include "base/settings.hpp"
 #include "base/text.hpp"
 
@@ -121,6 +122,9 @@ void layOutAgain(cnaui::scene::Parent &parent) {
 // GTK and GNOME say in their settings which way the desktop looks; other
 // desktops have the theme's name in the environment or in kdeglobals.
 bool desktopIsDark() {
+    if (const auto dark = systemIsDark()) {
+        return *dark;
+    }
     const auto saysDark = [](const std::string &text) {
         return text::containsIgnoringCase(text, "dark");
     };

@@ -497,7 +497,7 @@ void WorldCanvas::scrolled(ScrollEvent &event) {
     // One notch moves the world by 120 pixels.
     const auto notchesX = event.getDeltaX() / ScrollEvent::NOTCH;
     const auto notchesY = event.getDeltaY() / ScrollEvent::NOTCH;
-    if (event.isControlDown()) {
+    if (event.isShortcutDown()) {
         if (notchesY != 0) {
             // Zoom about the pointer.
             transform_.zoomAbout(event.getX(), event.getY(),
@@ -516,10 +516,10 @@ void WorldCanvas::scrolled(ScrollEvent &event) {
 }
 
 void WorldCanvas::keyPressed(KeyEvent &event) {
-    if (event.isAltDown() || event.isMetaDown()) {
+    if (ui::foreignKeyDown(event)) {
         return;
     }
-    const bool pan = event.isControlDown();
+    const bool pan = event.isShortcutDown();
     const int step = event.isShiftDown() ? 10 : 1;
     const auto moveCursor = [&](int dx, int dy) {
         if (pan) {

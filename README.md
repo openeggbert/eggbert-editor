@@ -77,7 +77,7 @@ ctest --test-dir build --output-on-failure
 ./build/eggbert-editor
 ```
 
-For a multi-configuration generator such as Visual Studio, build with `--config Release` and pass `-C Release` to CTest. On macOS, launch the generated application bundle. Linux is where the editor is developed and where the packages have been installed and tried by hand. The code is written to be portable, but since the change from Qt to cna-ui nobody has built it on Windows or macOS; treat both as unverified. `CMakePresets.json` (CMake 3.25 or newer) has the presets `linux`, `linux-sanitizers`, `windows-msvc` and `macos`.
+For a multi-configuration generator such as Visual Studio, build with `--config Release` and pass `-C Release` to CTest. On macOS, launch the generated application bundle. Linux is where the editor is developed and where the packages have been installed and tried by hand. The code is written to be portable, but since the change from Qt to cna-ui nobody has built it on Windows or macOS; treat both as unverified. `CMakePresets.json` (CMake 3.25 or newer) has the presets `linux`, `linux-sanitizers`, `windows` and `macos`.
 
 The interface is available in English and Czech (**Edit → Preferences → Language**); the Czech catalogue in `translations/` covers the interface's texts, the catalog names and the sentences the checking and converting code composes (World Doctor, conversions, campaign findings, the encyclopedia, text-world problems, packs and deploys), and the user guide exists in Czech (`docs/user-guide.cs.md`, shown by Help in a Czech interface). The Binary Inspector's structural names, citations, the diagnostics file and the command line stay English. Catalogues are read at run time; no tools are needed for them.
 

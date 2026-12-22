@@ -4,12 +4,6 @@
 #include <iostream>
 #include <memory>
 
-#ifdef _WIN32
-#include <windows.h>
-// After the header above.
-#include <shellapi.h>
-#endif
-
 #include "CNAUI/application/Application.hpp"
 #include "CNAUI/application/Platform.hpp"
 
@@ -18,39 +12,13 @@
 #include "app/smoke_test.hpp"
 #include "base/files.hpp"
 #include "base/settings.hpp"
+#include "base/system.hpp"
 #include "base/text.hpp"
 #include "base/translation.hpp"
 
 namespace {
 
 using eggbert::StringList;
-
-// Without the name of the program.
-StringList argumentsOf(int argc, char **argv) {
-    StringList result;
-#ifdef _WIN32
-    // As UTF-8, which the ordinary ones are not.
-    (void)argc;
-    (void)argv;
-    int count = 0;
-    if (auto **wide = CommandLineToArgvW(GetCommandLineW(), &count)) {
-        for (int index = 1; index < count; ++index) {
-            const int size =
-                WideCharToMultiByte(CP_UTF8, 0, wide[index], -1, nullptr, 0, nullptr, nullptr);
-            std::string text(static_cast<std::size_t>(std::max(size, 1)), '\0');
-            WideCharToMultiByte(CP_UTF8, 0, wide[index], -1, text.data(), size, nullptr, nullptr);
-            text.pop_back(); // the zero at the end
-            result.push_back(std::move(text));
-        }
-        LocalFree(static_cast<HLOCAL>(wide));
-    }
-#else
-    for (int index = 1; index < argc; ++index) {
-        result.emplace_back(argv[index]);
-    }
-#endif
-    return result;
-}
 
 StringList programArguments;
 
@@ -85,7 +53,7 @@ private:
 } // namespace
 
 int main(int argc, char **argv) {
-    programArguments = argumentsOf(argc, argv);
+    programArguments = eggbert::argumentsOf(argc, argv);
     const auto &arguments = programArguments;
     for (const auto &argument : arguments) {
         if (argument == "--version") {

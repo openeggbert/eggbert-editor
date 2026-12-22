@@ -21,27 +21,34 @@
       }
     },
     {
-      "name": "windows-msvc",
-      "displayName": "Windows, MSVC",
-      "generator": "Visual Studio 17 2022",
-      "architecture": "x64",
-      "binaryDir": "${sourceDir}/build-windows",
-      "cacheVariables": {"BUILD_TESTING": "ON"},
+      "name": "windows",
+      "displayName": "Windows, GCC of MSYS2 (UCRT64), with cna-ui compiled along",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "BUILD_TESTING": "ON",
+        "EGGBERT_BUILD_CNAUI": "ON"
+      },
       "condition": {"type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows"}
     },
     {
       "name": "macos",
-      "displayName": "macOS",
+      "displayName": "macOS, with cna-ui compiled along",
       "generator": "Ninja",
-      "binaryDir": "${sourceDir}/build-macos",
-      "cacheVariables": {"CMAKE_BUILD_TYPE": "Release", "BUILD_TESTING": "ON"},
+      "binaryDir": "${sourceDir}/build",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "BUILD_TESTING": "ON",
+        "EGGBERT_BUILD_CNAUI": "ON"
+      },
       "condition": {"type": "equals", "lhs": "${hostSystemName}", "rhs": "Darwin"}
     }
   ],
   "buildPresets": [
     {"name": "linux", "configurePreset": "linux"},
     {"name": "linux-sanitizers", "configurePreset": "linux-sanitizers"},
-    {"name": "windows-msvc", "configurePreset": "windows-msvc", "configuration": "Release"},
+    {"name": "windows", "configurePreset": "windows"},
     {"name": "macos", "configurePreset": "macos"}
   ],
   "testPresets": [
@@ -52,9 +59,8 @@
       "output": {"outputOnFailure": true}
     },
     {
-      "name": "windows-msvc",
-      "configurePreset": "windows-msvc",
-      "configuration": "Release",
+      "name": "windows",
+      "configurePreset": "windows",
       "output": {"outputOnFailure": true}
     },
     {"name": "macos", "configurePreset": "macos", "output": {"outputOnFailure": true}}
