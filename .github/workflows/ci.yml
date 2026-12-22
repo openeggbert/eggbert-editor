@@ -215,9 +215,14 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  # For Apple's own processors.
+  # The package is for Apple's own processors. Those machines are often all
+  # taken; the one with an Intel processor finds errors in the meantime.
   macos:
-    runs-on: macos-26
+    strategy:
+      fail-fast: false
+      matrix:
+        machine: [macos-26, macos-26-intel]
+    runs-on: ${{ matrix.machine }}
     timeout-minutes: 150
     env:
       MACOSX_DEPLOYMENT_TARGET: "14.0"
@@ -240,8 +245,8 @@ jobs:
           path: |
             ~/Library/Caches/ccache
             ~/sdl
-          key: macos-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: macos-
+          key: macos-${{ runner.arch }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: macos-${{ runner.arch }}-
 
       # A library of Homebrew would need the macOS of this machine.
       - name: Build FreeType
@@ -276,7 +281,7 @@ jobs:
           path: |
             ~/Library/Caches/ccache
             ~/sdl
-          key: macos-${{ github.run_id }}-${{ github.run_attempt }}
+          key: macos-${{ runner.arch }}-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Test
         run: ctest --test-dir build --output-on-failure --parallel 3
@@ -304,11 +309,12 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: pictures-macos
+          name: pictures-${{ matrix.machine }}
           path: shots
           retention-days: 7
 
       - name: Keep the package with this run
+        if: matrix.machine == 'macos-26'
         uses: actions/upload-artifact@v4
         with:
           name: eggbert-editor-macos-development-build
