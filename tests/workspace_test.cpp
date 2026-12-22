@@ -58,7 +58,8 @@ int main() {
     }
 
     // Help documents are embedded and shown.
-    for (const char *name : {"user-guide.md", "format-notes.md", "NOTICE.md", "COPYING"}) {
+    for (const char *name : {"user-guide.md", "format-notes.md", "NOTICE.md", "COPYING",
+                             "COPYING.EXCEPTION"}) {
         CHECK(MainWindow::resourceText(name).size() > 500);
     }
     window.action("helpGuide")->trigger();
@@ -69,6 +70,7 @@ int main() {
     CHECK(shownText.contains("layer start + 2 × (100 × x + y)"));
     window.action("helpLicense")->trigger();
     CHECK(shownText.contains("GNU GENERAL PUBLIC LICENSE"));
+    CHECK(shownText.contains("Additional permission under GNU GPL version 3 section 7"));
     CHECK(shownText.contains("cna-ui"));
     CHECK(!shownMarkdown);
     window.action("helpAbout")->trigger();

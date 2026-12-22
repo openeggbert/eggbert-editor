@@ -128,4 +128,4 @@ For every file it reports size, checksum prefix, revision and whether an untouch
 
 ## License
 
-Eggbert Editor is licensed under the GNU General Public License version 3 only, SPDX identifier `GPL-3.0-only`. cna-ui, CNA and the original games have their own licenses. No game assets are required to build or run the editor. [License text](COPYING)
+Eggbert Editor is licensed under the GNU General Public License version 3 only, SPDX identifier `GPL-3.0-only`, with an [additional permission](COPYING.EXCEPTION) under section 7 to distribute it together with CNA, which is under the Microsoft Public License. Contributions are accepted under the same terms, including that permission. Code under the GPL from elsewhere must not be added, because the permission would not cover it. cna-ui, CNA and the original games have their own licenses. No game assets are required to build or run the editor. [License text](COPYING)

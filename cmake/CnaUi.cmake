@@ -73,3 +73,30 @@ set(EGGBERT_SDL_DIRECTORY "${EGGBERT_CNAUI_BUILD}/cna-sdl-prebuilt/install/lib")
 file(GLOB EGGBERT_SDL_LIBRARIES "${EGGBERT_SDL_DIRECTORY}/libSDL3*.so.*"
     "${EGGBERT_SDL_DIRECTORY}/libSDL3*.dylib"
     "${EGGBERT_CNAUI_BUILD}/cna-sdl-prebuilt/install/bin/SDL3*.dll")
+
+# Their licence texts, for installing: "<name in the package>|<file>". The build
+# of cna-ui knows which checkouts it was made from.
+load_cache("${EGGBERT_CNAUI_BUILD}" READ_WITH_PREFIX EGGBERT_FROM_
+    CNAUI_CNA_ROOT CNA_SHARP_RUNTIME_ROOT CNA_EASYGL_ROOT CNAUI_HARFBUZZ_ROOT)
+set(EGGBERT_LIBRARY_LICENCES "")
+foreach(licence IN ITEMS
+        "CNA-LICENSE.txt|${EGGBERT_FROM_CNAUI_CNA_ROOT}/LICENSE"
+        "CNA-NOTICE.md|${EGGBERT_FROM_CNAUI_CNA_ROOT}/NOTICE.md"
+        "CNA-THIRD_PARTY_NOTICES.md|${EGGBERT_FROM_CNAUI_CNA_ROOT}/THIRD_PARTY_NOTICES.md"
+        "SDL-LICENSE.txt|${EGGBERT_FROM_CNAUI_CNA_ROOT}/third_party/SDL/LICENSE.txt"
+        "SDL_mixer-LICENSE.txt|${EGGBERT_FROM_CNAUI_CNA_ROOT}/third_party/SDL_mixer/LICENSE.txt"
+        "sharp-runtime-LICENSE.txt|${EGGBERT_FROM_CNA_SHARP_RUNTIME_ROOT}/LICENSE"
+        "easy-gl-LICENSE.txt|${EGGBERT_FROM_CNA_EASYGL_ROOT}/LICENSE"
+        "HarfBuzz-COPYING.txt|${EGGBERT_FROM_CNAUI_HARFBUZZ_ROOT}/COPYING"
+        "cna-ui-LICENSE.txt|${EGGBERT_CNAUI_ROOT}/LICENSE"
+        "cna-ui-THIRD_PARTY_NOTICES.md|${EGGBERT_CNAUI_ROOT}/THIRD_PARTY_NOTICES.md"
+        "DejaVu-LICENSE.txt|${EGGBERT_CNAUI_ROOT}/third_party/dejavu/LICENSE"
+        "stb-LICENSE.txt|${EGGBERT_CNAUI_ROOT}/third_party/stb/LICENSE")
+    string(REGEX REPLACE "^[^|]*[|]" "" file "${licence}")
+    if(EXISTS "${file}")
+        list(APPEND EGGBERT_LIBRARY_LICENCES "${licence}")
+    else()
+        message(WARNING "The licence text '${file}' was not found. Do not pass on packages "
+            "of this build without it.")
+    endif()
+endforeach()

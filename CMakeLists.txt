@@ -117,7 +117,7 @@ endif()
 # program so they are always available.
 include(EmbedFiles)
 eggbert_embed_files(eggbert_base docs/user-guide.md docs/user-guide.cs.md docs/format-notes.md
-    NOTICE.md COPYING translations/eggbert-editor_cs.ts)
+    NOTICE.md COPYING COPYING.EXCEPTION translations/eggbert-editor_cs.ts)
 
 # Pictures and drawing, and the controls and windows the editor is made of.
 add_library(eggbert_ui STATIC
@@ -280,10 +280,17 @@ install(FILES resources/eggbert-editor.desktop
     DESTINATION "${CMAKE_INSTALL_DATAROOTDIR}/applications")
 install(FILES resources/eggbert-editor.svg
     DESTINATION "${CMAKE_INSTALL_DATAROOTDIR}/icons/hicolor/scalable/apps")
-install(FILES COPYING NOTICE.md README.md docs/user-guide.md docs/user-guide.cs.md
+install(FILES COPYING COPYING.EXCEPTION NOTICE.md README.md docs/user-guide.md docs/user-guide.cs.md
     docs/format-notes.md
     DESTINATION "${CMAKE_INSTALL_DOCDIR}")
 install(DIRECTORY docs/screenshots DESTINATION "${CMAKE_INSTALL_DOCDIR}/docs")
+# The licences of what is linked into the program or lies beside it.
+foreach(licence IN LISTS EGGBERT_LIBRARY_LICENCES)
+    string(REPLACE "|" ";" licence "${licence}")
+    list(GET licence 0 name)
+    list(GET licence 1 file)
+    install(FILES "${file}" DESTINATION "${CMAKE_INSTALL_DOCDIR}/licenses" RENAME "${name}")
+endforeach()
 
 set(CPACK_PACKAGE_NAME "eggbert-editor")
 # Without the information for debuggers, which is most of the program.

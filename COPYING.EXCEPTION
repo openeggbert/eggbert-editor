@@ -1,0 +1,14 @@
+Additional permission under GNU GPL version 3 section 7
+
+Copyright (C) 2026 the Eggbert Editor contributors
+
+This permission supplements the GNU General Public License version 3, under
+which Eggbert Editor ("this Program") is licensed; see the file COPYING.
+
+If you modify this Program, or any covered work, by linking or combining it
+with CNA (https://github.com/libcna/cna), or a modified version of that
+library, containing parts covered by the terms of the Microsoft Public
+License (Ms-PL), the licensors of this Program grant you additional
+permission to convey the resulting work. Corresponding Source for a
+non-source form of such a combination shall include the source code for the
+parts of CNA used as well as that of the covered work.

@@ -2,7 +2,7 @@
 
 ## Eggbert Editor
 
-Copyright the Eggbert Editor contributors. Licensed under the GNU General Public License version 3 only (SPDX `GPL-3.0-only`); the full text is in `COPYING`. The corresponding source code and build instructions are in the project repository.
+Copyright the Eggbert Editor contributors. Licensed under the GNU General Public License version 3 only (SPDX `GPL-3.0-only`); the full text is in `COPYING`. An additional permission under its section 7, in `COPYING.EXCEPTION`, allows conveying the editor combined with CNA, which is under the Microsoft Public License. The corresponding source code and build instructions are in the project repository.
 
 The editor executable contains no artwork, sound, world file, executable code or data table taken from Speedy Blupi, Speedy Eggbert, Speedy Blupi II or Speedy Eggbert 2. Its icon and its schematic drawing are original. The two documentation screenshots show new demonstration levels using graphics from the separately published GPLv3 Speedy Blupi art collection. The artwork visible there is copyright Daniel Roux and EPSITEC SA. [Original sources and license](https://github.com/blupi-games/speedyblupi-data/tree/7f5cbffb925e06951fff65a71b275e8be76ce12b) Knowledge of the world file format and of the games' level-editor behavior was obtained by reading the publicly available reconstruction listed in `docs/research/evidence.md`; the implementation and all test data were written independently.
 
@@ -23,6 +23,6 @@ The editor executable contains no artwork, sound, world file, executable code or
 
 Portions of this software are copyright The FreeType Project (<https://www.freetype.org>). All rights reserved.
 
-The packages produced by this project's build contain the shared libraries of CNA and SDL in `lib/eggbert-editor`, unmodified except that the debugging names are removed and CNA finds SDL beside itself. Everything else comes from the distribution.
+The packages produced by this project's build contain the shared libraries of CNA and SDL in `lib/eggbert-editor`, unmodified except that the debugging names are removed and CNA finds SDL beside itself. The license texts of these and of the libraries linked into the program are in `share/doc/eggbert-editor/licenses`. Everything else comes from the distribution.
 
 The example screenshots and their artwork credits are documented above.

@@ -642,6 +642,8 @@ void MainWindow::createActions() {
                 prompts.showDocument(tr("License and Notices"),
                                      resourceText("NOTICE.md") +
                                          std::string("\n\n----\n\n") +
+                                         resourceText("COPYING.EXCEPTION") +
+                                         std::string("\n\n----\n\n") +
                                          resourceText("COPYING"),
                                      false);
             });
