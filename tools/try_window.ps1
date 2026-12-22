@@ -67,12 +67,10 @@ set pagination off
 set confirm off
 run "$world"
 echo \n=== where it stopped\n
-info registers rip
-x/i `$rip
 backtrace 60
+x/40a `$rsp
 echo \n=== all threads\n
 thread apply all backtrace 25
-info sharedlibrary
 kill
 "@ | Set-Content "$Pictures/commands.gdb"
 $gdb = Start-Process -PassThru $Debugger -ArgumentList "-batch", "-x", "$Pictures/commands.gdb", $Unstripped `
