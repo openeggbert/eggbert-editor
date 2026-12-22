@@ -16,7 +16,7 @@ Evidence, all on Linux x86-64:
 Known limits:
 
 - Windows and macOS were not built or tried, and `.github/workflows/ci.yml` has never run in its new form (it builds cna-ui itself and covers Linux only).
-- On X11 without a window manager the keyboard belongs to no window of the editor after a dialog in which a list was opened is closed, until the pointer is over the window. The cause is in cna-ui; it was reported there (the larger part, the loss after every such list, is mended there since `9dc6312`). Not tried with a window manager.
+- The editor needs cna-ui from `2cf98c9` on: older builds lose the keyboard on X11 without a window manager when a list or a dialog closes. Checked on Xvfb with that build; not tried with a window manager.
 - The two screenshots in `docs/screenshots` still show the Qt version; the example worlds in them are not in the repository.
 - Open question for the owner: the editor is GPL-3.0-only and links CNA, which is under the Ms-PL. The FSF regards the Ms-PL as incompatible with the GPL. Before packages are passed on, this needs a decision, for example an additional permission (GPLv3, section 7) from the editor's copyright holders to link CNA. No licence was changed.
 
