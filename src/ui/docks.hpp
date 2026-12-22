@@ -53,6 +53,7 @@ private:
     friend class DockArea;
     class Panel;
     class Window;
+    class Shade;
     Dock(DockArea &area, std::string name, std::string title, NodePtr content);
     DockArea &area_;
     std::string name_, title_;
@@ -60,6 +61,7 @@ private:
     Action toggle_;
     std::shared_ptr<Panel> panel_;
     std::unique_ptr<Window> window_; // while it floats and is shown
+    std::unique_ptr<Shade> shade_;   // while it is dragged beyond the main window
     double leastWidth_ = 0, leastHeight_ = 0; // of the content
     bool open_ = true;
     bool floating_ = false;
@@ -69,6 +71,8 @@ private:
     [[nodiscard]] Area where() const;
     void moveTo(double x, double y);
     void resize(double width, double height);
+    // Shows it also beyond the main window while it is dragged from its side.
+    void arrangeShade();
     Area place_{0, 0, 0, 0};
 };
 

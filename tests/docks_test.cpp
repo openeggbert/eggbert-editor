@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#include "CNAUI/stage/PopupWindow.hpp"
+
 #include "app/main_window.hpp"
 #include "app/minimap_widget.hpp"
 #include "app/statistics_panel.hpp"
@@ -321,6 +323,37 @@ int main() {
         dragBy(edge.getX() - now.getX(), edge.getY() - now.getY());
         CHECK(!minimapDock->isFloating() && windowOf(minimapDock) == &desk.stage());
         CHECK(docks->sideOf(minimapDock) == ui::Side::left);
+        window.action("viewResetLayout")->trigger();
+        desk.settle();
+        // Dragged from its side it can be seen beyond the window, and stays
+        // where it is dropped.
+        const auto popups = [] {
+            return std::ranges::count_if(cnaui::stage::Window::getWindows(), [](const auto *each) {
+                return dynamic_cast<const cnaui::stage::PopupWindow *>(each) != nullptr;
+            });
+        };
+        const auto start = docks->screenToLocal(panel->localToScreen(60, 12));
+        const auto pull = [&](double wantedX, double wantedY) {
+            desk.mouseMove(docks, Spot(wantedX, wantedY));
+        };
+        const auto shown = popups();
+        desk.mousePress(docks, Spot(start.getX(), start.getY()));
+        pull(start.getX() - 200, start.getY() + 100);
+        pull(300, 200);
+        CHECK_EQ(popups(), shown);
+        pull(docks->getWidth() + 100, 200);
+        CHECK_EQ(popups(), shown + 1);
+        CHECK_EQ(panel->getOpacity(), 0.0);
+        pull(300, 200);
+        CHECK_EQ(popups(), shown);
+        CHECK_EQ(panel->getOpacity(), 1.0);
+        pull(docks->getWidth() + 100, 200);
+        desk.mouseRelease(docks, Spot(docks->getWidth() + 100, 200));
+        desk.settle();
+        CHECK_EQ(popups(), shown);
+        CHECK_EQ(panel->getOpacity(), 1.0);
+        CHECK(minimapDock->isFloating() && windowOf(minimapDock) != &desk.stage());
+        CHECK(near(docks->screenToLocal(panel->localToScreen(0, 0)).getY(), 190));
         window.action("viewResetLayout")->trigger();
         desk.settle();
     }

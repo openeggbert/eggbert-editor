@@ -9,16 +9,14 @@ The owner's instruction and decisions are in `plan.md`, **Migration from Qt to c
 Evidence, all on Linux x86-64:
 
 - `ctest --test-dir build`: 83 of 83 tests pass; `sample_matrix` is skipped without samples. With `EGGBERT_SAMPLE_DIRS` set to four games: 303 files, 264 edited, saved and reopened, 36 read-only, 3 not worlds, no failure. The tests of the Qt version were converted, none was dropped. New: `base`, `file_dialog`, `document_view`, `translation_catalogue`.
-- Compared with a build of the Qt version: 260 command-line calls gave the same output; exported PNG files differ in at most 0.82 % of the pixels when drawn schematically and 0.01 % with artwork; recovery copies, snapshots, deploy backups, undo of a deployment and campaign packs written by either version are read and undone by the other, pack files are identical.
-- On a virtual X11 screen: every command that opens a window was run and looked at; menus, choices, dialogs, the light and dark theme and Czech were used with mouse and keyboard; panels were undocked, dragged as windows, closed and found again at their place after a restart.
+- Compared with a build of the Qt version: 260 command-line calls gave the same output; exported PNG files differ in at most 0.82 % of the pixels when drawn schematically and 0.01 % with artwork; recovery copies, snapshots, deploy backups, undo of a deployment and campaign packs written by either version are read and undone by the other, pack files are identical. SVG exports with artwork of six worlds (four of the second game, two of the first) are equal in text and in every pixel. This comparison found pictures that reach into the next 512-pixel band losing their last rows; the renderer now also looks at the cells around the drawn part, which mends the same fault that the PNG export of the Qt version had (test `png_export`).
+- On a virtual X11 screen: every command that opens a window was run and looked at; menus, choices, dialogs, the light and dark theme and Czech were used with mouse and keyboard; panels were undocked, dragged as windows, also straight from their side beyond the main window, closed and found again at their place after a restart.
 - `cpack -G "TGZ;DEB"`: 12 MB each, with CNA and SDL inside. The program was run from an unpacked package.
 
 Known limits:
 
-- The SVG export with artwork is covered by `artwork_ui` but was not compared file by file with the Qt version.
 - Windows and macOS were not built or tried, and `.github/workflows/ci.yml` has never run in its new form (it builds cna-ui itself and covers Linux only).
-- On X11 without a window manager the keyboard is lost after a list or menu that reaches beyond a dialog closes, until a window is clicked. The cause is in cna-ui; it was reported there. Not tried with a window manager.
-- While a panel is dragged from its side it is drawn only within the main window. Dropped, or once it floats, it can be anywhere on the screen.
+- On X11 without a window manager the keyboard belongs to no window of the editor after a dialog in which a list was opened is closed, until the pointer is over the window. The cause is in cna-ui; it was reported there (the larger part, the loss after every such list, is mended there since `9dc6312`). Not tried with a window manager.
 - The two screenshots in `docs/screenshots` still show the Qt version; the example worlds in them are not in the repository.
 - Open question for the owner: the editor is GPL-3.0-only and links CNA, which is under the Ms-PL. The FSF regards the Ms-PL as incompatible with the GPL. Before packages are passed on, this needs a decision, for example an additional permission (GPLv3, section 7) from the editor's copyright holders to link CNA. No licence was changed.
 

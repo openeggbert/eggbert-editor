@@ -32,6 +32,8 @@ int main() {
     put16(bytes, fxCellOffset(fxForegroundOffset, 50, 7), 11);  // rows 448..511 at native size
     put16(bytes, fxCellOffset(fxForegroundOffset, 50, 8), 12);  // rows 512..575: next band
     put16(bytes, fxCellOffset(fxRevision13.bigDecorOffset, 40, 15), 20); // straddles y = 1024
+    // Its last two rows, y = 1024 and 1025, are in the next band.
+    put16(bytes, fxCellOffset(fxRevision13.bigDecorOffset, 44, 14), 20);
     for (int index = 0; index < 4; ++index) {
         put32(bytes, 328 + 8 * index, 90 * 64);
         put32(bytes, 332 + 8 * index, 20 * 64);
@@ -95,6 +97,9 @@ int main() {
         CHECK(at(40 * 64 + 40, 1023) == big);
         CHECK(at(40 * 64 + 40, 1024) == big);
         CHECK(at(41 * 64 + 40, 16 * 64 + 60) == big);
+        CHECK(at(44 * 64 + 40, 1023) == big);
+        CHECK(at(44 * 64 + 40, 1024) == big);
+        CHECK(at(44 * 64 + 40, 1026) == background);
         CHECK(at(40 * 64 + 40, 15 * 64 + 1) == background); // 2-pixel vertical offset
         // The banded export equals a single-pass render with the canvas renderer.
         const auto reference = renderWorldImage(world, 1.0, options.render);

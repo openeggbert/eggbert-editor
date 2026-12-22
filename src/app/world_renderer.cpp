@@ -25,8 +25,10 @@ struct CellRange {
 };
 
 // Cells intersecting the viewport, widened by `before` cells to the left and
-// top for tiles that extend beyond their anchor cell.
-CellRange visibleCells(const ViewTransform &transform, const Area &viewport, int before) {
+// top and by `after` to the right and below for pictures that extend beyond
+// their anchor cell.
+CellRange visibleCells(const ViewTransform &transform, const Area &viewport, int before,
+                       int after) {
     const auto clampCell = [](double value, int limit) {
         return static_cast<int>(std::clamp(value, 0.0, static_cast<double>(limit - 1)));
     };
@@ -35,11 +37,12 @@ CellRange visibleCells(const ViewTransform &transform, const Area &viewport, int
                          transform.columns());
     range.y0 = clampCell(std::floor(transform.toWorldY(viewport.y) / cell) - before,
                          transform.rows());
-    range.x1 = clampCell(std::floor(transform.toWorldX(viewport.right()) / cell),
+    range.x1 = clampCell(std::floor(transform.toWorldX(viewport.right()) / cell) + after,
                          transform.columns());
-    range.y1 = clampCell(std::floor(transform.toWorldY(viewport.bottom()) / cell),
+    range.y1 = clampCell(std::floor(transform.toWorldY(viewport.bottom()) / cell) + after,
                          transform.rows());
-    if (transform.toWorldX(viewport.right()) < 0 || transform.toWorldY(viewport.bottom()) < 0 ||
+    if (transform.toWorldX(viewport.right()) < -after * cell ||
+        transform.toWorldY(viewport.bottom()) < -after * cell ||
         transform.toWorldX(viewport.x) >= transform.extent.x + before * cell ||
         transform.toWorldY(viewport.y) >= transform.extent.y + before * cell) {
         range.x1 = range.x0 - 1; // nothing visible
@@ -224,9 +227,10 @@ void render(const Drawing &drawing, const WorldView &world, const ViewTransform 
         return true;
     };
 
-    // bigDecor: each stored value covers 2 x 2 cells from its anchor cell.
+    // bigDecor: each stored value covers 2 x 2 cells from its anchor cell and,
+    // being drawn lower, a little of the next ones.
     if (const auto layer = world.bigDecor(); layer && options.showBigDecor) {
-        const auto range = visibleCells(transform, viewport, 1);
+        const auto range = visibleCells(transform, viewport, 2, 1);
         for (int x = range.x0; x <= range.x1; ++x) {
             for (int y = range.y0; y <= range.y1; ++y) {
                 const auto id = *layer->cell(x, y);
@@ -348,7 +352,7 @@ void render(const Drawing &drawing, const WorldView &world, const ViewTransform 
         if (!layer || !options.showForeground) {
             return;
         }
-        const auto range = visibleCells(transform, viewport, 0);
+        const auto range = visibleCells(transform, viewport, 1, 1);
         for (int x = range.x0; x <= range.x1; ++x) {
             for (int y = range.y0; y <= range.y1; ++y) {
                 const auto id = *layer->cell(x, y);
@@ -484,7 +488,7 @@ void render(const Drawing &drawing, const WorldView &world, const ViewTransform 
     }
 
     if (options.showGrid && cellScreen >= 6.0) {
-        const auto range = visibleCells(transform, viewport, 0);
+        const auto range = visibleCells(transform, viewport, 0, 0);
         for (int x = range.x0; x <= range.x1 + 1; ++x) {
             const auto screenX = static_cast<int>(std::floor(transform.toScreenX(x * cell)));
             drawing.fill(Box{screenX, worldRect.y, 1, worldRect.height},

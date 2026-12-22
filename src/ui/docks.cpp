@@ -6,8 +6,13 @@
 #include <sstream>
 
 #include "CNAUI/detail/UiThread.hpp"
+#include "CNAUI/scene/SnapshotParameters.hpp"
+#include "CNAUI/scene/image/ImageView.hpp"
+#include "CNAUI/scene/image/WritableImage.hpp"
 #include "CNAUI/scene/input/InputEvents.hpp"
 #include "CNAUI/scene/shape/Rectangle.hpp"
+#include "CNAUI/scene/transform/Transform.hpp"
+#include "CNAUI/stage/PopupWindow.hpp"
 #include "CNAUI/stage/Screen.hpp"
 
 #include "base/text.hpp"
@@ -139,6 +144,7 @@ private:
             if (std::exchange(dragging_, false)) {
                 const auto at = inArea(event);
                 dock_.dragged_ = false;
+                dock_.arrangeShade();
                 dock_.area_.drag(&dock_, at.getX(), at.getY(), true);
                 dock_.area_.changed();
             }
@@ -259,6 +265,54 @@ public:
 private:
     Dock &dock_;
     cnaui::stage::Stage stage_;
+};
+
+// ---- What is seen of a dock that is dragged beyond the main window
+
+// The mouse is held by the panel, which has to stay in the main window until it
+// is dropped. So a picture of it is moved.
+class Dock::Shade final {
+public:
+    explicit Shade(Dock &dock) : dock_(dock) {
+        auto &panel = *dock.panel_;
+        // As large as it will float.
+        dock.area_.layout();
+        cnaui::scene::SnapshotParameters how;
+        // Twice the size, for screens with small pixels.
+        constexpr double sharp = 2;
+        how.setTransform(std::make_shared<cnaui::scene::transform::Scale>(sharp, sharp));
+        how.setViewport(cnaui::geometry::Rectangle2D(panel.getLayoutX() * sharp, panel.getLayoutY() * sharp,
+                                                     panel.getWidth() * sharp, panel.getHeight() * sharp));
+        const auto view = std::make_shared<cnaui::scene::image::ImageView>();
+        view->setImage(panel.snapshot(how));
+        view->setFitWidth(panel.getWidth());
+        view->setFitHeight(panel.getHeight());
+        view->setMouseTransparent(true);
+        popup_.getContent().add(view);
+        popup_.setAutoFix(false);
+        popup_.setAutoHide(false);
+        popup_.setHideOnEscape(false);
+        const auto at = where();
+        popup_.show(*dock.area_.getScene()->getWindow(), at.getX(), at.getY());
+        panel.setOpacity(0);
+    }
+    ~Shade() {
+        dock_.panel_->setOpacity(1);
+        popup_.hide();
+    }
+    void follow() {
+        const auto at = where();
+        popup_.setX(at.getX());
+        popup_.setY(at.getY());
+    }
+
+private:
+    [[nodiscard]] cnaui::geometry::Point2D where() const {
+        const auto at = dock_.area_.localToScreen(dock_.place_.x, dock_.place_.y);
+        return {std::round(at.getX()), std::round(at.getY())};
+    }
+    Dock &dock_;
+    cnaui::stage::Popup popup_;
 };
 
 // ---- The names of docks that share a place, below them
@@ -398,6 +452,26 @@ void Dock::moveTo(double x, double y) {
     place_.y = y;
     if (window_) {
         window_->move(x, y);
+    }
+    arrangeShade();
+}
+
+void Dock::arrangeShade() {
+    const auto *scene = area_.getScene();
+    if (!dragged_ || window_ || scene == nullptr || scene->getWindow() == nullptr) {
+        shade_.reset();
+        return;
+    }
+    const auto at = area_.localToScene(place_.x, place_.y);
+    const bool beyond = at.getX() < 0 || at.getY() < 0 ||
+                        at.getX() + place_.width > scene->getWidth() ||
+                        at.getY() + place_.height > scene->getHeight();
+    if (!beyond) {
+        shade_.reset();
+    } else if (shade_) {
+        shade_->follow();
+    } else {
+        shade_ = std::make_unique<Shade>(*this);
     }
 }
 
