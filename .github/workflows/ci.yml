@@ -18,7 +18,7 @@ permissions:
 env:
   HARFBUZZ_VERSION: "10.2.0"
   FREETYPE_VERSION: "VER-2-13-3"
-  CNA_UI_COMMIT: ec9fd230589dbb4c350b724a1e6089320738b5be
+  CNA_UI_COMMIT: 561ab6ae202e551d42467eefc1d03f056385a6ba
   CNA_COMMIT: ef352b6a03f8b403d9f73d28420b74192d29681f
   SHARP_RUNTIME_COMMIT: 6f59d3933417be69bfcc62159734a0ffef8a7f40
   EASY_GL_COMMIT: 6fde799a878298a19a5c25866a8b5e1e4db5f9fb
@@ -138,12 +138,12 @@ jobs:
         run: openeggbert/eggbert-editor/tools/fetch_libraries.sh "$PWD"
 
       - name: Keep compiled files between runs
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: |
             D:/ccache
             D:/sdl
-          key: windows-${{ github.run_id }}
+          key: windows-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: windows-
 
       - name: Build FreeType
@@ -168,6 +168,16 @@ jobs:
       # Everything that fails is wanted in one run.
       - name: Build
         run: cmake --build D:/b --parallel 4 -- -k 0
+
+      # Also after errors, so that the next run goes on from here.
+      - name: Save the compiled files
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            D:/ccache
+            D:/sdl
+          key: windows-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Test
         run: ctest --test-dir D:/b --output-on-failure --parallel 3
@@ -225,12 +235,12 @@ jobs:
         run: openeggbert/eggbert-editor/tools/fetch_libraries.sh "$PWD"
 
       - name: Keep compiled files between runs
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: |
             ~/Library/Caches/ccache
             ~/sdl
-          key: macos-${{ github.run_id }}
+          key: macos-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: macos-
 
       # A library of Homebrew would need the macOS of this machine.
@@ -257,6 +267,16 @@ jobs:
 
       - name: Build
         run: cmake --build build --parallel 3 -- -k 0
+
+      # Also after errors, so that the next run goes on from here.
+      - name: Save the compiled files
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/Library/Caches/ccache
+            ~/sdl
+          key: macos-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Test
         run: ctest --test-dir build --output-on-failure --parallel 3
