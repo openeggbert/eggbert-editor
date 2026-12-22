@@ -66,18 +66,21 @@ GroupBox::GroupBox(const std::string &title) {
 
 Column *GroupBox::column() {
     auto box = std::make_shared<Column>();
+    box->setPadding(cnaui::geometry::Insets(0)); // the frame has room enough
     setContent(box);
     return box.get();
 }
 
 Row *GroupBox::row() {
     auto box = std::make_shared<Row>();
+    box->setPadding(cnaui::geometry::Insets(0)); // the frame has room enough
     setContent(box);
     return box.get();
 }
 
 Form *GroupBox::form() {
     auto box = std::make_shared<Form>();
+    box->setPadding(cnaui::geometry::Insets(0)); // the frame has room enough
     setContent(box);
     return box.get();
 }
