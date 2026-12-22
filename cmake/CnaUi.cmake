@@ -23,11 +23,6 @@ if(EGGBERT_BUILD_CNAUI)
     set(CNAUI_BUILD_TESTS OFF CACHE BOOL "Build the CNAUI tests")
     set(CNAUI_BUILD_EXAMPLES OFF CACHE BOOL "Build the CNAUI example applications")
     add_subdirectory("${EGGBERT_CNAUI_ROOT}" cna-ui EXCLUDE_FROM_ALL SYSTEM)
-    if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL 15)
-        # It refuses sortRows() in TableModels.hpp of cna-ui 561ab6a, although
-        # that is fine once used. To be removed when cna-ui has changed it.
-        target_compile_options(cnaui_fxml PRIVATE -Wno-template-body)
-    endif()
     set(EGGBERT_CNA_RUNTIME "")
     set(EGGBERT_SDL_DIRECTORY "${CNA_SDL_PREBUILT_ROOT}/install/lib")
     file(GLOB_RECURSE EGGBERT_SDL_LIBRARIES
