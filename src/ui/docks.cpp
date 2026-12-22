@@ -342,7 +342,7 @@ public:
             tab->getStyleClass().add("dock-tab");
             setHgrow(tab, cnaui::scene::layout::Priority::SOMETIMES);
             // Not at once: the tab itself is replaced by it.
-            tab->addEventHandler(MouseEvent::MOUSE_PRESSED, [this, dock](MouseEvent &event) {
+            tab->addEventHandler(MouseEvent::MOUSE_PRESSED, [this](MouseEvent &event) {
                 if (event.getButton() == MouseButton::SECONDARY) {
                     area_.showMenu(*this, sceneToLocal(event.getSceneX(), event.getSceneY()).getX(),
                                    0);

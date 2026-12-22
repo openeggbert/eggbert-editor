@@ -267,7 +267,7 @@ The desktop environment of the editor is cna-ui instead of Qt. The editor keeps 
 - The editor has its own translated file and folder dialog and translates the standard buttons itself.
 - Settings, recent files, recovery copies, snapshots, stamps and deploy backups stay where and as they were, so that both versions read them. Only the arrangement of the docks starts from its default.
 - Linux is verified. The code stays portable; Windows and macOS count as unverified until somebody builds and tries them.
-- cna-ui and CNA are used as they are and are never built or changed from this repository. The editor links a finished build (`cmake/CnaUi.cmake`).
+- cna-ui and CNA are used as they are and are never built or changed from this repository. The editor links a finished build (`cmake/CnaUi.cmake`). Exception for 0.3.1 (owner, 2026-12-22): on the servers of GitHub the Windows and macOS jobs compile cna-ui and CNA along with the editor (`EGGBERT_BUILD_CNAUI`), because CNA is a shared library on Linux only.
 
 ## Research references and licensing
 

@@ -625,13 +625,11 @@ void ListBox::paint(GraphicsContext &graphics, double width, double height) {
     const auto offset = verticalBar()->getValue();
     const auto normal = Font::getDefault();
     const auto bold = Font::font("System", FontWeight::BOLD, normal.getSize());
-    int shown = 0;
     for (int row = 0; row < count(); ++row) {
         const auto &item = *items_[static_cast<std::size_t>(row)];
         if (item.hidden_) {
             continue;
         }
-        ++shown;
         auto place = item.place_;
         place.y -= offset;
         if (place.bottom() < 0 || place.y > height) {
