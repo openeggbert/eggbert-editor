@@ -12,7 +12,7 @@ In the Mobile Eggbert example, selecting the lift shows both ends of its path on
 
 ![Mobile Eggbert workshop with a selected lift, numbered path endpoints and editable object properties](docs/screenshots/mobile-objects.png)
 
-Both example levels were made for these screenshots. The pictured game artwork is © Daniel Roux and EPSITEC SA, licensed under GPLv3. [Original artwork and license](https://github.com/blupi-games/speedyblupi-data/tree/7f5cbffb925e06951fff65a71b275e8be76ce12b)
+The pictures show version 0.1.0; since then the interface has been moved from Qt to cna-ui and looks slightly different. Both example levels were made for these screenshots. The pictured game artwork is © Daniel Roux and EPSITEC SA, licensed under GPLv3. [Original artwork and license](https://github.com/blupi-games/speedyblupi-data/tree/7f5cbffb925e06951fff65a71b275e8be76ce12b)
 
 ## Features
 

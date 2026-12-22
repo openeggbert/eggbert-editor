@@ -2,6 +2,28 @@
 
 ## Current verified state
 
+### Branch `cnaui`: the editor on cna-ui instead of Qt (2026-12-22)
+
+The owner's instruction and decisions are in `plan.md`, **Migration from Qt to cna-ui**. Nothing in the program, its tests or its packages uses Qt any more. The sections below this one were written for the Qt version; where they name Qt classes, the same behaviour now comes from `src/base` (texts, files, atomic writes, settings, JSON, XML, time, programs) and `src/ui` (controls, actions, docks, dialogs, drawing). The Qt version stays in `main`.
+
+Evidence, all on Linux x86-64:
+
+- `ctest --test-dir build`: 83 of 83 tests pass; `sample_matrix` is skipped without samples. With `EGGBERT_SAMPLE_DIRS` set to four games: 303 files, 264 edited, saved and reopened, 36 read-only, 3 not worlds, no failure. The tests of the Qt version were converted, none was dropped. New: `base`, `file_dialog`, `document_view`, `translation_catalogue`.
+- Compared with a build of the Qt version: 260 command-line calls gave the same output; exported PNG files differ in at most 0.82 % of the pixels when drawn schematically and 0.01 % with artwork; recovery copies, snapshots, deploy backups, undo of a deployment and campaign packs written by either version are read and undone by the other, pack files are identical.
+- On a virtual X11 screen: every command that opens a window was run and looked at; menus, choices, dialogs, the light and dark theme and Czech were used with mouse and keyboard; panels were undocked, dragged as windows, closed and found again at their place after a restart.
+- `cpack -G "TGZ;DEB"`: 12 MB each, with CNA and SDL inside. The program was run from an unpacked package.
+
+Known limits:
+
+- The SVG export with artwork is covered by `artwork_ui` but was not compared file by file with the Qt version.
+- Windows and macOS were not built or tried, and `.github/workflows/ci.yml` has never run in its new form (it builds cna-ui itself and covers Linux only).
+- On X11 without a window manager the keyboard is lost after a list or menu that reaches beyond a dialog closes, until a window is clicked. The cause is in cna-ui; it was reported there. Not tried with a window manager.
+- While a panel is dragged from its side it is drawn only within the main window. Dropped, or once it floats, it can be anywhere on the screen.
+- The two screenshots in `docs/screenshots` still show the Qt version; the example worlds in them are not in the repository.
+- Open question for the owner: the editor is GPL-3.0-only and links CNA, which is under the Ms-PL. The FSF regards the Ms-PL as incompatible with the GPL. Before packages are passed on, this needs a decision, for example an additional permission (GPLv3, section 7) from the editor's copyright holders to link CNA. No licence was changed.
+
+### Version 0.1.0 with Qt
+
 The first public release is version 0.1.0. Every part of the fixed 1.0 scope in `plan.md` is implemented and covered by asset-free tests. On 2026-11-22 the project owner first accepted the release gate without original game data and then supplied Speedy Eggbert 1 and Speedy Eggbert 2; the editor was verified against both (see **Original-data evidence** below). One defect was found and fixed that way (an ambiguous sprite-table search in the first game's executable).
 
 Since then the owner promoted the whole roadmap (see `plan.md`, **Promotion of the roadmap**) and later requested the first public release as 0.1.0 for Windows, Linux and macOS. The promoted slices A–N and the two added later (O: the rest of the roadmap list; P: demo recordings as playtest traces; Q: Mobile Eggbert worlds in the full editor with the port's graphics) are done as far as they could be verified in this environment; what could not be built — heat maps of where a player went — is stated with its reason in slice P's entry. Each slice has a result section below stating what was built, how it was tested and what is not covered. The checklist near the end of this file is the summary.
@@ -98,7 +120,7 @@ Verified and reported observations are recorded with citations in `docs/research
 - **Second independent documentation audit (2026-11-23), for the promoted roadmap.** A reviewer compared the new sections of `docs/user-guide.md` and `README.md` with the code and ran all eight commands on synthetic worlds: commands, syntax and exit codes matched; ten mismatches and a few smaller points were reported. Fixed in the code, because the documented behaviour was the better one: the Encyclopedia selects a reshaped tile as its Adaptive brush and uses the Palette's picture rule; tile numbers 48–67 are noted in both conversion directions; **Align Objects** moves only objects of a verified type; the conversion, snapshot and pack dialogs got accessible names; the Edit Bytes offset is decimal or `0x` hex only (it had accepted octal); Convert Revision refuses a file open in another tab; the structural report no longer says "Editing and saving are not available" for an editable world (a line dating from the first slice, with a test that still expected it); the Campaign Overview no longer says doors are not checked just before checking them; `--help` names merge conflicts among the exit codes. Fixed in the wording: unknown values towards the second game, the offered deploy slot, what experimental editing does and does not unlock, stamps copying records of any type, the scope of the accessibility statement, the batch replace preview. Each code change has a test.
 - **Independent documentation audit.** A second reviewer compared `docs/user-guide.md`, `README.md` and `docs/format-notes.md` with the code and reported 23 mismatches (none in the format notes). Six were fixed in the code because the documented behaviour was the better one: second-game tiles 384/385 are now drawn before objects; picking a bigDecor picture while the adaptive tile brush is active switches to the Pencil; music plays from a chosen game directory even when its pictures are unusable (`MainWindow::gameDirectoryFor`); the PNG dialog has a backdrop option recorded in `EggbertSettings`; Save As shows the World Doctor summary like Save; the 1/2 path badges are drawn down to five pixels per cell, so they show when the whole world is in view. The rest were wording corrections in the guide and README. The reviewer could not check statements about the games themselves (it had no access to the research sources); those rest on `docs/research/evidence.md`.
 
-## Next task: none — the promoted roadmap is built; what follows are limits and two decisions of the owner
+## Next task: none in the code; the licence question above and trying the `cnaui` branch by hand are the owner's
 
 ### Installation editing and file recovery (2026-11-23)
 
