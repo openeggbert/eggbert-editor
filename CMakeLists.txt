@@ -117,10 +117,8 @@ include(EmbedFiles)
 eggbert_embed_files(eggbert_base docs/user-guide.md docs/user-guide.cs.md docs/format-notes.md
     NOTICE.md COPYING translations/eggbert-editor_cs.ts)
 
-# Everything of the application except main(), so tests can link it.
-add_library(eggbert_app STATIC
-    src/app/appearance.cpp
-    src/app/appearance.hpp
+# Pictures and drawing, and the controls and windows the editor is made of.
+add_library(eggbert_ui STATIC
     src/app/colour.cpp
     src/app/colour.hpp
     src/app/drawing.cpp
@@ -129,6 +127,37 @@ add_library(eggbert_app STATIC
     src/app/picture.cpp
     src/app/picture.hpp
     src/app/timer.hpp
+    src/ui/action.cpp
+    src/ui/action.hpp
+    src/ui/containers.cpp
+    src/ui/containers.hpp
+    src/ui/controls.cpp
+    src/ui/controls.hpp
+    src/ui/dialog.cpp
+    src/ui/dialog.hpp
+    src/ui/docks.cpp
+    src/ui/docks.hpp
+    src/ui/document_view.cpp
+    src/ui/document_view.hpp
+    src/ui/file_dialog.cpp
+    src/ui/file_dialog.hpp
+    src/ui/list_box.cpp
+    src/ui/list_box.hpp
+    src/ui/painted.cpp
+    src/ui/painted.hpp
+    src/ui/theme.cpp
+    src/ui/theme.hpp
+    src/ui/tree_box.cpp
+    src/ui/tree_box.hpp
+    src/ui/status_bar.hpp
+    src/ui/widget.hpp
+)
+target_link_libraries(eggbert_ui PUBLIC eggbert_base cnaui::cnaui PRIVATE ZLIB::ZLIB)
+
+# Everything of the application except main(), so tests can link it.
+add_library(eggbert_app STATIC
+    src/app/appearance.cpp
+    src/app/appearance.hpp
     src/app/diagnostics_panel.cpp
     src/app/diagnostics_panel.hpp
     src/app/cli.cpp
@@ -196,7 +225,7 @@ add_library(eggbert_app STATIC
     src/app/world_renderer.hpp
 )
 target_include_directories(eggbert_app PUBLIC src)
-target_link_libraries(eggbert_app PUBLIC eggbert_base eggbert_world cnaui::cnaui
+target_link_libraries(eggbert_app PUBLIC eggbert_ui eggbert_world
     PRIVATE ZLIB::ZLIB)
 if(WIN32)
     # Windows' own MIDI playback (the media control interface).
