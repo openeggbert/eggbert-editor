@@ -58,6 +58,11 @@ class Editor final : public cnaui::application::Application {
 public:
     void start(cnaui::stage::Stage &stage) override {
         window_ = std::make_unique<eggbert::MainWindow>(stage);
+        // The other windows, like panels that float, go with the main one.
+        stage.addEventHandler(cnaui::stage::WindowEvent::WINDOW_HIDDEN,
+                              [](cnaui::stage::WindowEvent &) {
+                                  cnaui::application::Platform::exit();
+                              });
         window_->show();
         // When the window is there, as all of this may ask something.
         cnaui::application::Platform::runLater([this] {

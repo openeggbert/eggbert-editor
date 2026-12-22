@@ -40,6 +40,14 @@ Colour iconPixel(const ui::ListItem *item, int, int x, int y) {
     return item->picture().pixel(x, y);
 }
 
+// The titled group it is in.
+const ui::GroupBox *groupOf(const ui::Node *part) {
+    while (part != nullptr && dynamic_cast<const ui::GroupBox *>(part) == nullptr) {
+        part = part->getParent();
+    }
+    return dynamic_cast<const ui::GroupBox *>(part);
+}
+
 void click(ui::ListBox *list, ui::ListItem *item) {
     list->scrollToItem(item);
     Desk::current().settle();
@@ -320,8 +328,8 @@ int main() {
             CHECK(itemWith(panel.tileList(), 404)->toolTip().contains("Dripping trap"));
             CHECK(itemWith(panel.tileList(), 384)->toolTip().contains("Floor switch"));
             CHECK(panel.showTileGroup(PalettePanel::allForegroundGroup));
-            CHECK(panel.musicList()->getParent()->isVisible() != (game == GameProfile::mobileEggbert));
-            CHECK(panel.sizeButton(true, true)->getParent()->isVisible() != (game == GameProfile::mobileEggbert));
+            CHECK(groupOf(panel.musicList())->isHidden() == (game == GameProfile::mobileEggbert));
+            CHECK(groupOf(panel.sizeButton(true, true))->isHidden() == (game == GameProfile::mobileEggbert));
         }
         panel.setContext(GameProfile::speedyBlupi2, SectionKind::foreground, nullptr);
         CHECK_EQ(panel.objectList()->count(),

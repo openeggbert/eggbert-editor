@@ -255,6 +255,76 @@ int main() {
     CHECK(minimapDock->isVisible());
     CHECK(statisticsDock->isVisible());
 
+    // A dock floats in a window of its own, is moved by its title, stays
+    // where it was dropped and goes back to its side.
+    {
+        desk.settle();
+        auto *docks = window.docks();
+        const auto windowOf = [](const ui::Dock *dock) {
+            const auto *scene = dock->widget()->getScene();
+            return scene == nullptr ? nullptr : scene->getWindow();
+        };
+        const auto panelOf = [](const ui::Dock *dock) { return dock->widget()->getParent(); };
+        auto *floatButton = dynamic_cast<ui::Button *>(
+            const_cast<ui::Node *>(panelOf(minimapDock)->lookup("#minimapDockFloat").get()));
+        CHECK(floatButton != nullptr);
+        const double before = statistics->getHeight();
+        CHECK(windowOf(minimapDock) == &desk.stage());
+        floatButton->click();
+        desk.settle();
+        CHECK(minimapDock->isFloating() && minimapDock->isVisible());
+        auto *own = windowOf(minimapDock);
+        CHECK(own != nullptr && own != &desk.stage() && own->isShowing());
+        CHECK(statistics->getHeight() > before + 50); // the others take the room
+        const double x = own->getX(), y = own->getY();
+        auto *panel = const_cast<cnaui::scene::Parent *>(panelOf(minimapDock));
+        const auto dragBy = [&](double right, double down) {
+            // As the pointer goes on the screen; the panel follows it.
+            const auto from = panel->localToScreen(60, 12);
+            desk.mousePress(panel, Spot(60, 12));
+            for (const double part : {0.3, 0.7, 1.0}) {
+                const auto to = panel->screenToLocal(from.getX() + right * part,
+                                                     from.getY() + down * part);
+                desk.mouseMove(panel, Spot(to.getX(), to.getY()));
+            }
+            desk.mouseRelease(panel, Spot(60, 12));
+            desk.settle();
+        };
+        dragBy(-300, 90);
+        CHECK(minimapDock->isFloating());
+        CHECK(near(own->getX(), x - 300) && near(own->getY(), y + 90));
+        CHECK(statistics->getHeight() > before + 50); // its old place is not taken again
+        // The commands of the window work from there.
+        const bool grid = window.action("viewGrid")->isChecked();
+        desk.keyClick(ui::find<ui::ComboBox>(*panel, "minimapModeCombo"), Key::G, Desk::control());
+        CHECK(window.action("viewGrid")->isChecked() != grid);
+        window.action("viewGrid")->trigger();
+        // Closed and opened again it is where it was, also from the settings.
+        const auto state = docks->saveState();
+        CHECK(state.contains(";float minimapDock "));
+        window.action("viewMinimap")->trigger();
+        desk.settle();
+        CHECK(!minimapDock->isVisible());
+        window.action("viewMinimap")->trigger();
+        desk.settle();
+        CHECK(minimapDock->isVisible() && docks->saveState() == state);
+        window.action("viewResetLayout")->trigger();
+        desk.settle();
+        CHECK(!minimapDock->isFloating() && windowOf(minimapDock) == &desk.stage());
+        CHECK(near(statistics->getHeight(), before));
+        CHECK(docks->restoreState(state));
+        desk.settle();
+        CHECK(minimapDock->isFloating() && docks->saveState() == state);
+        // Dropped near the left edge it becomes a dock there.
+        const auto edge = docks->localToScreen(200, 300);
+        const auto now = panel->localToScreen(60, 12);
+        dragBy(edge.getX() - now.getX(), edge.getY() - now.getY());
+        CHECK(!minimapDock->isFloating() && windowOf(minimapDock) == &desk.stage());
+        CHECK(docks->sideOf(minimapDock) == ui::Side::left);
+        window.action("viewResetLayout")->trigger();
+        desk.settle();
+    }
+
     // Closing the tab empties both docks.
     CHECK(window.closeTab(tab));
     desk.settle();

@@ -23,9 +23,13 @@ inline void report(bool passed, std::string_view expression,
     }
 }
 
+// What std::cmp_equal takes: neither bool nor characters.
 template <typename Type>
-inline constexpr bool isNumber = std::is_integral_v<Type> && !std::is_same_v<Type, bool> &&
-                                 !std::is_same_v<Type, char>;
+inline constexpr bool isNumber =
+    std::is_integral_v<Type> &&
+    !(std::is_same_v<Type, bool> || std::is_same_v<Type, char> || std::is_same_v<Type, wchar_t> ||
+      std::is_same_v<Type, char8_t> || std::is_same_v<Type, char16_t> ||
+      std::is_same_v<Type, char32_t>);
 
 template <typename Left, typename Right>
 void reportEqual(const Left &left, const Right &right, std::string_view expression,

@@ -138,9 +138,9 @@ int main() {
     CHECK_EQ(cnaui::scene::input::Clipboard::getSystemClipboard().getString(), std::string("34 12"));
 
     // Mouse and keyboard navigation in the hex view.
+    window.docks()->setExtent(ui::Side::bottom, 400);
     view->verticalBar()->setValue(0);
     desk.settle();
-std::cerr << view->getWidth() << "x" << view->getHeight() << " in " << inspector->getHeight() << " byte " << view->byteRect(37).y << " " << view->byteRect(37).height << "\n";
     desk.mouseClick(view, middle(view->byteRect(37)));
     CHECK_EQ(inspector->cursorOffset(), std::size_t{37});
     CHECK(inspector->detailsText().contains("header.reserve1[8]"));

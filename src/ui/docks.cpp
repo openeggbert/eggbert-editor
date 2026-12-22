@@ -126,7 +126,9 @@ private:
                     dock_.setFloating(true);
                 }
                 const auto place = dock_.where();
-                grabbed_ = {at.getX() - place.x, at.getY() - place.y};
+                // One that floats already is held where it was pressed.
+                const auto held = dock_.window_ ? pressed_ : at;
+                grabbed_ = {held.getX() - place.x, held.getY() - place.y};
             }
             dock_.moveTo(at.getX() - grabbed_.getX(), at.getY() - grabbed_.getY());
             dock_.area_.drag(&dock_, at.getX(), at.getY(), false);
@@ -359,12 +361,14 @@ void Dock::setVisible(bool visible) {
     if (open_ != visible) {
         open_ = visible;
         toggle_.setChecked(visible);
-        if (auto *group = area_.groupOf(this)) {
+        // One that floats has nothing to do with the tabs of its old place.
+        if (auto *group = floating_ ? nullptr : area_.groupOf(this)) {
             if (visible && (group->front == nullptr || !group->front->open_)) {
                 group->front = this;
             } else if (!visible && group->front == this) {
-                const auto other =
-                    std::ranges::find_if(group->docks, [](const Dock *each) { return each->open_; });
+                const auto other = std::ranges::find_if(group->docks, [](const Dock *each) {
+                    return each->open_ && !each->floating_;
+                });
                 group->front = other == group->docks.end() ? nullptr : *other;
             }
         }
@@ -373,11 +377,15 @@ void Dock::setVisible(bool visible) {
 }
 
 void Dock::raise() {
-    if (auto *group = area_.groupOf(this); group != nullptr && open_ && group->front != this) {
+    if (floating_) {
+        // Its place at the side stays empty.
+        if (window_) {
+            window_->raise();
+        }
+    } else if (auto *group = area_.groupOf(this);
+               group != nullptr && open_ && group->front != this) {
         group->front = this;
         area_.changed();
-    } else if (window_) {
-        window_->raise();
     }
 }
 
@@ -606,7 +614,8 @@ void DockArea::arrangeWindowsSoon() {
 }
 
 void DockArea::arrangeWindows() {
-    const bool shown = isOnScreen(*this);
+    // Without a size it has no place on the screen yet.
+    const bool shown = isOnScreen(*this) && getHeight() > 0;
     for (const auto &dock : docks_) {
         const bool wanted = shown && dock->open_ && dock->floating_ && !dock->dragged_;
         if (wanted == (dock->window_ != nullptr)) {
