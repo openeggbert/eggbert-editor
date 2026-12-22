@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 
-#include <QByteArray>
 #include <memory>
+#include <string>
 
 #include "world/world_view.hpp"
 
@@ -23,6 +23,6 @@ struct SvgExportOptions {
 };
 
 // Empty when the world has no complete foreground layer.
-[[nodiscard]] QByteArray renderWorldSvg(const WorldView &world, const SvgExportOptions &options);
+[[nodiscard]] std::string renderWorldSvg(const WorldView &world, const SvgExportOptions &options);
 
 } // namespace eggbert

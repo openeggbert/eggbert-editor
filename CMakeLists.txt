@@ -1,15 +1,15 @@
 # SPDX-License-Identifier: GPL-3.0-only
-cmake_minimum_required(VERSION 3.21)
+cmake_minimum_required(VERSION 3.25)
 project(EggbertEditor VERSION 0.2.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 
-find_package(Qt6 6.2 REQUIRED COMPONENTS Widgets)
-if(BUILD_TESTING OR NOT DEFINED BUILD_TESTING)
-    find_package(Qt6 6.2 REQUIRED COMPONENTS Test)
-endif()
+find_package(ZLIB REQUIRED) # for PNG files
+include(CnaUi)
 
 option(EGGBERT_SANITIZE "Build with address and undefined-behavior sanitizers" OFF)
 if(MSVC)
@@ -83,8 +83,41 @@ add_library(eggbert_world STATIC
 )
 target_include_directories(eggbert_world PUBLIC src)
 
+# Texts, files, settings, translations and the like, for what the C++ library
+# lacks. Independent of the user interface.
+add_library(eggbert_base STATIC
+    src/base/files.cpp
+    src/base/files.hpp
+    src/base/hash.cpp
+    src/base/hash.hpp
+    src/base/json.cpp
+    src/base/json.hpp
+    src/base/process.cpp
+    src/base/process.hpp
+    src/base/resources.hpp
+    src/base/settings.cpp
+    src/base/settings.hpp
+    src/base/text.cpp
+    src/base/text.hpp
+    src/base/time.cpp
+    src/base/time.hpp
+    src/base/translation.cpp
+    src/base/translation.hpp
+    src/base/xml.cpp
+    src/base/xml.hpp
+)
+target_include_directories(eggbert_base PUBLIC src)
+if(APPLE)
+    target_link_libraries(eggbert_base PUBLIC "-framework CoreFoundation")
+endif()
+# Documents shown by the Help menu and the translations, built into the
+# program so they are always available.
+include(EmbedFiles)
+eggbert_embed_files(eggbert_base docs/user-guide.md docs/user-guide.cs.md docs/format-notes.md
+    NOTICE.md COPYING translations/eggbert-editor_cs.ts)
+
 # Everything of the application except main(), so tests can link it.
-qt_add_library(eggbert_app STATIC
+add_library(eggbert_app STATIC
     src/app/appearance.cpp
     src/app/appearance.hpp
     src/app/diagnostics_panel.cpp
@@ -154,26 +187,15 @@ qt_add_library(eggbert_app STATIC
     src/app/world_renderer.hpp
 )
 target_include_directories(eggbert_app PUBLIC src)
-target_link_libraries(eggbert_app PUBLIC Qt6::Widgets eggbert_world)
+target_link_libraries(eggbert_app PUBLIC eggbert_base eggbert_world cnaui::cnaui
+    PRIVATE ZLIB::ZLIB)
 if(WIN32)
     # Windows' own MIDI playback (the media control interface).
     target_link_libraries(eggbert_app PUBLIC winmm)
 endif()
 target_compile_definitions(eggbert_app PUBLIC EGGBERT_EDITOR_VERSION="${PROJECT_VERSION}")
-set_target_properties(eggbert_app PROPERTIES AUTOMOC ON)
 
-# Documents shown by the Help menu, embedded so they are always available.
-set(eggbert_documents docs/user-guide.md docs/user-guide.cs.md docs/format-notes.md NOTICE.md
-    COPYING)
-set_source_files_properties(docs/user-guide.md PROPERTIES QT_RESOURCE_ALIAS user-guide.md)
-set_source_files_properties(docs/user-guide.cs.md PROPERTIES QT_RESOURCE_ALIAS user-guide.cs.md)
-set_source_files_properties(docs/format-notes.md PROPERTIES QT_RESOURCE_ALIAS format-notes.md)
-qt_add_resources(eggbert_app "documents" PREFIX "/docs" FILES ${eggbert_documents})
-# Catalogues are read as `.ts` at run time: no Linguist tools are needed.
-qt_add_resources(eggbert_app "translations" PREFIX "/translations"
-    FILES translations/eggbert-editor_cs.ts)
-
-qt_add_executable(eggbert-editor src/app/main.cpp)
+add_executable(eggbert-editor src/app/main.cpp)
 target_link_libraries(eggbert-editor PRIVATE eggbert_app)
 set_target_properties(eggbert-editor PROPERTIES
     WIN32_EXECUTABLE TRUE
@@ -256,7 +278,7 @@ if(BUILD_TESTING)
     # Application tests run without a display.
     foreach(name midi_synth probe_report document_file recovery_store deploy_store inflate campaign_pack cli world_renderer png_export game_assets main_window docks tools metadata_ui objects_ui inspector doctor_ui adaptive_ui workspace artwork_ui palette music_player animation_ui interface_ui recovery_ui convert_ui new_world_ui encyclopedia_ui experimental_ui convert_game_ui installation_ui campaign_ui stamps_ui merge_ui text_world_editor demo_viewer mobile_world_ui campaign_builder_ui translation)
         add_executable(${name}-test tests/${name}_test.cpp)
-        target_link_libraries(${name}-test PRIVATE eggbert_app Qt6::Test)
+        target_link_libraries(${name}-test PRIVATE eggbert_app)
         add_test(NAME ${name} COMMAND ${name}-test)
         set_tests_properties(${name} PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endforeach()
@@ -302,7 +324,7 @@ if(BUILD_TESTING)
 
     # Opt-in check against real world files kept outside the repository.
     add_executable(sample_matrix-test tests/sample_matrix_test.cpp)
-    target_link_libraries(sample_matrix-test PRIVATE eggbert_app Qt6::Test)
+    target_link_libraries(sample_matrix-test PRIVATE eggbert_app)
     add_test(NAME sample_matrix COMMAND sample_matrix-test)
     set_tests_properties(sample_matrix PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen" SKIP_RETURN_CODE 77 TIMEOUT 600)

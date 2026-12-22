@@ -1,201 +1,172 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "app/deploy_store.hpp"
 
-#include <QCoreApplication>
-#include <QCryptographicHash>
-#include <QDir>
-#include <QFile>
-#include <QFileInfo>
-#include <QJsonDocument>
-#include <QJsonObject>
-#include <QSaveFile>
-#include <QStandardPaths>
-#include <QTemporaryFile>
-#include <QUuid>
-
 #include <algorithm>
 #include <optional>
+
+#include "base/files.hpp"
+#include "base/hash.hpp"
+#include "base/json.hpp"
+#include "base/translation.hpp"
 
 namespace eggbert {
 
 namespace {
 
-QByteArray hashOf(const QByteArray &bytes) {
-    return QCryptographicHash::hash(bytes, QCryptographicHash::Sha256);
-}
-
-std::optional<QByteArray> readAll(const QString &path) {
-    QFile file(path);
-    if (!file.open(QIODevice::ReadOnly) || file.size() > DeployStore::maximumFileBytes) {
-        return std::nullopt;
-    }
-    const auto size = file.size();
-    const auto bytes = file.readAll();
-    if (file.error() != QFileDevice::NoError || bytes.size() != size) {
-        return std::nullopt;
-    }
-    return bytes;
-}
-
-bool writeAtomically(const QString &path, const QByteArray &bytes) {
-    QSaveFile file(path);
-    file.setDirectWriteFallback(false);
-    return file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size() && file.commit();
+std::optional<std::string> readAll(const std::string &path) {
+    return files::read(path, DeployStore::maximumFileBytes);
 }
 
 } // namespace
 
-DeployStore::DeployStore(QString directory) : directory_(std::move(directory)) {}
+DeployStore::DeployStore(std::string directory) : directory_(std::move(directory)) {}
 
-QString DeployStore::defaultDirectory() {
-    return QDir(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation))
-        .filePath(QStringLiteral("deploys"));
+std::string DeployStore::defaultDirectory() {
+    return files::dataDirectory() + "/deploys";
 }
 
-QString DeployStore::backupPath(const QString &id) const {
-    return QDir(directory_).filePath(id + QStringLiteral(".previous"));
+std::string DeployStore::backupPath(const std::string &id) const {
+    return files::join(directory_, id + ".previous");
 }
 
-QString DeployStore::recordPath(const QString &id) const {
-    return QDir(directory_).filePath(id + QStringLiteral(".json"));
+std::string DeployStore::recordPath(const std::string &id) const {
+    return files::join(directory_, id + ".json");
 }
 
-std::expected<DeployRecord, QString> DeployStore::deploy(const QString &dataDirectory,
-                                                         const QString &fileName,
+std::expected<DeployRecord, std::string> DeployStore::deploy(const std::string &dataDirectory,
+                                                         const std::string &fileName,
                                                          std::span<const std::byte> bytes,
                                                          DeployMode mode) {
-    const QDir data(dataDirectory);
-    if (fileName.isEmpty() || QFileInfo(fileName).fileName() != fileName || !data.exists()) {
-        return std::unexpected(QCoreApplication::translate("eggbert::Files", "%1 is not a file name in an existing directory.")
-                                   .arg(data.filePath(fileName)));
+    if (fileName.empty() || files::name(fileName) != fileName ||
+        !files::isDirectory(dataDirectory)) {
+        return std::unexpected(translate("eggbert::Files", "%1 is not a file name in an existing directory.")
+                                   .arg(files::join(dataDirectory, fileName)));
     }
-    if (!QDir().mkpath(directory_)) {
+    if (!files::createDirectories(directory_)) {
         return std::unexpected(
-            QCoreApplication::translate("eggbert::Files", "The backup directory %1 cannot be created.").arg(directory_));
+            translate("eggbert::Files", "The backup directory %1 cannot be created.").arg(directory_));
     }
     // An existing entry keeps its own spelling (WORLD001.BLP stays that).
-    QString target = data.filePath(fileName);
-    for (const auto &entry : data.entryList(QDir::Files)) {
-        if (entry.compare(fileName, Qt::CaseInsensitive) == 0) {
-            target = data.filePath(entry);
+    std::string target = files::join(dataDirectory, fileName);
+    for (const auto &entry : files::list(dataDirectory, files::Kind::files)) {
+        if (text::equalsIgnoringCase(entry, fileName)) {
+            target = files::join(dataDirectory, entry);
             break;
         }
     }
-    const QByteArray payload(reinterpret_cast<const char *>(bytes.data()),
-                             static_cast<qsizetype>(bytes.size()));
+    const auto payload = stringOf(bytes);
     DeployRecord record;
-    record.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    record.id = randomUuid();
     record.targetPath = target;
-    record.time = QDateTime::currentDateTimeUtc();
-    record.deployedSha256 = hashOf(payload);
-    record.deployedSize = payload.size();
+    record.time = now();
+    record.deployedSha256 = sha256(payload);
+    record.deployedSize = static_cast<std::int64_t>(payload.size());
 
-    QByteArray previous;
-    if (QFileInfo::exists(target)) {
+    std::string previous;
+    if (files::exists(target)) {
         if (mode == DeployMode::createOnly) {
-            return std::unexpected(QCoreApplication::translate("eggbert::Files", "%1 already exists.").arg(target));
+            return std::unexpected(translate("eggbert::Files", "%1 already exists.").arg(target));
         }
         const auto read = readAll(target);
         if (!read) {
             return std::unexpected(
-                QCoreApplication::translate("eggbert::Files", "%1 cannot be read, so it cannot be backed up.").arg(target));
+                translate("eggbert::Files", "%1 cannot be read, so it cannot be backed up.").arg(target));
         }
         previous = *read;
         record.hadPrevious = true;
-        record.previousSha256 = hashOf(previous);
-        record.previousSize = previous.size();
+        record.previousSha256 = sha256(previous);
+        record.previousSize = static_cast<std::int64_t>(previous.size());
         const auto backup = backupPath(record.id);
-        const bool written = !fails("backup") && writeAtomically(backup, previous);
+        const bool written = !fails("backup") && files::write(backup, previous);
         const auto check = written ? readAll(backup) : std::nullopt;
         if (!check || *check != previous) {
-            QFile::remove(backup);
+            files::remove(backup);
             return std::unexpected(
-                QCoreApplication::translate("eggbert::Files", "The backup of %1 could not be written and verified.").arg(target));
+                translate("eggbert::Files", "The backup of %1 could not be written and verified.").arg(target));
         }
     }
-    const auto undo = [&](QString reason) -> std::expected<DeployRecord, QString> {
+    const auto undo = [&](std::string reason) -> std::expected<DeployRecord, std::string> {
         const bool restored = !fails("restore") &&
-            (record.hadPrevious ? writeAtomically(target, previous) && readAll(target) == previous
-                                : QFile::remove(target) && !QFileInfo::exists(target));
+            (record.hadPrevious ? files::write(target, previous) && readAll(target) == previous
+                                : files::remove(target) && !files::exists(target));
         if (!restored) {
             reason += record.hadPrevious
-                ? QCoreApplication::translate("eggbert::Files", " Recovery failed for %1. Original bytes are in %2.").arg(target, backupPath(record.id))
-                : QCoreApplication::translate("eggbert::Files", " The newly written file could not be removed: %1.").arg(target);
+                ? translate("eggbert::Files", " Recovery failed for %1. Original bytes are in %2.").arg(target, backupPath(record.id))
+                : translate("eggbert::Files", " The newly written file could not be removed: %1.").arg(target);
         } else {
-            QFile::remove(backupPath(record.id));
-            reason += QCoreApplication::translate("eggbert::Files", " The previous state was restored.");
+            files::remove(backupPath(record.id));
+            reason += translate("eggbert::Files", " The previous state was restored.");
         }
         return std::unexpected(reason);
     };
     bool written = false;
     if (!fails("write")) {
         if (mode == DeployMode::createOnly) {
-            // QFile's rename refuses to replace an existing target. Stage beside it
+            // Renaming refuses to replace an existing target. Stage beside it
             // so readers only see the finished world when it is published.
-            QTemporaryFile staged(data.filePath(QStringLiteral(".eggbert-world-XXXXXX")));
-            if (staged.open() && staged.write(payload) == payload.size() && staged.flush()) {
-                staged.close();
+            TemporaryFile staged(files::join(dataDirectory, ".eggbert-world-"), "", payload);
+            if (staged.isValid()) {
                 // Check again for a case variant added during staging on a case-sensitive disk.
-                const auto names = QDir(dataDirectory).entryList(QDir::Files | QDir::System);
-                written = !names.contains(fileName, Qt::CaseInsensitive) && staged.rename(target);
+                const auto names = files::list(dataDirectory, files::Kind::files, true);
+                written = std::ranges::none_of(names,
+                                               [&](const std::string &name) {
+                                                   return text::equalsIgnoringCase(name, fileName);
+                                               }) &&
+                          files::rename(staged.path(), target);
                 if (written) {
-                    staged.setAutoRemove(false);
+                    staged.keep();
                 }
             }
         } else {
-            written = writeAtomically(target, payload);
+            written = files::write(target, payload);
         }
     }
     if (!written) {
-        QFile::remove(backupPath(record.id));
-        return std::unexpected(QCoreApplication::translate("eggbert::Files", "%1 could not be written.").arg(target));
+        files::remove(backupPath(record.id));
+        return std::unexpected(translate("eggbert::Files", "%1 could not be written.").arg(target));
     }
     const auto check = fails("verify") ? std::nullopt : readAll(target);
     if (!check || *check != payload) {
-        return undo(QCoreApplication::translate("eggbert::Files", "%1 did not read back as written.").arg(target));
+        return undo(translate("eggbert::Files", "%1 did not read back as written.").arg(target));
     }
-    QJsonObject json;
-    json[QStringLiteral("id")] = record.id;
-    json[QStringLiteral("target")] = record.targetPath;
-    json[QStringLiteral("time")] = record.time.toString(Qt::ISODateWithMs);
-    json[QStringLiteral("deployedSha256")] = QString::fromLatin1(record.deployedSha256.toHex());
-    json[QStringLiteral("deployedSize")] = static_cast<double>(record.deployedSize);
-    json[QStringLiteral("hadPrevious")] = record.hadPrevious;
-    json[QStringLiteral("previousSha256")] = QString::fromLatin1(record.previousSha256.toHex());
-    json[QStringLiteral("previousSize")] = static_cast<double>(record.previousSize);
-    if (fails("record") ||
-        !writeAtomically(recordPath(record.id), QJsonDocument(json).toJson())) {
-        return undo(QCoreApplication::translate("eggbert::Files", "The deploy of %1 could not be recorded.").arg(target));
+    Json json;
+    json["id"] = record.id;
+    json["target"] = record.targetPath;
+    json["time"] = toIso(record.time);
+    json["deployedSha256"] = text::toHex(record.deployedSha256);
+    json["deployedSize"] = static_cast<double>(record.deployedSize);
+    json["hadPrevious"] = record.hadPrevious;
+    json["previousSha256"] = text::toHex(record.previousSha256);
+    json["previousSize"] = static_cast<double>(record.previousSize);
+    if (fails("record") || !files::write(recordPath(record.id), json.write())) {
+        return undo(translate("eggbert::Files", "The deploy of %1 could not be recorded.").arg(target));
     }
     return record;
 }
 
 std::vector<DeployRecord> DeployStore::records() const {
     std::vector<DeployRecord> result;
-    const QDir directory(directory_);
-    for (const auto &name : directory.entryList({QStringLiteral("*.json")}, QDir::Files)) {
-        const auto bytes = readAll(directory.filePath(name));
+    for (const auto &name : files::list(directory_, files::Kind::files, false, {"json"})) {
+        const auto bytes = readAll(files::join(directory_, name));
         if (!bytes) {
             continue;
         }
-        const auto json = QJsonDocument::fromJson(*bytes).object();
+        const auto json = Json::parse(*bytes);
+        const auto time = fromIso(json["time"].text());
         DeployRecord record;
-        record.id = json[QStringLiteral("id")].toString();
-        record.targetPath = json[QStringLiteral("target")].toString();
-        record.time =
-            QDateTime::fromString(json[QStringLiteral("time")].toString(), Qt::ISODateWithMs);
-        record.deployedSha256 =
-            QByteArray::fromHex(json[QStringLiteral("deployedSha256")].toString().toLatin1());
-        record.deployedSize = static_cast<qint64>(json[QStringLiteral("deployedSize")].toDouble());
-        record.hadPrevious = json[QStringLiteral("hadPrevious")].toBool();
-        record.previousSha256 =
-            QByteArray::fromHex(json[QStringLiteral("previousSha256")].toString().toLatin1());
-        record.previousSize = static_cast<qint64>(json[QStringLiteral("previousSize")].toDouble());
+        record.id = json["id"].text();
+        record.targetPath = json["target"].text();
+        record.time = time.value_or(Moment{});
+        record.deployedSha256 = text::fromHex(json["deployedSha256"].text());
+        record.deployedSize = static_cast<std::int64_t>(json["deployedSize"].number());
+        record.hadPrevious = json["hadPrevious"].flag();
+        record.previousSha256 = text::fromHex(json["previousSha256"].text());
+        record.previousSize = static_cast<std::int64_t>(json["previousSize"].number());
         // The file name is the identifier: a record that says otherwise, or
         // that lost its kept bytes, is not offered.
-        if (record.id + QStringLiteral(".json") != name || record.targetPath.isEmpty() ||
-            !record.time.isValid() || record.deployedSha256.size() != 32 ||
-            (record.hadPrevious && !QFileInfo::exists(backupPath(record.id)))) {
+        if (record.id + ".json" != name || record.targetPath.empty() ||
+            !time || record.deployedSha256.size() != 32 ||
+            (record.hadPrevious && !files::exists(backupPath(record.id)))) {
             continue;
         }
         result.push_back(std::move(record));
@@ -206,45 +177,45 @@ std::vector<DeployRecord> DeployStore::records() const {
     return result;
 }
 
-std::expected<void, QString> DeployStore::rollBack(const DeployRecord &record,
+std::expected<void, std::string> DeployStore::rollBack(const DeployRecord &record,
                                                    bool evenIfChanged) {
     const auto current = readAll(record.targetPath);
-    const bool unchanged = current && hashOf(*current) == record.deployedSha256;
+    const bool unchanged = current && sha256(*current) == record.deployedSha256;
     if (!unchanged && !evenIfChanged) {
         return std::unexpected(
-            QCoreApplication::translate("eggbert::Files", "%1 no longer holds what was deployed (it was changed or removed "
+            translate("eggbert::Files", "%1 no longer holds what was deployed (it was changed or removed "
                            "since), so it was left alone.")
                 .arg(record.targetPath));
     }
     if (record.hadPrevious) {
         const auto previous = readAll(backupPath(record.id));
-        if (!previous || hashOf(*previous) != record.previousSha256 ||
-            previous->size() != record.previousSize) {
+        if (!previous || sha256(*previous) != record.previousSha256 ||
+            static_cast<std::int64_t>(previous->size()) != record.previousSize) {
             return std::unexpected(
-                QCoreApplication::translate("eggbert::Files", "The kept copy of %1 is missing or damaged; nothing was changed.")
+                translate("eggbert::Files", "The kept copy of %1 is missing or damaged; nothing was changed.")
                     .arg(record.targetPath));
         }
-        if (fails("restore") || !writeAtomically(record.targetPath, *previous)) {
+        if (fails("restore") || !files::write(record.targetPath, *previous)) {
             return std::unexpected(
-                QCoreApplication::translate("eggbert::Files", "%1 could not be written; it is as it was.").arg(record.targetPath));
+                translate("eggbert::Files", "%1 could not be written; it is as it was.").arg(record.targetPath));
         }
         const auto check = readAll(record.targetPath);
         if (!check || *check != *previous) {
             return std::unexpected(
-                QCoreApplication::translate("eggbert::Files", "%1 did not read back as restored.").arg(record.targetPath));
+                translate("eggbert::Files", "%1 did not read back as restored.").arg(record.targetPath));
         }
-    } else if (QFileInfo::exists(record.targetPath) &&
-               (fails("restore") || !QFile::remove(record.targetPath))) {
+    } else if (files::exists(record.targetPath) &&
+               (fails("restore") || !files::remove(record.targetPath))) {
         return std::unexpected(
-            QCoreApplication::translate("eggbert::Files", "%1 could not be removed; it is as it was.").arg(record.targetPath));
+            translate("eggbert::Files", "%1 could not be removed; it is as it was.").arg(record.targetPath));
     }
     forget(record);
     return {};
 }
 
 bool DeployStore::forget(const DeployRecord &record) {
-    QFile::remove(backupPath(record.id));
-    return QFile::remove(recordPath(record.id));
+    files::remove(backupPath(record.id));
+    return files::remove(recordPath(record.id));
 }
 
 } // namespace eggbert

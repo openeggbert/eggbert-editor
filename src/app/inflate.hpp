@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 
-#include <QByteArray>
-#include <QString>
-
+#include <cstdint>
 #include <expected>
+#include <string>
 
 namespace eggbert {
 
@@ -12,7 +11,7 @@ namespace eggbert {
 // programs use, for campaign packs. The input is untrusted: every read is
 // bounds-checked, the output never grows beyond `size`, and anything else
 // than exactly `size` bytes from exactly the whole input is an error.
-[[nodiscard]] std::expected<QByteArray, QString> inflateRaw(const QByteArray &packed,
-                                                            qint64 size);
+[[nodiscard]] std::expected<std::string, std::string> inflateRaw(const std::string &packed,
+                                                            std::int64_t size);
 
 } // namespace eggbert

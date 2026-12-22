@@ -1,29 +1,23 @@
 // SPDX-License-Identifier: GPL-3.0-only
-#include "probe_report.hpp"
+#include "app/probe_report.hpp"
 
-#include <QCoreApplication>
-#include <QLocale>
-#include <QStringList>
+#include "base/translation.hpp"
 
 namespace eggbert {
 
 namespace {
 
-QString tr(const char *text) {
-    return QCoreApplication::translate("ProbeReport", text);
+Phrase tr(std::string_view text) {
+    return translate("ProbeReport", text);
 }
 
-QString count(std::size_t value) {
-    return QLocale::c().toString(static_cast<qulonglong>(value));
-}
-
-QString text(std::string_view view) {
-    return QString::fromUtf8(view.data(), static_cast<qsizetype>(view.size()));
+std::string count(std::size_t value) {
+    return std::to_string(value);
 }
 
 } // namespace
 
-QString sectionDisplayName(SectionKind kind) {
+std::string sectionDisplayName(SectionKind kind) {
     switch (kind) {
     case SectionKind::header:
         return tr("Header");
@@ -37,8 +31,8 @@ QString sectionDisplayName(SectionKind kind) {
     return tr("Unknown section");
 }
 
-QString formatProbeReport(const QString &fileName, const WorldProbe &probe) {
-    QStringList lines;
+std::string formatProbeReport(const std::string &fileName, const WorldProbe &probe) {
+    StringList lines;
     lines << fileName;
     lines << tr("%1 bytes").arg(count(probe.inputBytes));
 
@@ -92,16 +86,16 @@ QString formatProbeReport(const QString &fileName, const WorldProbe &probe) {
                           section.complete() ? tr("complete") : tr("incomplete"));
     }
     if (probe.descriptor != nullptr) {
-        lines << text(probe.descriptor->rule);
+        lines << std::string(probe.descriptor->rule);
     }
 
-    lines << QString();
+    lines << std::string();
     lines << (probe.structuredInspectionSafe
                   ? tr("Structured inspection: available.")
                   : probe.partialInspectionAvailable
                         ? tr("Structured inspection: complete sections only.")
                         : tr("Structured inspection: unavailable."));
-    lines << text(probeStatusReason(probe.status));
+    lines << std::string(probeStatusReason(probe.status));
     lines << tr("The file extension is not evidence, and the game profile (Speedy Blupi 1 or 2) "
                 "cannot be determined from these bytes.");
     lines << (probe.descriptor != nullptr &&
@@ -110,35 +104,35 @@ QString formatProbeReport(const QString &fileName, const WorldProbe &probe) {
                        probe.status == ProbeStatus::surplus)
                   ? tr("Editing and saving are available for this revision.")
                   : tr("Editing and saving are not available."));
-    return lines.join(QLatin1Char('\n'));
+    return lines.join("\n");
 }
 
-QString displayNameBytes(std::span<const std::byte> bytes) {
-    QString result;
+std::string displayNameBytes(std::span<const std::byte> bytes) {
+    std::string result;
     for (const auto value : bytes) {
         const auto code = std::to_integer<unsigned>(value);
         if (code == '\\') {
-            result += QStringLiteral("\\\\");
+            result += "\\\\";
         } else if ((code >= 0x20 && code < 0x7F) || code >= 0xA0) {
-            result += QChar(static_cast<char16_t>(code));
+            result += text::encode(static_cast<char32_t>(code));
         } else {
-            result += QStringLiteral("\\x%1").arg(code, 2, 16, QLatin1Char('0'));
+            result += "\\x" + text::padded(code, 2, '0', 16);
         }
     }
     return result;
 }
 
-QString formatWorldSummary(const WorldView &view) {
-    QStringList lines;
+std::string formatWorldSummary(const WorldView &view) {
+    StringList lines;
     const auto point = [](Point value) {
-        return QStringLiteral("(%1, %2)").arg(value.x).arg(value.y);
+        return Phrase("(%1, %2)").arg(value.x).arg(value.y);
     };
     if (const auto header = view.header()) {
         lines << tr("Name: \"%1\" (%2 bytes before the terminator%3)")
                      .arg(displayNameBytes(header->nameText()), count(header->nameLength()),
                           header->nameTerminated()
                               ? (header->namePaddingIsZero()
-                                     ? QString()
+                                     ? std::string()
                                      : tr(", non-zero bytes retained after it"))
                               : tr(", no terminator"));
         lines << tr("music %1, region %2, world %3")
@@ -153,17 +147,17 @@ QString formatWorldSummary(const WorldView &view) {
                          .arg(point(*header->blupiPos(index)))
                          .arg(*header->blupiDir(index));
         }
-        QStringList nonZero;
+        StringList nonZero;
         for (const auto field :
              {HeaderField::reserve1, HeaderField::reserve2, HeaderField::reserve3}) {
             if (!header->reservedIsZero(field)) {
-                nonZero << text(headerField(field).name);
+                nonZero << std::string(headerField(field).name);
             }
         }
-        lines << (nonZero.isEmpty()
+        lines << (nonZero.empty()
                       ? tr("Reserved header fields are all zero.")
                       : tr("Non-zero reserved header fields (retained): %1")
-                            .arg(nonZero.join(QStringLiteral(", "))));
+                            .arg(nonZero.join(", ")));
     }
     for (const auto kind : {SectionKind::foreground, SectionKind::bigDecor}) {
         if (const auto layer = view.layer(kind)) {
@@ -182,7 +176,7 @@ QString formatWorldSummary(const WorldView &view) {
                      .arg(count(objects->slotCount()), count(objects->activeCount()),
                           count(objects->freeCount()));
     }
-    return lines.join(QLatin1Char('\n'));
+    return lines.join("\n");
 }
 
 } // namespace eggbert

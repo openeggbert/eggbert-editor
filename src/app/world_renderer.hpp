@@ -1,19 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 
-#include <QColor>
-#include <QImage>
-#include <QRectF>
-
 #include <memory>
 #include <vector>
 
+#include "app/colour.hpp"
 #include "app/game_assets.hpp"
+#include "app/geometry.hpp"
+#include "app/picture.hpp"
 #include "app/view_transform.hpp"
 #include "world/animation.hpp"
 #include "world/world_view.hpp"
-
-class QPainter;
 
 namespace eggbert {
 
@@ -55,10 +52,10 @@ struct RenderOptions {
 };
 
 // Schematic colours are fixed (not themed) so renders are reproducible.
-[[nodiscard]] QColor schematicBackgroundColor();
-[[nodiscard]] QColor schematicOutsideColor();
+[[nodiscard]] Colour schematicBackgroundColor();
+[[nodiscard]] Colour schematicOutsideColor();
 // Fill of the numbered badges at the two ends of a motion path.
-[[nodiscard]] QColor pathMarkerColor();
+[[nodiscard]] Colour pathMarkerColor();
 // The pictures the games' own editors draw at the two ends of a moving
 // object's path: entries 30 ("1", the start) and 31 ("2", the end) of the
 // tile sheet, which stored channel 1 selects.
@@ -67,9 +64,9 @@ inline constexpr int pathStartIcon = 30;
 inline constexpr int pathEndIcon = 31;
 // Opaque colour of a stored cell value; the same value always gets the same
 // colour. Values below -1 get a warning colour.
-[[nodiscard]] QColor schematicTileColor(SectionKind layer, std::int16_t id);
-[[nodiscard]] QColor schematicObjectColor(std::int16_t type);
-[[nodiscard]] QColor schematicStartColor(std::size_t index);
+[[nodiscard]] Colour schematicTileColor(SectionKind layer, std::int16_t id);
+[[nodiscard]] Colour schematicObjectColor(std::int16_t type);
+[[nodiscard]] Colour schematicStartColor(std::size_t index);
 
 // Size in world pixels of the schematic box for a stored sprite channel:
 // tiles 64, the big-decor/explosion sheet 128, everything else 60.
@@ -83,22 +80,24 @@ struct WorldHit {
     friend bool operator==(const WorldHit &, const WorldHit &) = default;
 };
 
-struct WorldPick {
-    QPoint pixel;
-    std::vector<WorldHit> hits; // back to front
-};
-
-// Draws the part of the world visible in `viewport` (screen coordinates of
-// the painter). Draw order follows the engines: background, bigDecor,
+// Draws the part of the world visible in `viewport` (in the coordinates of
+// the canvas). Draw order follows the engines: background, bigDecor,
 // starts, objects, foreground, lifts (with artwork), then editor overlays
 // (paths, outlines, labels, grid). Without artwork, or for any sprite the
 // artwork lacks, a schematic placeholder is drawn. The ends of a motion path
 // are marked 1 (start) and 2 (end), as in the games' editors.
-void renderWorld(QPainter &painter, const WorldView &world, const ViewTransform &transform,
-                 const QRectF &viewport, const RenderOptions &options, WorldPick *pick = nullptr);
+void renderWorld(cnaui::scene::canvas::GraphicsContext &graphics, const WorldView &world,
+                 const ViewTransform &transform, const Area &viewport,
+                 const RenderOptions &options);
+
+// Everything drawn at one pixel, by the same rules, back to front.
+[[nodiscard]] std::vector<WorldHit> worldHitsAt(Pixel pixel, const WorldView &world,
+                                                const ViewTransform &transform,
+                                                const Area &viewport,
+                                                const RenderOptions &options);
 
 // The complete 100 x 100 world at `scale` screen pixels per world pixel.
-[[nodiscard]] QImage renderWorldImage(const WorldView &world, double scale,
+[[nodiscard]] Picture renderWorldImage(const WorldView &world, double scale,
                                       const RenderOptions &options);
 
 } // namespace eggbert

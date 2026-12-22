@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 
-#include <QByteArray>
-#include <QString>
 
+#include <cstdint>
 #include <expected>
 #include <functional>
 #include <memory>
 #include <optional>
+#include <string>
 
 #include "world/text_world_image.hpp"
 #include "world/world_document.hpp"
@@ -25,7 +25,7 @@ enum class LoadError {
 
 struct LoadFailure {
     LoadError error{};
-    QString detail;
+    std::string detail;
 };
 
 enum class DiskState {
@@ -59,7 +59,7 @@ enum class SaveError {
 struct SaveResult {
     SaveError error = SaveError::none;
     DiskState diskState = DiskState::unchanged;
-    QString detail;
+    std::string detail;
 
     [[nodiscard]] bool ok() const { return error == SaveError::none; }
 };
@@ -76,13 +76,13 @@ struct SaveHooks {
 class DocumentFile {
 public:
     // Largest input accepted; a world is about 50 KiB.
-    static constexpr qint64 maximumBytes = 64 * 1024 * 1024;
+    static constexpr std::int64_t maximumBytes = 64 * 1024 * 1024;
 
     // A `.blp` world is taken as its bytes. A Mobile Eggbert text world is
     // laid out as a world image (see world/text_world_image.hpp); saving
     // writes the changed values back into its text and nothing else.
     [[nodiscard]] static std::expected<std::unique_ptr<DocumentFile>, LoadFailure>
-    load(const QString &path);
+    load(const std::string &path);
     // True for a Mobile Eggbert text world.
     [[nodiscard]] bool isTextWorld() const { return text_.has_value(); }
     // True for a text world whose lines end in CR LF (kept as they are).
@@ -92,17 +92,17 @@ public:
 
     [[nodiscard]] WorldDocument &document() { return document_; }
     [[nodiscard]] const WorldDocument &document() const { return document_; }
-    [[nodiscard]] const QString &path() const { return path_; }
+    [[nodiscard]] const std::string &path() const { return path_; }
 
     // The file's bytes as last read or written (a text world: its text).
-    [[nodiscard]] QByteArray savedContent() const;
+    [[nodiscard]] std::string savedContent() const;
     // The bytes Save would write now, or why a text world cannot be written.
-    [[nodiscard]] std::expected<QByteArray, QString> currentContent() const;
+    [[nodiscard]] std::expected<std::string, std::string> currentContent() const;
     // The document bytes that stand for `content`, an earlier copy of this
     // file's contents (an autosave or a snapshot): the bytes themselves, or
     // for a text world the image of that text.
-    [[nodiscard]] std::expected<std::vector<std::byte>, QString>
-    documentBytesOf(const QByteArray &content) const;
+    [[nodiscard]] std::expected<std::vector<std::byte>, std::string>
+    documentBytesOf(const std::string &content) const;
 
     // Compares the file at path() with the last saved bytes. Never writes.
     [[nodiscard]] DiskState diskState() const;
@@ -111,24 +111,22 @@ public:
     SaveResult save(const SaveHooks &hooks = {});
     // Writes the current bytes to another path and adopts it on success.
     // Saving onto path() itself behaves like save().
-    SaveResult saveAs(const QString &newPath, bool overwriteExisting,
+    SaveResult saveAs(const std::string &newPath, bool overwriteExisting,
                       const SaveHooks &hooks = {});
 
 private:
-    DocumentFile(QString path, std::vector<std::byte> bytes);
-    SaveResult write(const QString &destination, const SaveHooks &hooks);
+    DocumentFile(std::string path, std::vector<std::byte> bytes);
+    SaveResult write(const std::string &destination, const SaveHooks &hooks);
 
-    QString path_;
+    std::string path_;
     WorldDocument document_;
     // Text worlds only: the original text, and where each
     // object slot is stored in it.
     std::optional<TextWorld> text_;
     TextWorldImage image_;
-    QByteArray diskText_;
+    std::string diskText_;
 };
 
-[[nodiscard]] bool sameWorldPath(const QString &left, const QString &right);
-[[nodiscard]] QByteArray toByteArray(std::span<const std::byte> bytes);
-[[nodiscard]] std::vector<std::byte> toByteVector(const QByteArray &bytes);
+[[nodiscard]] std::vector<std::byte> toByteVector(std::string_view bytes);
 
 } // namespace eggbert

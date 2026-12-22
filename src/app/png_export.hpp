@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 
+#include <cstdint>
 #include <optional>
-#include <QImage>
-#include <QString>
+#include <string>
 
-#include "world/tile_tools.hpp"
 #include "app/world_renderer.hpp"
 #include "world/layout.hpp"
+#include "world/tile_tools.hpp"
 
 namespace eggbert {
 
@@ -29,20 +29,20 @@ struct PngExportEstimate {
     int width = 0;
     int height = 0;
     // Memory for the finished RGBA image (4 bytes per pixel). Rendering goes
-    // band by band straight into it, so no second full-size surface exists.
-    qint64 imageBytes = 0;
+    // piece by piece straight into it, so no second full-size surface exists.
+    std::int64_t imageBytes = 0;
 };
 
 [[nodiscard]] PngExportEstimate estimatePngExport(const PngExportOptions &options);
 
-// The complete 100 x 100 world (or its crop), drawn in horizontal bands with the same
+// The complete 100 x 100 world (or its crop), drawn in pieces with the same
 // renderer and draw order as the canvas.
-[[nodiscard]] QImage renderWorldForExport(const WorldView &world,
+[[nodiscard]] Picture renderWorldForExport(const WorldView &world,
                                           const PngExportOptions &options);
 
 struct PngExportResult {
     bool ok = false;
-    QString error;
+    std::string error;
     int width = 0;
     int height = 0;
 };
@@ -50,9 +50,9 @@ struct PngExportResult {
 // Writes the PNG atomically: on failure no file, or the previous file, is
 // left at `path`. Text metadata records profile, renderer and settings.
 PngExportResult exportWorldPng(const WorldView &world, GameProfile profile,
-                               const PngExportOptions &options, const QString &path);
+                               const PngExportOptions &options, const std::string &path);
 
 // One-line description of the settings, as stored in the PNG metadata.
-[[nodiscard]] QString describeExportSettings(const PngExportOptions &options);
+[[nodiscard]] std::string describeExportSettings(const PngExportOptions &options);
 
 } // namespace eggbert

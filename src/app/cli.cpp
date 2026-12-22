@@ -1,20 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-only
-#include "cli.hpp"
-
-#include <QDir>
-#include <QSet>
-#include <QFile>
-#include <QFileInfo>
-#include <QSaveFile>
+#include "app/cli.hpp"
 
 #include <algorithm>
+#include <array>
+#include <map>
+#include <memory>
 #include <optional>
+#include <set>
 
 #include "app/document_file.hpp"
 #include "app/game_assets.hpp"
 #include "app/png_export.hpp"
 #include "app/probe_report.hpp"
 #include "app/svg_export.hpp"
+#include "base/files.hpp"
 #include "world/doctor.hpp"
 #include "world/game_convert.hpp"
 #include "world/hex_model.hpp"
@@ -34,11 +33,11 @@ constexpr int exitOk = 0;
 constexpr int exitFound = 1;
 constexpr int exitUsage = 2;
 
-std::optional<GameProfile> parseGame(const QString &value) {
-    if (value == QLatin1String("1")) {
+std::optional<GameProfile> parseGame(const std::string &value) {
+    if (value == "1") {
         return GameProfile::speedyBlupi1;
     }
-    if (value == QLatin1String("2")) {
+    if (value == "2") {
         return GameProfile::speedyBlupi2;
     }
     return std::nullopt;
@@ -46,16 +45,16 @@ std::optional<GameProfile> parseGame(const QString &value) {
 
 // The game a loaded world is read under. A Mobile Eggbert text world is
 // always that game; --game chooses between the Windows games for the rest.
-std::optional<GameProfile> gameOf(const DocumentFile &file, const QString &option,
-                                  QTextStream &err) {
+std::optional<GameProfile> gameOf(const DocumentFile &file, const std::string &option,
+                                  std::ostream &err) {
     if (file.isTextWorld()) {
-        if (!option.isNull()) {
+        if (!option.empty()) {
             err << file.path() << ": a Mobile Eggbert text world takes no --game\n";
             return std::nullopt;
         }
         return GameProfile::mobileEggbert;
     }
-    if (option.isNull()) {
+    if (option.empty()) {
         return GameProfile::unknown;
     }
     const auto game = parseGame(option);
@@ -68,29 +67,34 @@ std::optional<GameProfile> gameOf(const DocumentFile &file, const QString &optio
 // Splits arguments into positional ones and options; an option that takes a
 // value consumes the next argument. Unknown options are an error.
 struct Parsed {
-    QStringList positional;
-    QMap<QString, QString> values;
-    QSet<QString> flags;
-    QString error;
+    StringList positional;
+    std::map<std::string, std::string, std::less<>> values;
+    std::set<std::string, std::less<>> flags;
+    std::string error;
+
+    [[nodiscard]] std::string value(std::string_view option, const char *otherwise = "") const {
+        const auto found = values.find(option);
+        return found == values.end() ? otherwise : found->second;
+    }
 };
 
-Parsed parse(const QStringList &arguments, const QStringList &valueOptions,
-             const QStringList &flagOptions) {
+Parsed parse(const StringList &arguments, const StringList &valueOptions,
+             const StringList &flagOptions) {
     Parsed parsed;
-    for (qsizetype index = 0; index < arguments.size(); ++index) {
+    for (std::size_t index = 0; index < arguments.size(); ++index) {
         const auto &argument = arguments[index];
-        if (!argument.startsWith(QLatin1String("--"))) {
+        if (!argument.starts_with("--")) {
             parsed.positional << argument;
         } else if (valueOptions.contains(argument)) {
             if (index + 1 >= arguments.size()) {
-                parsed.error = QStringLiteral("%1 needs a value").arg(argument);
+                parsed.error = Phrase("%1 needs a value").arg(argument);
                 return parsed;
             }
-            parsed.values.insert(argument, arguments[++index]);
+            parsed.values.insert_or_assign(argument, arguments[++index]);
         } else if (flagOptions.contains(argument)) {
             parsed.flags.insert(argument);
         } else {
-            parsed.error = QStringLiteral("unknown option %1").arg(argument);
+            parsed.error = Phrase("unknown option %1").arg(argument);
             return parsed;
         }
     }
@@ -101,48 +105,42 @@ Parsed parse(const QStringList &arguments, const QStringList &valueOptions,
 // a world that cannot be drawn (the batch goes on, exit 1).
 bool usageErrorReported = false;
 
-int usageError(QTextStream &err, const QString &message) {
+int usageError(std::ostream &err, const std::string &message) {
     usageErrorReported = true;
     err << "eggbert-editor: " << message << "\n" << commandLineUsage();
     return exitUsage;
 }
 
-std::optional<QByteArray> readFile(const QString &path);
+std::optional<std::string> readFile(const std::string &path) {
+    return files::read(path, DocumentFile::maximumBytes);
+}
 
-int info(const QStringList &arguments, QTextStream &out, QTextStream &err) {
-    const auto parsed = parse(arguments, {}, {QStringLiteral("--events")});
-    if (!parsed.error.isEmpty() || parsed.positional.size() != 1) {
-        return usageError(err, parsed.error.isEmpty() ? QStringLiteral("info needs one file")
+int info(const StringList &arguments, std::ostream &out, std::ostream &err) {
+    const auto parsed = parse(arguments, {}, {"--events"});
+    if (!parsed.error.empty() || parsed.positional.size() != 1) {
+        return usageError(err, parsed.error.empty() ? "info needs one file"
                                                       : parsed.error);
     }
     // A Mobile Eggbert text world is another kind of file: described, never
     // treated as BLP.
-    if (const auto bytes = readFile(parsed.positional[0]);
-        bytes && bytes->size() <= 4 * 1024 * 1024 &&
-        looksLikeTextWorld(std::string_view(bytes->constData(),
-                                            static_cast<std::size_t>(bytes->size())))) {
-        out << QFileInfo(parsed.positional[0]).fileName() << "\n"
-            << QString::fromStdString(
-                   TextWorld::parse(std::string_view(bytes->constData(),
-                                                     static_cast<std::size_t>(bytes->size())))
-                       .describe());
+    const auto bytes = readFile(parsed.positional[0]);
+    if (bytes && bytes->size() <= 4 * 1024 * 1024 && looksLikeTextWorld(*bytes)) {
+        out << files::name(parsed.positional[0]) << "\n" << TextWorld::parse(*bytes).describe();
         return exitOk;
     }
     // So is a demo recording of the games, which starts with the same four
     // bytes as a revision 1.0 world.
-    if (const auto bytes = readFile(parsed.positional[0]); bytes) {
-        const std::span<const std::byte> raw(
-            reinterpret_cast<const std::byte *>(bytes->constData()),
-            static_cast<std::size_t>(bytes->size()));
+    if (bytes) {
+        const auto raw = bytesOf(*bytes);
         if (looksLikeDemoRecording(raw)) {
             const auto recording = *DemoRecording::parse(raw);
-            out << QFileInfo(parsed.positional[0]).fileName() << "\n"
+            out << files::name(parsed.positional[0]) << "\n"
                 << bytes->size() << " bytes\n"
-                << QString::fromStdString(recording.describe());
-            if (parsed.flags.contains(QStringLiteral("--events"))) {
+                << recording.describe();
+            if (parsed.flags.contains("--events")) {
                 for (const auto &event : recording.events) {
                     out << "step " << event.time << ": "
-                        << QString::fromStdString(demoInputName(event.input)) << "\n";
+                        << demoInputName(event.input) << "\n";
                 }
             }
             return exitOk;
@@ -154,56 +152,47 @@ int info(const QStringList &arguments, QTextStream &out, QTextStream &err) {
         return exitUsage;
     }
     const auto &document = loaded.value()->document();
-    out << formatProbeReport(QFileInfo(parsed.positional[0]).fileName(), document.probe()) << "\n";
+    out << formatProbeReport(files::name(parsed.positional[0]), document.probe()) << "\n";
     out << formatWorldSummary(document.view()) << "\n";
     return exitOk;
 }
 
-int validate(const QStringList &arguments, QTextStream &out, QTextStream &err) {
-    const auto parsed = parse(arguments, {QStringLiteral("--game")}, {});
-    if (!parsed.error.isEmpty() || parsed.positional.size() != 1) {
-        return usageError(err, parsed.error.isEmpty() ? QStringLiteral("validate needs one file")
+int validate(const StringList &arguments, std::ostream &out, std::ostream &err) {
+    const auto parsed = parse(arguments, {"--game"}, {});
+    if (!parsed.error.empty() || parsed.positional.size() != 1) {
+        return usageError(err, parsed.error.empty() ? "validate needs one file"
                                                       : parsed.error);
     }
-    if (parsed.values.contains(QStringLiteral("--game")) &&
-        !parseGame(parsed.values[QStringLiteral("--game")])) {
-        return usageError(err, QStringLiteral("--game takes 1 or 2"));
+    if (parsed.values.contains("--game") &&
+        !parseGame(parsed.value("--game"))) {
+        return usageError(err, "--game takes 1 or 2");
     }
     auto loaded = DocumentFile::load(parsed.positional[0]);
     if (!loaded) {
         err << parsed.positional[0] << ": " << loaded.error().detail << "\n";
         return exitUsage;
     }
-    const auto game = gameOf(*loaded.value(), parsed.values.value(QStringLiteral("--game")), err);
+    const auto game = gameOf(*loaded.value(), parsed.value("--game"), err);
     if (!game) {
         return exitUsage;
     }
     const auto profile = *game;
     const auto report = runDoctor(loaded.value()->document().view(), profile);
     for (const auto &finding : report.findings) {
-        out << "[" << QString::fromUtf8(severityName(finding.severity).data()) << "] "
-            << QString::fromUtf8(finding.ruleId.data(),
-                                 static_cast<qsizetype>(finding.ruleId.size()))
+        out << "[" << severityName(finding.severity) << "] "
+            << finding.ruleId
             << " @" << finding.range.offset << "+" << finding.range.size << ": "
-            << QString::fromStdString(finding.message) << "\n";
+            << finding.message << "\n";
     }
     out << report.count(Severity::error) << " error(s), " << report.count(Severity::warning)
         << " warning(s), " << report.count(Severity::note) << " note(s)\n";
     return report.count(Severity::error) == 0 ? exitOk : exitFound;
 }
 
-std::optional<QByteArray> readFile(const QString &path) {
-    QFile file(path);
-    if (!file.open(QIODevice::ReadOnly) || file.size() > DocumentFile::maximumBytes) {
-        return std::nullopt;
-    }
-    return file.readAll();
-}
-
-int diff(const QStringList &arguments, QTextStream &out, QTextStream &err) {
+int diff(const StringList &arguments, std::ostream &out, std::ostream &err) {
     const auto parsed = parse(arguments, {}, {});
-    if (!parsed.error.isEmpty() || parsed.positional.size() != 2) {
-        return usageError(err, parsed.error.isEmpty() ? QStringLiteral("diff needs two files")
+    if (!parsed.error.empty() || parsed.positional.size() != 2) {
+        return usageError(err, parsed.error.empty() ? "diff needs two files"
                                                       : parsed.error);
     }
     const auto left = readFile(parsed.positional[0]);
@@ -212,15 +201,11 @@ int diff(const QStringList &arguments, QTextStream &out, QTextStream &err) {
         err << (left ? parsed.positional[1] : parsed.positional[0]) << ": cannot be read\n";
         return exitUsage;
     }
-    const auto bytes = [](const QByteArray &data) {
-        return std::span<const std::byte>(reinterpret_cast<const std::byte *>(data.constData()),
-                                          static_cast<std::size_t>(data.size()));
-    };
     const auto common = std::min(left->size(), right->size());
-    const auto ranges = differingRanges(bytes(*left).first(static_cast<std::size_t>(common)),
-                                        bytes(*right).first(static_cast<std::size_t>(common)));
+    const auto ranges = differingRanges(bytesOf(*left).first(static_cast<std::size_t>(common)),
+                                        bytesOf(*right).first(static_cast<std::size_t>(common)));
     // Offsets are named by the first file's layout.
-    const auto probe = probeWorld(bytes(*left));
+    const auto probe = probeWorld(bytesOf(*left));
     std::size_t total = 0;
     const std::size_t listLimit = 500;
     std::size_t listed = 0;
@@ -231,10 +216,10 @@ int diff(const QStringList &arguments, QTextStream &out, QTextStream &err) {
         }
         const auto shown = std::min<std::size_t>(range.size, 16);
         out << "offset " << range.offset << ", " << range.size << " byte(s), "
-            << QString::fromStdString(offsetLabel(probe, range.offset)) << ": "
-            << QString::fromStdString(formatHex(bytes(*left).subspan(range.offset, shown)))
+            << offsetLabel(probe, range.offset) << ": "
+            << formatHex(bytesOf(*left).subspan(range.offset, shown))
             << (shown < range.size ? " ..." : "") << " -> "
-            << QString::fromStdString(formatHex(bytes(*right).subspan(range.offset, shown)))
+            << formatHex(bytesOf(*right).subspan(range.offset, shown))
             << (shown < range.size ? " ..." : "") << "\n";
     }
     if (ranges.size() > listLimit) {
@@ -244,13 +229,13 @@ int diff(const QStringList &arguments, QTextStream &out, QTextStream &err) {
         out << "sizes differ: " << left->size() << " and " << right->size() << " bytes\n";
     }
     const bool equal = ranges.empty() && left->size() == right->size();
-    out << (equal ? QStringLiteral("identical\n")
-                  : QStringLiteral("%1 byte(s) in %2 range(s) differ\n").arg(total).arg(ranges.size()));
+    out << (equal ? std::string("identical\n")
+                  : std::string(Phrase("%1 byte(s) in %2 range(s) differ\n").arg(total).arg(ranges.size())));
     return equal ? exitOk : exitFound;
 }
 
-std::shared_ptr<const GameAssets> exportArtwork(const QString &directory, const DocumentFile &file,
-                                                GameProfile &profile, QTextStream &err) {
+std::shared_ptr<const GameAssets> exportArtwork(const std::string &directory, const DocumentFile &file,
+                                                GameProfile &profile, std::ostream &err) {
     const auto found = detectGameProfile(directory).profile;
     // The pictures of the port are laid out for its text worlds only,
     // and those of the Windows games for theirs.
@@ -281,75 +266,76 @@ std::shared_ptr<const GameAssets> exportArtwork(const QString &directory, const 
     return assets;
 }
 
-int exportPng(const QStringList &arguments, QTextStream &out, QTextStream &err) {
-    const QStringList off{QStringLiteral("--no-foreground"), QStringLiteral("--no-bigdecor"),
-                          QStringLiteral("--no-objects"),    QStringLiteral("--no-starts"),
-                          QStringLiteral("--no-paths"),      QStringLiteral("--no-backdrop")};
-    const QStringList on{QStringLiteral("--grid"), QStringLiteral("--labels"),
-                         QStringLiteral("--transparent")};
+int exportPng(const StringList &arguments, std::ostream &out, std::ostream &err) {
+    const StringList off{"--no-foreground", "--no-bigdecor",
+                          "--no-objects",    "--no-starts",
+                          "--no-paths",      "--no-backdrop"};
+    const StringList on{"--grid", "--labels",
+                         "--transparent"};
     const auto parsed = parse(arguments,
-                              {QStringLiteral("--scale"), QStringLiteral("--crop"),
-                               QStringLiteral("--game"), QStringLiteral("--game-data")},
+                              {"--scale", "--crop",
+                               "--game", "--game-data"},
                               off + on);
-    if (!parsed.error.isEmpty() || parsed.positional.size() != 2) {
-        return usageError(err, parsed.error.isEmpty()
-                                   ? QStringLiteral("export-png needs a world file and an output file")
+    if (!parsed.error.empty() || parsed.positional.size() != 2) {
+        return usageError(err, parsed.error.empty()
+                                   ? "export-png needs a world file and an output file"
                                    : parsed.error);
     }
-    if (sameWorldPath(parsed.positional[0], parsed.positional[1])) {
-        return usageError(err, QStringLiteral("An image cannot replace its source world."));
+    if (files::same(parsed.positional[0], parsed.positional[1])) {
+        return usageError(err, "An image cannot replace its source world.");
     }
     PngExportOptions options;
-    options.render.showLabels = parsed.flags.contains(QStringLiteral("--labels"));
-    options.render.showGrid = parsed.flags.contains(QStringLiteral("--grid"));
-    options.render.transparentBackground = parsed.flags.contains(QStringLiteral("--transparent"));
-    options.render.showForeground = !parsed.flags.contains(QStringLiteral("--no-foreground"));
-    options.render.showBigDecor = !parsed.flags.contains(QStringLiteral("--no-bigdecor"));
-    options.render.showObjects = !parsed.flags.contains(QStringLiteral("--no-objects"));
-    options.render.showStarts = !parsed.flags.contains(QStringLiteral("--no-starts"));
-    options.render.showPaths = !parsed.flags.contains(QStringLiteral("--no-paths"));
-    options.render.showBackdrop = !parsed.flags.contains(QStringLiteral("--no-backdrop"));
-    if (parsed.values.contains(QStringLiteral("--scale"))) {
-        bool ok = false;
-        options.pixelsPerCell = parsed.values[QStringLiteral("--scale")].toInt(&ok);
-        if (!ok || options.pixelsPerCell < 1 || options.pixelsPerCell > 64) {
-            return usageError(err, QStringLiteral("--scale takes pixels per cell, 1 to 64"));
+    options.render.showLabels = parsed.flags.contains("--labels");
+    options.render.showGrid = parsed.flags.contains("--grid");
+    options.render.transparentBackground = parsed.flags.contains("--transparent");
+    options.render.showForeground = !parsed.flags.contains("--no-foreground");
+    options.render.showBigDecor = !parsed.flags.contains("--no-bigdecor");
+    options.render.showObjects = !parsed.flags.contains("--no-objects");
+    options.render.showStarts = !parsed.flags.contains("--no-starts");
+    options.render.showPaths = !parsed.flags.contains("--no-paths");
+    options.render.showBackdrop = !parsed.flags.contains("--no-backdrop");
+    if (parsed.values.contains("--scale")) {
+        options.pixelsPerCell = text::toInt(parsed.value("--scale")).value_or(0);
+        if (options.pixelsPerCell < 1 || options.pixelsPerCell > 64) {
+            return usageError(err, "--scale takes pixels per cell, 1 to 64");
         }
     }
-    if (parsed.values.contains(QStringLiteral("--crop"))) {
-        const auto parts = parsed.values[QStringLiteral("--crop")].split(QLatin1Char(','));
+    if (parsed.values.contains("--crop")) {
+        const auto parts = text::split(parsed.value("--crop"), ',');
         bool ok = parts.size() == 4;
         std::array<int, 4> numbers{};
-        for (qsizetype index = 0; ok && index < 4; ++index) {
-            numbers[static_cast<std::size_t>(index)] = parts[index].toInt(&ok);
+        for (std::size_t index = 0; ok && index < 4; ++index) {
+            const auto number = text::toInt(parts[index]);
+            ok = number.has_value();
+            numbers[index] = number.value_or(0);
         }
         if (!ok || numbers[0] < 0 || numbers[1] < 0 || numbers[2] < 1 || numbers[3] < 1 ||
             numbers[0] > 99 || numbers[1] > 99 || numbers[0] + numbers[2] > 100 ||
             numbers[1] + numbers[3] > 100) {
-            return usageError(err, QStringLiteral("--crop takes x,y,width,height in cells inside "
-                                                  "the 100 x 100 map"));
+            return usageError(err, "--crop takes x,y,width,height in cells inside "
+                                                  "the 100 x 100 map");
         }
         options.crop = CellRect{{static_cast<std::size_t>(numbers[0]),
                                  static_cast<std::size_t>(numbers[1])},
                                 {static_cast<std::size_t>(numbers[0] + numbers[2] - 1),
                                  static_cast<std::size_t>(numbers[1] + numbers[3] - 1)}};
     }
-    if (parsed.values.contains(QStringLiteral("--game")) &&
-        !parseGame(parsed.values[QStringLiteral("--game")])) {
-        return usageError(err, QStringLiteral("--game takes 1 or 2"));
+    if (parsed.values.contains("--game") &&
+        !parseGame(parsed.value("--game"))) {
+        return usageError(err, "--game takes 1 or 2");
     }
     auto loaded = DocumentFile::load(parsed.positional[0]);
     if (!loaded) {
         err << parsed.positional[0] << ": " << loaded.error().detail << "\n";
         return exitUsage;
     }
-    const auto game = gameOf(*loaded.value(), parsed.values.value(QStringLiteral("--game")), err);
+    const auto game = gameOf(*loaded.value(), parsed.value("--game"), err);
     if (!game) {
         return exitUsage;
     }
     auto profile = *game;
-    if (parsed.values.contains(QStringLiteral("--game-data"))) {
-        const auto directory = parsed.values[QStringLiteral("--game-data")];
+    if (parsed.values.contains("--game-data")) {
+        const auto directory = parsed.value("--game-data");
         options.render.artwork = exportArtwork(directory, *loaded.value(), profile, err);
         if (!options.render.artwork) {
             return exitUsage;
@@ -366,40 +352,34 @@ int exportPng(const QStringList &arguments, QTextStream &out, QTextStream &err) 
     return exitOk;
 }
 
-bool writeNewFile(const QString &path, const std::vector<std::byte> &bytes) {
-    QSaveFile file(path);
-    file.setDirectWriteFallback(false);
-    const auto size = static_cast<qint64>(bytes.size());
-    return file.open(QIODevice::WriteOnly) &&
-           file.write(reinterpret_cast<const char *>(bytes.data()), size) == size &&
-           file.commit();
+bool writeNewFile(const std::string &path, std::span<const std::byte> bytes) {
+    return files::write(path, stringOf(bytes));
 }
 
-int create(const QStringList &arguments, QTextStream &out, QTextStream &err) {
-    const auto parsed = parse(arguments, {QStringLiteral("--game")}, {});
+int create(const StringList &arguments, std::ostream &out, std::ostream &err) {
+    const auto parsed = parse(arguments, {"--game"}, {});
     auto game = GameProfile::unknown;
-    if (parsed.values.contains(QStringLiteral("--game"))) {
-        const auto wanted = parsed.values[QStringLiteral("--game")];
-        game = wanted == QLatin1String("mobile")
+    if (parsed.values.contains("--game")) {
+        const auto wanted = parsed.value("--game");
+        game = wanted == "mobile"
                    ? GameProfile::mobileEggbert
                    : parseGame(wanted).value_or(GameProfile::unknown);
     }
-    if (!parsed.error.isEmpty() || parsed.positional.size() != 1 ||
+    if (!parsed.error.empty() || parsed.positional.size() != 1 ||
         game == GameProfile::unknown) {
         return usageError(err,
-                          parsed.error.isEmpty()
-                              ? QStringLiteral("new needs an output file and --game 1|2|mobile")
+                          parsed.error.empty()
+                              ? "new needs an output file and --game 1|2|mobile"
                               : parsed.error);
     }
     const auto &path = parsed.positional[0];
-    if (QFileInfo::exists(path)) {
+    if (files::exists(path)) {
         err << path << ": already exists; new never overwrites a file\n";
         return exitUsage;
     }
     if (game == GameProfile::mobileEggbert) {
         const auto text = newTextWorld();
-        const auto *data = reinterpret_cast<const std::byte *>(text.data());
-        if (!writeNewFile(path, std::vector<std::byte>(data, data + text.size()))) {
+        if (!files::write(path, text)) {
             err << path << ": cannot be written\n";
             return exitUsage;
         }
@@ -417,40 +397,39 @@ int create(const QStringList &arguments, QTextStream &out, QTextStream &err) {
     return exitOk;
 }
 
-int convert(const QStringList &arguments, QTextStream &out, QTextStream &err) {
-    const auto parsed = parse(arguments, {QStringLiteral("--to")}, {QStringLiteral("--allow-loss")});
-    if (!parsed.error.isEmpty() || parsed.positional.size() != 2 ||
-        !parsed.values.contains(QStringLiteral("--to"))) {
-        return usageError(err, parsed.error.isEmpty()
-                                   ? QStringLiteral("convert needs a world file, an output file "
-                                                    "and --to 1.0|1.1|1.2|1.3")
+int convert(const StringList &arguments, std::ostream &out, std::ostream &err) {
+    const auto parsed = parse(arguments, {"--to"}, {"--allow-loss"});
+    if (!parsed.error.empty() || parsed.positional.size() != 2 ||
+        !parsed.values.contains("--to")) {
+        return usageError(err, parsed.error.empty()
+                                   ? "convert needs a world file, an output file "
+                                                    "and --to 1.0|1.1|1.2|1.3"
                                    : parsed.error);
     }
-    const auto wanted = parsed.values[QStringLiteral("--to")];
+    const auto wanted = parsed.value("--to");
     auto target = FormatRevision::unknown;
     for (const auto &revision : knownRevisions) {
-        if (wanted == QStringLiteral("%1.%2").arg(revision.major).arg(revision.minor)) {
+        if (wanted == Phrase("%1.%2").arg(revision.major).arg(revision.minor)) {
             target = revision.revision;
         }
     }
     if (target == FormatRevision::unknown) {
-        return usageError(err, QStringLiteral("--to takes 1.0, 1.1, 1.2 or 1.3"));
+        return usageError(err, "--to takes 1.0, 1.1, 1.2 or 1.3");
     }
     const auto source = readFile(parsed.positional[0]);
     if (!source) {
         err << parsed.positional[0] << ": cannot be read\n";
         return exitUsage;
     }
-    if (QFileInfo::exists(parsed.positional[1])) {
+    if (files::exists(parsed.positional[1])) {
         err << parsed.positional[1] << ": already exists; convert never overwrites a file\n";
         return exitUsage;
     }
     const auto converted = convertRevision(
-        std::span<const std::byte>(reinterpret_cast<const std::byte *>(source->constData()),
-                                   static_cast<std::size_t>(source->size())),
-        target, parsed.flags.contains(QStringLiteral("--allow-loss")));
+        bytesOf(*source),
+        target, parsed.flags.contains("--allow-loss"));
     if (!converted) {
-        err << parsed.positional[0] << ": " << QString::fromStdString(converted.error().detail)
+        err << parsed.positional[0] << ": " << converted.error().detail
             << (converted.error().error == ConversionError::wouldLoseData
                     ? " Use --allow-loss to convert anyway.\n"
                     : "\n");
@@ -463,74 +442,74 @@ int convert(const QStringList &arguments, QTextStream &out, QTextStream &err) {
     out << parsed.positional[1] << ": revision " << wanted << ", " << converted->bytes.size()
         << " bytes\n";
     for (const auto &note : converted->notes) {
-        out << "  " << QString::fromStdString(note) << "\n";
+        out << "  " << note << "\n";
     }
     return exitOk;
 }
 
-QString itemName(GameItem item) {
+std::string itemName(GameItem item) {
     switch (item) {
     case GameItem::foregroundTile:
-        return QStringLiteral("foreground tile");
+        return "foreground tile";
     case GameItem::bigDecorTile:
-        return QStringLiteral("bigDecor tile");
+        return "bigDecor tile";
     case GameItem::objectType:
-        return QStringLiteral("object type");
+        return "object type";
     case GameItem::objectIcon:
-        return QStringLiteral("object picture");
+        return "object picture";
     case GameItem::region:
-        return QStringLiteral("region");
+        return "region";
     }
     return {};
 }
 
 } // namespace
 
-QString describeGameNote(const GameConversionNote &note) {
-    auto where = QString();
+std::string describeGameNote(const GameConversionNote &note) {
+    auto where = std::string();
     if (note.firstCell) {
-        where = QStringLiteral(", first at cell %1,%2").arg(note.firstCell->x).arg(note.firstCell->y);
+        where = Phrase(", first at cell %1,%2").arg(note.firstCell->x).arg(note.firstCell->y);
     } else if (note.firstSlot) {
-        where = QStringLiteral(", first in slot %1").arg(*note.firstSlot);
+        where = Phrase(", first in slot %1").arg(*note.firstSlot);
     }
-    return QStringLiteral("[%1] %2 %3 (%4 place(s)%5): %6")
-        .arg(note.kind == CarryKind::unknownToTarget ? QStringLiteral("unknown")
-                                                     : QStringLiteral("differs"),
+    return Phrase("[%1] %2 %3 (%4 place(s)%5): %6")
+        .arg(note.kind == CarryKind::unknownToTarget ? "unknown"
+                                                     : "differs",
              itemName(note.item))
         .arg(note.value)
         .arg(note.count)
-        .arg(where, QString::fromStdString(note.text));
+        .arg(where, note.text);
 }
 
 namespace {
 
-int convertGameCommand(const QStringList &arguments, QTextStream &out, QTextStream &err) {
+int convertGameCommand(const StringList &arguments, std::ostream &out, std::ostream &err) {
     const auto parsed = parse(arguments,
-                              {QStringLiteral("--from"), QStringLiteral("--to"),
-                               QStringLiteral("--unknown")},
+                              {"--from", "--to",
+                               "--unknown"},
                               {});
-    const auto game = [&](const QString &option) {
+    const auto game = [&](const std::string &option) {
         return parsed.values.contains(option)
-                   ? parseGame(parsed.values[option]).value_or(GameProfile::unknown)
+                   ? parseGame(parsed.value(option)).value_or(GameProfile::unknown)
                    : GameProfile::unknown;
     };
-    const auto from = game(QStringLiteral("--from"));
-    const auto to = game(QStringLiteral("--to"));
+    const auto from = game("--from");
+    const auto to = game("--to");
     auto policy = UnknownPolicy::refuse;
-    const auto wanted = parsed.values.value(QStringLiteral("--unknown"), QStringLiteral("refuse"));
-    if (wanted == QLatin1String("keep")) {
+    const auto wanted = parsed.value("--unknown", "refuse");
+    if (wanted == "keep") {
         policy = UnknownPolicy::keep;
-    } else if (wanted == QLatin1String("remove")) {
+    } else if (wanted == "remove") {
         policy = UnknownPolicy::remove;
-    } else if (wanted != QLatin1String("refuse")) {
-        return usageError(err, QStringLiteral("--unknown takes refuse, keep or remove"));
+    } else if (wanted != "refuse") {
+        return usageError(err, "--unknown takes refuse, keep or remove");
     }
-    if (!parsed.error.isEmpty() || parsed.positional.size() != 2 ||
+    if (!parsed.error.empty() || parsed.positional.size() != 2 ||
         from == GameProfile::unknown || to == GameProfile::unknown || from == to) {
-        return usageError(err, parsed.error.isEmpty()
-                                   ? QStringLiteral("convert-game needs a world file, an output "
+        return usageError(err, parsed.error.empty()
+                                   ? "convert-game needs a world file, an output "
                                                     "file, --from 1|2 and --to with the other "
-                                                    "game")
+                                                    "game"
                                    : parsed.error);
     }
     const auto source = readFile(parsed.positional[0]);
@@ -538,16 +517,14 @@ int convertGameCommand(const QStringList &arguments, QTextStream &out, QTextStre
         err << parsed.positional[0] << ": cannot be read\n";
         return exitUsage;
     }
-    if (QFileInfo::exists(parsed.positional[1])) {
+    if (files::exists(parsed.positional[1])) {
         err << parsed.positional[1] << ": already exists; convert-game never overwrites a file\n";
         return exitUsage;
     }
-    const std::span<const std::byte> bytes(
-        reinterpret_cast<const std::byte *>(source->constData()),
-        static_cast<std::size_t>(source->size()));
+    const auto bytes = bytesOf(*source);
     const auto converted = convertGame(bytes, from, to, policy);
     if (!converted) {
-        err << parsed.positional[0] << ": " << QString::fromStdString(converted.error().detail)
+        err << parsed.positional[0] << ": " << converted.error().detail
             << "\n";
         if (converted.error().error != ConversionError::wouldLoseData) {
             return exitUsage;
@@ -572,7 +549,7 @@ int convertGameCommand(const QStringList &arguments, QTextStream &out, QTextStre
     }
     out << "\n";
     for (const auto &note : converted->revisionNotes) {
-        out << "  " << QString::fromStdString(note) << "\n";
+        out << "  " << note << "\n";
     }
     for (const auto &note : converted->notes) {
         out << "  " << describeGameNote(note) << "\n";
@@ -582,11 +559,11 @@ int convertGameCommand(const QStringList &arguments, QTextStream &out, QTextStre
 
 // The facts of a world file for the scenario commands; the game profile
 // matters for what World Doctor reports.
-std::optional<std::vector<WorldFact>> scenarioFacts(const Parsed &parsed, QTextStream &err,
+std::optional<std::vector<WorldFact>> scenarioFacts(const Parsed &parsed, std::ostream &err,
                                                     int &code) {
-    if (parsed.values.contains(QStringLiteral("--game")) &&
-        !parseGame(parsed.values[QStringLiteral("--game")])) {
-        code = usageError(err, QStringLiteral("--game takes 1 or 2"));
+    if (parsed.values.contains("--game") &&
+        !parseGame(parsed.value("--game"))) {
+        code = usageError(err, "--game takes 1 or 2");
         return std::nullopt;
     }
     auto loaded = DocumentFile::load(parsed.positional[0]);
@@ -595,7 +572,7 @@ std::optional<std::vector<WorldFact>> scenarioFacts(const Parsed &parsed, QTextS
         code = exitUsage;
         return std::nullopt;
     }
-    const auto game = gameOf(*loaded.value(), parsed.values.value(QStringLiteral("--game")), err);
+    const auto game = gameOf(*loaded.value(), parsed.value("--game"), err);
     if (!game) {
         code = exitUsage;
         return std::nullopt;
@@ -603,16 +580,16 @@ std::optional<std::vector<WorldFact>> scenarioFacts(const Parsed &parsed, QTextS
     return worldFacts(loaded.value()->document().view(), *game);
 }
 
-int scenarioRecord(const QStringList &arguments, QTextStream &out, QTextStream &err) {
-    const auto parsed = parse(arguments, {QStringLiteral("--game")}, {});
-    if (!parsed.error.isEmpty() || parsed.positional.size() != 2) {
-        return usageError(err, parsed.error.isEmpty()
-                                   ? QStringLiteral("scenario-record needs a world file and an "
-                                                    "output file")
+int scenarioRecord(const StringList &arguments, std::ostream &out, std::ostream &err) {
+    const auto parsed = parse(arguments, {"--game"}, {});
+    if (!parsed.error.empty() || parsed.positional.size() != 2) {
+        return usageError(err, parsed.error.empty()
+                                   ? "scenario-record needs a world file and an "
+                                                    "output file"
                                    : parsed.error);
     }
     const auto &path = parsed.positional[1];
-    if (QFileInfo::exists(path)) {
+    if (files::exists(path)) {
         err << path << ": already exists; scenario-record never overwrites a file\n";
         return exitUsage;
     }
@@ -622,8 +599,7 @@ int scenarioRecord(const QStringList &arguments, QTextStream &out, QTextStream &
         return code;
     }
     const auto text = recordScenario(*facts);
-    const auto *data = reinterpret_cast<const std::byte *>(text.data());
-    if (!writeNewFile(path, std::vector<std::byte>(data, data + text.size()))) {
+    if (!files::write(path, text)) {
         err << path << ": cannot be written\n";
         return exitUsage;
     }
@@ -631,12 +607,12 @@ int scenarioRecord(const QStringList &arguments, QTextStream &out, QTextStream &
     return exitOk;
 }
 
-int scenarioCheck(const QStringList &arguments, QTextStream &out, QTextStream &err) {
-    const auto parsed = parse(arguments, {QStringLiteral("--game")}, {});
-    if (!parsed.error.isEmpty() || parsed.positional.size() != 2) {
-        return usageError(err, parsed.error.isEmpty()
-                                   ? QStringLiteral("scenario-check needs a world file and a "
-                                                    "scenario file")
+int scenarioCheck(const StringList &arguments, std::ostream &out, std::ostream &err) {
+    const auto parsed = parse(arguments, {"--game"}, {});
+    if (!parsed.error.empty() || parsed.positional.size() != 2) {
+        return usageError(err, parsed.error.empty()
+                                   ? "scenario-check needs a world file and a "
+                                                    "scenario file"
                                    : parsed.error);
     }
     const auto scenario = readFile(parsed.positional[1]);
@@ -650,47 +626,46 @@ int scenarioCheck(const QStringList &arguments, QTextStream &out, QTextStream &e
         return code;
     }
     const auto result = checkScenario(
-        std::string_view(scenario->constData(), static_cast<std::size_t>(scenario->size())),
+        *scenario,
         *facts);
     if (!result) {
-        err << parsed.positional[1] << ": " << QString::fromStdString(result.error()) << "\n";
+        err << parsed.positional[1] << ": " << result.error() << "\n";
         return exitUsage;
     }
     for (const auto &failure : result->failures) {
-        out << QString::fromStdString(failure) << "\n";
+        out << failure << "\n";
     }
     out << result->checked << " expectation(s) checked, " << result->failures.size()
         << " failed\n";
     return result->failures.empty() ? exitOk : exitFound;
 }
 
-int exportSvg(const QStringList &arguments, QTextStream &out, QTextStream &err) {
-    const QStringList off{QStringLiteral("--no-foreground"), QStringLiteral("--no-bigdecor"),
-                          QStringLiteral("--no-objects"), QStringLiteral("--no-starts"),
-                          QStringLiteral("--schematic")};
-    const auto parsed = parse(arguments, {QStringLiteral("--scale"), QStringLiteral("--game"),
-                                          QStringLiteral("--game-data")}, off);
-    if (!parsed.error.isEmpty() || parsed.positional.size() != 2) {
-        return usageError(err, parsed.error.isEmpty()
-                                   ? QStringLiteral("export-svg needs a world file and an output "
-                                                    "file")
+int exportSvg(const StringList &arguments, std::ostream &out, std::ostream &err) {
+    const StringList off{"--no-foreground", "--no-bigdecor",
+                          "--no-objects", "--no-starts",
+                          "--schematic"};
+    const auto parsed = parse(arguments, {"--scale", "--game",
+                                          "--game-data"}, off);
+    if (!parsed.error.empty() || parsed.positional.size() != 2) {
+        return usageError(err, parsed.error.empty()
+                                   ? "export-svg needs a world file and an output "
+                                                    "file"
                                    : parsed.error);
     }
-    if (sameWorldPath(parsed.positional[0], parsed.positional[1])) {
-        return usageError(err, QStringLiteral("An image cannot replace its source world."));
+    if (files::same(parsed.positional[0], parsed.positional[1])) {
+        return usageError(err, "An image cannot replace its source world.");
     }
     SvgExportOptions options;
-    if (parsed.values.contains(QStringLiteral("--scale"))) {
-        bool ok = false;
-        options.cellSize = parsed.values[QStringLiteral("--scale")].toInt(&ok);
-        if (!ok || options.cellSize < 1 || options.cellSize > 64) {
-            return usageError(err, QStringLiteral("--scale takes 1 to 64"));
+    if (parsed.values.contains("--scale")) {
+        options.cellSize = text::toInt(parsed.value("--scale")).value_or(0);
+        if (options.cellSize < 1 || options.cellSize > 64) {
+            return usageError(err, "--scale takes 1 to 64");
         }
     }
-    options.showForeground = !parsed.flags.contains(QStringLiteral("--no-foreground"));
-    options.showBigDecor = !parsed.flags.contains(QStringLiteral("--no-bigdecor"));
-    options.showObjects = !parsed.flags.contains(QStringLiteral("--no-objects"));
-    options.showStarts = !parsed.flags.contains(QStringLiteral("--no-starts"));
+    options.showForeground = !parsed.flags.contains("--no-foreground");
+    options.showBigDecor = !parsed.flags.contains("--no-bigdecor");
+    options.showObjects = !parsed.flags.contains("--no-objects");
+    options.showStarts = !parsed.flags.contains("--no-starts");
     auto loaded = DocumentFile::load(parsed.positional[0]);
     if (!loaded) {
         err << parsed.positional[0] << ": " << loaded.error().detail << "\n";
@@ -698,38 +673,35 @@ int exportSvg(const QStringList &arguments, QTextStream &out, QTextStream &err) 
     }
     const auto &documentFile = *loaded.value();
     if (!documentFile.document().view().foreground()) {
-        return usageError(err, QStringLiteral("The world has no complete tile layer."));
+        return usageError(err, "The world has no complete tile layer.");
     }
-    auto profile = gameOf(documentFile, parsed.values.value(QStringLiteral("--game")), err);
+    auto profile = gameOf(documentFile, parsed.value("--game"), err);
     if (!profile) {
         return exitUsage;
     }
-    QString directory = parsed.values.value(QStringLiteral("--game-data"));
-    if (parsed.flags.contains(QStringLiteral("--schematic"))) {
-        if (!directory.isNull()) {
-            return usageError(err, QStringLiteral("Choose either --schematic or --game-data."));
+    std::string directory = parsed.value("--game-data");
+    if (parsed.flags.contains("--schematic")) {
+        if (!directory.empty()) {
+            return usageError(err, "Choose either --schematic or --game-data.");
         }
     } else {
-        if (directory.isNull()) {
-            auto folder = QFileInfo(documentFile.path()).dir();
+        if (directory.empty()) {
+            auto folder = files::parent(files::absolute(documentFile.path()));
             if (documentFile.isTextWorld()) {
                 for (int level = 0; level < 3; ++level) {
-                    if (!GameAssets::mobileContentDirectory(folder.absolutePath()).isEmpty()) {
-                        directory = folder.absolutePath();
+                    if (!GameAssets::mobileContentDirectory(folder).empty()) {
+                        directory = folder;
                         break;
                     }
-                    if (!folder.cdUp()) {
-                        break;
-                    }
+                    folder = files::parent(folder);
                 }
-            } else if (folder.dirName().compare(QLatin1String("DATA"), Qt::CaseInsensitive) == 0 &&
-                       folder.cdUp()) {
-                directory = folder.absolutePath();
+            } else if (text::equalsIgnoringCase(files::name(folder), "DATA")) {
+                directory = files::parent(folder);
             }
         }
-        if (directory.isEmpty()) {
-            return usageError(err, QStringLiteral("Supply the installation with --game-data DIR "
-                                                  "or use --schematic for a diagram."));
+        if (directory.empty()) {
+            return usageError(err, "Supply the installation with --game-data DIR "
+                                                  "or use --schematic for a diagram.");
         }
         options.artwork = exportArtwork(directory, documentFile, *profile, err);
         if (!options.artwork) {
@@ -737,13 +709,11 @@ int exportSvg(const QStringList &arguments, QTextStream &out, QTextStream &err) 
         }
     }
     const auto svg = renderWorldSvg(loaded.value()->document().view(), options);
-    if (svg.isEmpty()) {
+    if (svg.empty()) {
         err << parsed.positional[0] << ": could not render the SVG\n";
         return exitUsage;
     }
-    QSaveFile file(parsed.positional[1]);
-    file.setDirectWriteFallback(false);
-    if (!file.open(QIODevice::WriteOnly) || file.write(svg) != svg.size() || !file.commit()) {
+    if (!files::write(parsed.positional[1], svg)) {
         err << parsed.positional[1] << ": cannot be written\n";
         return exitUsage;
     }
@@ -753,13 +723,13 @@ int exportSvg(const QStringList &arguments, QTextStream &out, QTextStream &err) 
 
 // export-png for several worlds: OUTDIR, then the files; every option of
 // export-png applies to each.
-int exportBatch(const QStringList &arguments, QTextStream &out, QTextStream &err) {
-    QStringList options;
-    QStringList positional;
-    static const QStringList withValue{QStringLiteral("--scale"), QStringLiteral("--crop"),
-                                       QStringLiteral("--game"), QStringLiteral("--game-data")};
-    for (qsizetype index = 0; index < arguments.size(); ++index) {
-        if (arguments[index].startsWith(QLatin1String("--"))) {
+int exportBatch(const StringList &arguments, std::ostream &out, std::ostream &err) {
+    StringList options;
+    StringList positional;
+    static const StringList withValue{"--scale", "--crop",
+                                       "--game", "--game-data"};
+    for (std::size_t index = 0; index < arguments.size(); ++index) {
+        if (arguments[index].starts_with("--")) {
             options << arguments[index];
             if (withValue.contains(arguments[index]) && index + 1 < arguments.size()) {
                 options << arguments[++index];
@@ -769,36 +739,37 @@ int exportBatch(const QStringList &arguments, QTextStream &out, QTextStream &err
         }
     }
     if (positional.size() < 2) {
-        return usageError(err, QStringLiteral("export-batch needs an output directory and at "
-                                              "least one world file"));
+        return usageError(err, "export-batch needs an output directory and at "
+                                              "least one world file");
     }
-    const QDir directory(positional.takeFirst());
-    if (!directory.exists()) {
-        err << directory.path() << ": not an existing directory\n";
+    const auto directory = positional.front();
+    positional.erase(positional.begin());
+    if (!files::isDirectory(directory)) {
+        err << directory << ": not an existing directory\n";
         return exitUsage;
     }
     // Two inputs must not write the same picture.
-    QSet<QString> names;
+    std::set<std::string> names;
     for (const auto &path : positional) {
-        const auto name = QFileInfo(path).completeBaseName().toLower();
+        const auto name = text::lower(files::baseName(path));
         if (names.contains(name)) {
             err << path << ": another input has the same name; nothing was written\n";
             return exitUsage;
         }
-        const auto target = directory.filePath(QFileInfo(path).completeBaseName() + QStringLiteral(".png"));
+        const auto target = files::join(directory, files::baseName(path) + ".png");
         for (const auto &source : positional) {
-            if (sameWorldPath(source, target)) {
-                return usageError(err, QStringLiteral("An image cannot replace an input world."));
+            if (files::same(source, target)) {
+                return usageError(err, "An image cannot replace an input world.");
             }
         }
         names.insert(name);
     }
-    int failed = 0;
+    std::size_t failed = 0;
     for (const auto &path : positional) {
         const auto target =
-            directory.filePath(QFileInfo(path).completeBaseName() + QStringLiteral(".png"));
+            files::join(directory, files::baseName(path) + ".png");
         usageErrorReported = false;
-        if (exportPng(QStringList{path, target} + options, out, err) != exitOk) {
+        if (exportPng(StringList{path, target} + options, out, err) != exitOk) {
             if (usageErrorReported) {
                 // The options are the same for every world: nothing to go on with.
                 return exitUsage;
@@ -807,41 +778,37 @@ int exportBatch(const QStringList &arguments, QTextStream &out, QTextStream &err
         }
     }
     out << positional.size() - failed << " of " << positional.size() << " picture(s) written to "
-        << directory.path() << "\n";
+        << directory << "\n";
     return failed == 0 ? exitOk : exitFound;
 }
 
-int merge(const QStringList &arguments, QTextStream &out, QTextStream &err) {
-    const auto parsed = parse(arguments, {QStringLiteral("--prefer")}, {});
+int merge(const StringList &arguments, std::ostream &out, std::ostream &err) {
+    const auto parsed = parse(arguments, {"--prefer"}, {});
     auto preference = MergePreference::none;
-    const auto wanted = parsed.values.value(QStringLiteral("--prefer"));
-    if (wanted == QLatin1String("mine")) {
+    const auto wanted = parsed.value("--prefer");
+    if (wanted == "mine") {
         preference = MergePreference::mine;
-    } else if (wanted == QLatin1String("theirs")) {
+    } else if (wanted == "theirs") {
         preference = MergePreference::theirs;
-    } else if (!wanted.isEmpty()) {
-        return usageError(err, QStringLiteral("--prefer takes mine or theirs"));
+    } else if (!wanted.empty()) {
+        return usageError(err, "--prefer takes mine or theirs");
     }
-    if (!parsed.error.isEmpty() || parsed.positional.size() != 4) {
-        return usageError(err, parsed.error.isEmpty()
-                                   ? QStringLiteral("merge needs BASE, MINE, THEIRS and an "
-                                                    "output file")
+    if (!parsed.error.empty() || parsed.positional.size() != 4) {
+        return usageError(err, parsed.error.empty()
+                                   ? "merge needs BASE, MINE, THEIRS and an "
+                                                    "output file"
                                    : parsed.error);
     }
-    std::optional<QByteArray> files[3];
-    for (int index = 0; index < 3; ++index) {
-        files[index] = readFile(parsed.positional[index]);
-        if (!files[index]) {
+    std::optional<std::string> inputs[3];
+    for (std::size_t index = 0; index < 3; ++index) {
+        inputs[index] = readFile(parsed.positional[index]);
+        if (!inputs[index]) {
             err << parsed.positional[index] << ": cannot be read\n";
             return exitUsage;
         }
     }
-    const auto bytes = [](const QByteArray &file) {
-        return std::span<const std::byte>(reinterpret_cast<const std::byte *>(file.constData()),
-                                          static_cast<std::size_t>(file.size()));
-    };
     const auto &target = parsed.positional[3];
-    if (QFileInfo::exists(target)) {
+    if (files::exists(target)) {
         err << target << ": already exists; merge never overwrites a file\n";
         return exitUsage;
     }
@@ -850,17 +817,17 @@ int merge(const QStringList &arguments, QTextStream &out, QTextStream &err) {
     // with the merged values.
     std::unique_ptr<DocumentFile> textMine;
     std::vector<std::byte> images[3];
-    std::span<const std::byte> sides[3] = {bytes(*files[0]), bytes(*files[1]), bytes(*files[2])};
-    if (looksLikeTextWorld(std::string_view(files[1]->constData(),
-                                            static_cast<std::size_t>(files[1]->size())))) {
+    std::span<const std::byte> sides[3] = {bytesOf(*inputs[0]), bytesOf(*inputs[1]),
+                                           bytesOf(*inputs[2])};
+    if (looksLikeTextWorld(*inputs[1])) {
         auto loaded = DocumentFile::load(parsed.positional[1]);
         if (!loaded) {
             err << parsed.positional[1] << ": " << loaded.error().detail << "\n";
             return exitUsage;
         }
         textMine = std::move(loaded.value());
-        for (int index = 0; index < 3; ++index) {
-            auto image = textMine->documentBytesOf(*files[index]);
+        for (std::size_t index = 0; index < 3; ++index) {
+            auto image = textMine->documentBytesOf(*inputs[index]);
             if (!image) {
                 err << parsed.positional[index] << ": " << image.error() << "\n";
                 return exitUsage;
@@ -871,7 +838,7 @@ int merge(const QStringList &arguments, QTextStream &out, QTextStream &err) {
     }
     const auto merged = mergeWorlds(sides[0], sides[1], sides[2], preference);
     if (!merged) {
-        err << QString::fromStdString(merged.error()) << "\n";
+        err << merged.error() << "\n";
         return exitUsage;
     }
     const auto probe = probeWorld(sides[0]);
@@ -879,12 +846,11 @@ int merge(const QStringList &arguments, QTextStream &out, QTextStream &err) {
     for (const auto &conflict : merged->conflicts) {
         const auto shown = std::min<std::size_t>(conflict.range.size, 16);
         const auto hex = [&](std::span<const std::byte> side) {
-            return QString::fromStdString(
-                       formatHex(side.subspan(conflict.range.offset, shown))) +
-                   (shown < conflict.range.size ? QStringLiteral(" ...") : QString());
+            return formatHex(side.subspan(conflict.range.offset, shown)) +
+                   (shown < conflict.range.size ? " ..." : std::string());
         };
         list << "conflict at offset " << conflict.range.offset << ", " << conflict.range.size
-             << " byte(s), " << QString::fromStdString(offsetLabel(probe, conflict.range.offset))
+             << " byte(s), " << offsetLabel(probe, conflict.range.offset)
              << ": base " << hex(sides[0]) << " | mine " << hex(sides[1]) << " | theirs "
              << hex(sides[2]) << "\n";
     }
@@ -913,7 +879,7 @@ int merge(const QStringList &arguments, QTextStream &out, QTextStream &err) {
         }
         if (const auto saved = textMine->saveAs(target, false); !saved.ok()) {
             err << target << ": cannot be written"
-                << (saved.detail.isEmpty() ? QString() : QStringLiteral(": ") + saved.detail)
+                << (saved.detail.empty() ? std::string() : ": " + saved.detail)
                 << "\n";
             return exitUsage;
         }
@@ -933,23 +899,17 @@ int merge(const QStringList &arguments, QTextStream &out, QTextStream &err) {
 
 } // namespace
 
-bool isCommandLineCommand(const QString &name) {
-    return name == QLatin1String("info") || name == QLatin1String("validate") ||
-           name == QLatin1String("diff") || name == QLatin1String("export-png") ||
-           name == QLatin1String("convert") || name == QLatin1String("new") ||
-           name == QLatin1String("convert-game") || name == QLatin1String("merge") ||
-           name == QLatin1String("export-svg") || name == QLatin1String("export-batch") ||
-           name == QLatin1String("scenario-record") || name == QLatin1String("scenario-check");
+bool isCommandLineCommand(const std::string &name) {
+    return name == "info" || name == "validate" ||
+           name == "diff" || name == "export-png" ||
+           name == "convert" || name == "new" ||
+           name == "convert-game" || name == "merge" ||
+           name == "export-svg" || name == "export-batch" ||
+           name == "scenario-record" || name == "scenario-check";
 }
 
-bool commandNeedsGraphics(const QString &name) {
-    return name == QLatin1String("export-png") || name == QLatin1String("export-batch") ||
-           name == QLatin1String("export-svg");
-}
-
-QString commandLineUsage() {
-    return QStringLiteral(
-        "Commands (read-only; no window is opened):\n"
+std::string commandLineUsage() {
+    return "Commands (read-only; no window is opened):\n"
         "  eggbert-editor info FILE [--events]\n"
         "      structural report and decoded summary of a world file; a Mobile\n"
         "      Eggbert text world is described instead, and so is a demo recording of\n"
@@ -996,36 +956,36 @@ QString commandLineUsage() {
         "convert-game are for .blp worlds only.\n"
         "Exit codes: 0 success, 1 findings, differences, refused loss, merge\n"
         "conflicts, pictures that could not be written or failed expectations,\n"
-        "2 usage or file error.\n");
+        "2 usage or file error.\n";
 }
 
-int runCommandLine(const QStringList &arguments, QTextStream &out, QTextStream &err) {
-    if (arguments.isEmpty() || !isCommandLineCommand(arguments[0])) {
-        return usageError(err, QStringLiteral("unknown command"));
+int runCommandLine(const StringList &arguments, std::ostream &out, std::ostream &err) {
+    if (arguments.empty() || !isCommandLineCommand(arguments[0])) {
+        return usageError(err, "unknown command");
     }
-    const auto rest = arguments.mid(1);
+    const StringList rest(arguments.begin() + 1, arguments.end());
     int code = exitUsage;
-    if (arguments[0] == QLatin1String("info")) {
+    if (arguments[0] == "info") {
         code = info(rest, out, err);
-    } else if (arguments[0] == QLatin1String("validate")) {
+    } else if (arguments[0] == "validate") {
         code = validate(rest, out, err);
-    } else if (arguments[0] == QLatin1String("diff")) {
+    } else if (arguments[0] == "diff") {
         code = diff(rest, out, err);
-    } else if (arguments[0] == QLatin1String("convert")) {
+    } else if (arguments[0] == "convert") {
         code = convert(rest, out, err);
-    } else if (arguments[0] == QLatin1String("new")) {
+    } else if (arguments[0] == "new") {
         code = create(rest, out, err);
-    } else if (arguments[0] == QLatin1String("convert-game")) {
+    } else if (arguments[0] == "convert-game") {
         code = convertGameCommand(rest, out, err);
-    } else if (arguments[0] == QLatin1String("merge")) {
+    } else if (arguments[0] == "merge") {
         code = merge(rest, out, err);
-    } else if (arguments[0] == QLatin1String("export-svg")) {
+    } else if (arguments[0] == "export-svg") {
         code = exportSvg(rest, out, err);
-    } else if (arguments[0] == QLatin1String("export-batch")) {
+    } else if (arguments[0] == "export-batch") {
         code = exportBatch(rest, out, err);
-    } else if (arguments[0] == QLatin1String("scenario-record")) {
+    } else if (arguments[0] == "scenario-record") {
         code = scenarioRecord(rest, out, err);
-    } else if (arguments[0] == QLatin1String("scenario-check")) {
+    } else if (arguments[0] == "scenario-check") {
         code = scenarioCheck(rest, out, err);
     } else {
         code = exportPng(rest, out, err);

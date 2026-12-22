@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 
-#include <QByteArray>
-#include <QDateTime>
-#include <QString>
-
 #include <cstddef>
+#include <cstdint>
 #include <expected>
 #include <functional>
 #include <span>
+#include <string>
 #include <vector>
+
+#include "base/time.hpp"
 
 namespace eggbert {
 
@@ -18,16 +18,16 @@ enum class DeployMode { replace, createOnly };
 // One world put into an installation.
 struct DeployRecord {
     // Identifier inside the store.
-    QString id;
+    std::string id;
     // The file that was written, inside the installation's data directory.
-    QString targetPath;
-    QDateTime time;
-    QByteArray deployedSha256;
-    qint64 deployedSize = 0;
+    std::string targetPath;
+    Moment time{};
+    std::string deployedSha256;
+    std::int64_t deployedSize = 0;
     // What the target held before; false when the file did not exist.
     bool hadPrevious = false;
-    QByteArray previousSha256;
-    qint64 previousSize = 0;
+    std::string previousSha256;
+    std::int64_t previousSize = 0;
 
     friend bool operator==(const DeployRecord &, const DeployRecord &) = default;
 };
@@ -43,17 +43,17 @@ struct DeployRecord {
 // did not exist before) and verifies them.
 class DeployStore {
 public:
-    static constexpr qint64 maximumFileBytes = 64 * 1024 * 1024;
+    static constexpr std::int64_t maximumFileBytes = 64 * 1024 * 1024;
 
-    explicit DeployStore(QString directory = defaultDirectory());
-    [[nodiscard]] static QString defaultDirectory();
-    [[nodiscard]] const QString &directory() const { return directory_; }
+    explicit DeployStore(std::string directory = defaultDirectory());
+    [[nodiscard]] static std::string defaultDirectory();
+    [[nodiscard]] const std::string &directory() const { return directory_; }
 
     // `fileName` is created in `dataDirectory`, or replaces the entry of
     // that name there whatever its letter case. The error says which step
     // failed and where to recover original bytes if restoration also fails.
-    std::expected<DeployRecord, QString> deploy(const QString &dataDirectory,
-                                                const QString &fileName,
+    std::expected<DeployRecord, std::string> deploy(const std::string &dataDirectory,
+                                                const std::string &fileName,
                                                 std::span<const std::byte> bytes,
                                                 DeployMode mode = DeployMode::replace);
 
@@ -62,7 +62,7 @@ public:
 
     // Refused when the target no longer holds what was deployed (the game
     // or the user changed it since), unless `evenIfChanged`.
-    std::expected<void, QString> rollBack(const DeployRecord &record, bool evenIfChanged = false);
+    std::expected<void, std::string> rollBack(const DeployRecord &record, bool evenIfChanged = false);
     // Forgets a deploy and its kept bytes without touching the installation.
     bool forget(const DeployRecord &record);
 
@@ -72,11 +72,11 @@ public:
     std::function<bool(const char *step)> failAt;
 
 private:
-    [[nodiscard]] QString backupPath(const QString &id) const;
-    [[nodiscard]] QString recordPath(const QString &id) const;
+    [[nodiscard]] std::string backupPath(const std::string &id) const;
+    [[nodiscard]] std::string recordPath(const std::string &id) const;
     [[nodiscard]] bool fails(const char *step) const { return failAt && failAt(step); }
 
-    QString directory_;
+    std::string directory_;
 };
 
 } // namespace eggbert

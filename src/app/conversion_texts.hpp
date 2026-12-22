@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 
-#include <QString>
-
 #include <span>
+#include <string>
 
 #include "world/game_convert.hpp"
 
@@ -13,7 +12,7 @@ namespace eggbert {
 // interface's language: what kind of value, where, and what the target game
 // does with it. Without a translation it equals the command line's English
 // line (`describeGameNote`).
-[[nodiscard]] QString conversionNoteLine(const GameConversionNote &note);
+[[nodiscard]] std::string conversionNoteLine(const GameConversionNote &note);
 
 // The notes' sentences, marked for the translation tools. A test checks
 // that none the core can produce is missing here.

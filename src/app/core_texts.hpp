@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 
-#include <QString>
-#include <QStringList>
-
 #include <span>
+#include <string>
 #include <string_view>
+
+#include "base/text.hpp"
 
 namespace eggbert {
 
@@ -16,12 +16,12 @@ namespace eggbert {
 // number replaced by %1, %2, ... in order. The translated pattern is filled
 // with the same numbers. A sentence without a translated pattern, or with
 // more than nine numbers, is shown as the core wrote it.
-[[nodiscard]] QString coreText(std::string_view english);
+[[nodiscard]] std::string coreText(std::string_view english);
 
 // The pattern of a sentence and, when asked for, its numbers. A minus sign
 // belongs to a number only at the start of the sentence or after a space or
 // an opening parenthesis.
-[[nodiscard]] QString corePattern(std::string_view english, QStringList *numbers = nullptr);
+[[nodiscard]] std::string corePattern(std::string_view english, StringList *numbers = nullptr);
 
 // The patterns marked for the translation tools.
 [[nodiscard]] std::span<const char *const> coreTexts();

@@ -1,105 +1,69 @@
 // SPDX-License-Identifier: GPL-3.0-only
-#include "document_file.hpp"
-
-#include "app/core_texts.hpp"
-
-#include <QCoreApplication>
-#include <QFile>
-#include <QFileInfo>
-#include <QSaveFile>
+#include "app/document_file.hpp"
 
 #include <algorithm>
-#include <filesystem>
+
+#include "app/core_texts.hpp"
+#include "base/files.hpp"
+#include "base/translation.hpp"
 
 namespace eggbert {
 
 namespace {
 
-QString tr(const char *text) {
-    return QCoreApplication::translate("DocumentFile", text);
+Phrase tr(std::string_view text) {
+    return translate("DocumentFile", text);
 }
 
 struct ReadOutcome {
     DiskState state = DiskState::unreadable;
-    QByteArray bytes;
-    QString detail;
+    std::string bytes;
+    std::string detail;
+    bool tooLarge = false; // then `bytes` is empty
 };
 
-// Reads at most `limit` + 1 bytes so an oversized file is detected without
-// loading it.
-ReadOutcome readFile(const QString &path, qint64 limit) {
+ReadOutcome readFile(const std::string &path) {
     ReadOutcome outcome;
-    QFile file(path);
-    if (!file.exists()) {
+    if (!files::exists(path)) {
         outcome.state = DiskState::missing;
         return outcome;
     }
-    if (!file.open(QIODevice::ReadOnly)) {
-        outcome.detail = file.errorString();
+    if (files::size(path) > DocumentFile::maximumBytes) {
+        outcome.tooLarge = true;
+        outcome.state = DiskState::modified;
         return outcome;
     }
-    outcome.bytes = file.read(limit + 1);
-    if (file.error() != QFileDevice::NoError) {
-        outcome.detail = file.errorString();
-        outcome.bytes.clear();
-        return outcome;
+    if (auto bytes = files::read(path, DocumentFile::maximumBytes, &outcome.detail)) {
+        outcome.bytes = std::move(*bytes);
+        outcome.state = DiskState::modified; // refined by the caller's comparison
     }
-    outcome.state = DiskState::modified; // refined by the caller's comparison
     return outcome;
-}
-
-bool sameBytes(const QByteArray &left, std::span<const std::byte> right) {
-    return static_cast<std::size_t>(left.size()) == right.size() &&
-           std::equal(right.begin(), right.end(),
-                      reinterpret_cast<const std::byte *>(left.constData()));
-}
-
-bool samePath(const QFileInfo &a, const QFileInfo &b) {
-    if (a.exists() && b.exists()) {
-        return a.canonicalFilePath() == b.canonicalFilePath();
-    }
-    return a.absoluteFilePath() == b.absoluteFilePath();
 }
 
 } // namespace
 
-bool sameWorldPath(const QString &left, const QString &right) {
-    const QFileInfo a(left);
-    const QFileInfo b(right);
-    std::error_code error;
-    return samePath(a, b) || std::filesystem::equivalent(a.filesystemAbsoluteFilePath(),
-                                                         b.filesystemAbsoluteFilePath(), error);
+std::vector<std::byte> toByteVector(std::string_view bytes) {
+    const auto view = bytesOf(bytes);
+    return {view.begin(), view.end()};
 }
 
-QByteArray toByteArray(std::span<const std::byte> bytes) {
-    return QByteArray(reinterpret_cast<const char *>(bytes.data()),
-                      static_cast<qsizetype>(bytes.size()));
-}
-
-std::vector<std::byte> toByteVector(const QByteArray &bytes) {
-    const auto *begin = reinterpret_cast<const std::byte *>(bytes.constData());
-    return std::vector<std::byte>(begin, begin + bytes.size());
-}
-
-DocumentFile::DocumentFile(QString path, std::vector<std::byte> bytes)
+DocumentFile::DocumentFile(std::string path, std::vector<std::byte> bytes)
     : path_(std::move(path)), document_(std::move(bytes)) {}
 
-std::expected<std::unique_ptr<DocumentFile>, LoadFailure> DocumentFile::load(const QString &path) {
-    auto outcome = readFile(path, maximumBytes);
+std::expected<std::unique_ptr<DocumentFile>, LoadFailure> DocumentFile::load(const std::string &path) {
+    auto outcome = readFile(path);
     if (outcome.state == DiskState::missing) {
         return std::unexpected(LoadFailure{LoadError::cannotOpen, tr("The file does not exist.")});
     }
     if (outcome.state == DiskState::unreadable) {
         return std::unexpected(LoadFailure{LoadError::cannotOpen, outcome.detail});
     }
-    if (outcome.bytes.size() > maximumBytes) {
+    if (outcome.tooLarge) {
         return std::unexpected(LoadFailure{
             LoadError::tooLarge, tr("The file is larger than %1 bytes.").arg(maximumBytes)});
     }
-    const std::string_view text(outcome.bytes.constData(),
-                                static_cast<std::size_t>(outcome.bytes.size()));
-    if (looksLikeTextWorld(text)) {
-        auto world = TextWorld::parse(text);
+    if (looksLikeTextWorld(outcome.bytes)) {
+        auto world = TextWorld::parse(outcome.bytes);
         auto image = makeTextWorldImage(world);
         if (!image) {
             return std::unexpected(LoadFailure{
@@ -108,25 +72,25 @@ std::expected<std::unique_ptr<DocumentFile>, LoadFailure> DocumentFile::load(con
                     .arg(coreText(image.error()))});
         }
         std::unique_ptr<DocumentFile> file(
-            new DocumentFile(QFileInfo(path).absoluteFilePath(), image->bytes));
+            new DocumentFile(files::absolute(path), image->bytes));
         file->text_ = std::move(world);
         file->image_ = std::move(*image);
         file->diskText_ = outcome.bytes;
         return file;
     }
     return std::unique_ptr<DocumentFile>(
-        new DocumentFile(QFileInfo(path).absoluteFilePath(), toByteVector(outcome.bytes)));
+        new DocumentFile(files::absolute(path), toByteVector(outcome.bytes)));
 }
 
 DiskState DocumentFile::diskState() const {
-    const auto outcome = readFile(path_, maximumBytes);
+    const auto outcome = readFile(path_);
     if (outcome.state != DiskState::modified) {
         return outcome.state;
     }
     if (text_) {
         return outcome.bytes == diskText_ ? DiskState::unchanged : DiskState::modified;
     }
-    return sameBytes(outcome.bytes, document_.savedBytes()) ? DiskState::unchanged
+    return std::ranges::equal(bytesOf(outcome.bytes), document_.savedBytes()) ? DiskState::unchanged
                                                             : DiskState::modified;
 }
 
@@ -146,12 +110,12 @@ SaveResult DocumentFile::save(const SaveHooks &hooks) {
     return write(path_, hooks);
 }
 
-SaveResult DocumentFile::saveAs(const QString &newPath, bool overwriteExisting,
+SaveResult DocumentFile::saveAs(const std::string &newPath, bool overwriteExisting,
                                 const SaveHooks &hooks) {
-    if (samePath(QFileInfo(newPath), QFileInfo(path_))) {
+    if (files::resolved(newPath) == files::resolved(path_)) {
         return save(hooks);
     }
-    if (QFileInfo::exists(newPath) && !overwriteExisting) {
+    if (files::exists(newPath) && !overwriteExisting) {
         SaveResult result;
         result.error = SaveError::destinationExists;
         result.detail = tr("The destination already exists.");
@@ -159,45 +123,43 @@ SaveResult DocumentFile::saveAs(const QString &newPath, bool overwriteExisting,
     }
     auto result = write(newPath, hooks);
     if (result.ok()) {
-        path_ = QFileInfo(newPath).absoluteFilePath();
+        path_ = files::absolute(newPath);
     }
     return result;
 }
 
-QByteArray DocumentFile::savedContent() const {
-    return text_ ? diskText_ : toByteArray(document_.savedBytes());
+std::string DocumentFile::savedContent() const {
+    return text_ ? diskText_ : stringOf(document_.savedBytes());
 }
 
-std::expected<QByteArray, QString> DocumentFile::currentContent() const {
+std::expected<std::string, std::string> DocumentFile::currentContent() const {
     if (!text_) {
-        return toByteArray(document_.currentBytes());
+        return stringOf(document_.currentBytes());
     }
     auto text = *text_;
     auto image = image_;
     if (const auto stored = storeTextWorldImage(text, image, document_.currentBytes()); !stored) {
         return std::unexpected(coreText(stored.error()));
     }
-    return QByteArray::fromStdString(text.write());
+    return text.write();
 }
 
-std::expected<std::vector<std::byte>, QString>
-DocumentFile::documentBytesOf(const QByteArray &content) const {
-    const auto *data = reinterpret_cast<const std::byte *>(content.constData());
+std::expected<std::vector<std::byte>, std::string>
+DocumentFile::documentBytesOf(const std::string &content) const {
     if (!text_) {
-        return std::vector<std::byte>(data, data + content.size());
+        return toByteVector(content);
     }
-    const std::string_view view(content.constData(), static_cast<std::size_t>(content.size()));
-    if (!looksLikeTextWorld(view)) {
+    if (!looksLikeTextWorld(content)) {
         return std::unexpected(tr("It is not a Mobile Eggbert text world."));
     }
-    auto image = makeTextWorldImage(TextWorld::parse(view));
+    auto image = makeTextWorldImage(TextWorld::parse(content));
     if (!image) {
         return std::unexpected(coreText(image.error()));
     }
     return std::move(image->bytes);
 }
 
-SaveResult DocumentFile::write(const QString &destination, const SaveHooks &hooks) {
+SaveResult DocumentFile::write(const std::string &destination, const SaveHooks &hooks) {
     SaveResult result;
     const auto content = currentContent();
     if (!content) {
@@ -207,29 +169,25 @@ SaveResult DocumentFile::write(const QString &destination, const SaveHooks &hook
     }
     const auto &bytes = *content;
 
-    QSaveFile file(destination);
-    // Never fall back to truncating and rewriting the destination in place.
-    file.setDirectWriteFallback(false);
-    if (!file.open(QIODevice::WriteOnly)) {
+    AtomicFile file(destination);
+    if (!file.open()) {
         result.error = SaveError::openFailed;
-        result.detail = file.errorString();
+        result.detail = file.error();
         return result;
     }
-    if (file.write(bytes) != bytes.size()) {
+    if (!file.write(bytes)) {
         result.error = SaveError::writeFailed;
-        result.detail = file.errorString();
-        file.cancelWriting();
+        result.detail = file.error();
         return result;
     }
     if (hooks.beforeCommit && !hooks.beforeCommit()) {
-        file.cancelWriting();
         result.error = SaveError::abortedBeforeCommit;
         result.detail = tr("The save was abandoned before replacing the file.");
         return result;
     }
     if (!file.commit()) {
         result.error = SaveError::commitFailed;
-        result.detail = file.errorString();
+        result.detail = file.error();
         return result;
     }
     if (text_) {

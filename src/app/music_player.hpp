@@ -1,10 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 
-#include <QObject>
-#include <QProcess>
-#include <QString>
-#include <QStringList>
 
 #include <memory>
 #include <optional>
@@ -28,10 +24,10 @@ public:
     // A command able to play a MIDI file; "%f" in the arguments stands for
     // the file.
     struct Backend {
-        QString program;
-        QStringList arguments;
+        std::string program;
+        StringList arguments;
         // Shown to the user, e.g. "TiMidity++".
-        QString name;
+        std::string name;
         // True when the command plays sound the editor renders itself (a WAV
         // file) instead of the MIDI file.
         bool rendersSound = false;
@@ -51,30 +47,30 @@ public:
     // (afplay, pw-play, paplay, aplay).
     [[nodiscard]] static std::optional<Backend> detectBackend();
     // Splits a command line the way a shell would for simple quoting.
-    [[nodiscard]] static std::optional<Backend> backendFromCommand(const QString &command);
+    [[nodiscard]] static std::optional<Backend> backendFromCommand(const std::string &command);
 
     void setBackend(std::optional<Backend> backend);
     [[nodiscard]] const std::optional<Backend> &backend() const { return backend_; }
     [[nodiscard]] bool available() const { return backend_.has_value(); }
     // One sentence for the user about what plays, or why nothing can.
-    [[nodiscard]] QString statusText() const;
+    [[nodiscard]] std::string statusText() const;
 
     // Starts playing a copy of `musicFile`; false (with lastError) when no
     // player is available, the file cannot be read or is not a MIDI file,
     // or the player cannot be started. Stops what was playing before.
-    bool play(const QString &musicFile, int musicNumber);
+    bool play(const std::string &musicFile, int musicNumber);
     void stop();
     [[nodiscard]] bool isPlaying() const;
     // The stored music number being played, or 0.
     [[nodiscard]] int playingNumber() const { return isPlaying() ? number_ : 0; }
-    [[nodiscard]] QString lastError() const { return lastError_; }
+    [[nodiscard]] std::string lastError() const { return lastError_; }
 
     // How long a music file plays, in seconds; nothing when it is missing
     // or not a MIDI file the editor can read.
-    [[nodiscard]] static std::optional<int> durationSeconds(const QString &musicFile);
+    [[nodiscard]] static std::optional<int> durationSeconds(const std::string &musicFile);
     // What a list shows for a music number: "No music" for 0, otherwise the
     // number and, when its file can be read, how long it plays.
-    [[nodiscard]] static QString trackLabel(int number, const QString &musicFile);
+    [[nodiscard]] static std::string trackLabel(int number, const std::string &musicFile);
 
 signals:
     void stateChanged();
@@ -84,7 +80,7 @@ private:
     QProcess process_;
     std::unique_ptr<QTemporaryFile> copy_;
     int number_ = 0;
-    QString lastError_;
+    std::string lastError_;
     bool stopping_ = false;
     // Windows' own playback has no process to watch: it is asked now and
     // then whether it still plays.

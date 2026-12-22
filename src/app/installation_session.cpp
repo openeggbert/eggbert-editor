@@ -2,34 +2,31 @@
 #include "app/installation_session.hpp"
 #include "app/installation_panel.hpp"
 
-#include <QDir>
-#include <QFileInfo>
-#include <QSettings>
 #include <algorithm>
 
 namespace eggbert {
 namespace {
-QString artworkSettingKey(GameProfile profile) {
-    return profile == GameProfile::speedyBlupi1     ? QStringLiteral("artwork/directory-game1")
-           : profile == GameProfile::mobileEggbert ? QStringLiteral("artwork/directory-mobile")
-                                                    : QStringLiteral("artwork/directory-game2");
+std::string artworkSettingKey(GameProfile profile) {
+    return profile == GameProfile::speedyBlupi1     ? "artwork/directory-game1"
+           : profile == GameProfile::mobileEggbert ? "artwork/directory-mobile"
+                                                    : "artwork/directory-game2";
 }
 
 } // namespace
 
-QString InstallationSession::gameRoot(const QString &path) {
-    if (path.isEmpty()) {
+std::string InstallationSession::gameRoot(const std::string &path) {
+    if (path.empty()) {
         return {};
     }
     QDir folder(path);
     const auto name = folder.dirName();
-    if (name.compare("DATA", Qt::CaseInsensitive) == 0 ||
-        name.compare("worlds", Qt::CaseInsensitive) == 0) {
+    if (text::equalsIgnoringCase(name, "DATA") ||
+        text::equalsIgnoringCase(name, "worlds")) {
         folder.cdUp();
-    } else if (InstallationPanel::findDataDirectory(path).isEmpty()) {
+    } else if (InstallationPanel::findDataDirectory(path).empty()) {
         for (const auto &child : folder.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
-            if (child.compare("Game", Qt::CaseInsensitive) == 0 &&
-                !InstallationPanel::findDataDirectory(folder.filePath(child)).isEmpty()) {
+            if (text::equalsIgnoringCase(child, "Game") &&
+                !InstallationPanel::findDataDirectory(folder.filePath(child)).empty()) {
                 return folder.filePath(child);
             }
         }
@@ -41,7 +38,7 @@ InstallationSession::InstallationSession() {
     const QSettings settings;
     for (const auto game : gamesWithArtwork) {
         const auto path = settings.value(artworkSettingKey(game)).toString();
-        if (!path.isEmpty()) {
+        if (!path.empty()) {
             directories_[game] = GameAssets::load(gameRoot(path), game);
             if (directories_.size() == 1) {
                 selected_ = game;
@@ -54,8 +51,8 @@ InstallationSession::InstallationSession() {
     }
 }
 
-std::shared_ptr<const GameAssets> InstallationSession::load(const QString &path, GameProfile game, bool select) {
-    if (std::ranges::find(gamesWithArtwork, game) == std::end(gamesWithArtwork) || path.isEmpty()) {
+std::shared_ptr<const GameAssets> InstallationSession::load(const std::string &path, GameProfile game, bool select) {
+    if (std::ranges::find(gamesWithArtwork, game) == std::end(gamesWithArtwork) || path.empty()) {
         return nullptr;
     }
     const auto result = GameAssets::load(gameRoot(path), game);
@@ -80,14 +77,14 @@ bool InstallationSession::accepts(GameProfile document, bool text) const {
            text == (selected_ == GameProfile::mobileEggbert);
 }
 
-GameProfile InstallationSession::profileOfWorld(const QString &path) const {
+GameProfile InstallationSession::profileOfWorld(const std::string &path) const {
     const auto parent = QFileInfo(path).canonicalPath();
     auto match = GameProfile::unknown;
     for (const auto &[game, assets] : directories_) {
         const auto folder = game == GameProfile::mobileEggbert
             ? InstallationPanel::findPortWorldsDirectory(assets->directory())
             : InstallationPanel::findDataDirectory(assets->directory());
-        if (!folder.isEmpty() && QFileInfo(folder).canonicalFilePath() == parent) {
+        if (!folder.empty() && files::canonical(folder) == parent) {
             if (game == selected_) {
                 return game;
             }
@@ -103,14 +100,14 @@ void InstallationSession::followWorld(GameProfile game) {
     }
 }
 
-bool InstallationSession::containsWorld(const QString &path) const {
+bool InstallationSession::containsWorld(const std::string &path) const {
     const QFileInfo file(path);
     const auto parent = file.dir().dirName();
-    const auto name = file.fileName().toStdString();
-    if (parent.compare("DATA", Qt::CaseInsensitive) == 0 && worldSlotOf(classifyDataFileName(name))) {
+    const auto name = file.fileName();
+    if (text::equalsIgnoringCase(parent, "DATA") && worldSlotOf(classifyDataFileName(name))) {
         return true;
     }
-    if (parent.compare("worlds", Qt::CaseInsensitive) == 0 && portWorldNumber(name)) {
+    if (text::equalsIgnoringCase(parent, "worlds") && portWorldNumber(name)) {
         return true;
     }
     return profileOfWorld(path) != GameProfile::unknown;
