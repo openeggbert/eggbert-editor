@@ -320,8 +320,9 @@ jobs:
           done
           ! find "$app" -type f -perm +111 | xargs otool -L | grep -E "/opt/|/usr/local|/Users/.*\(compat"
 
+      # The Intel machine is a virtual one whose graphics SDL refuses.
       - name: Try the window
-        if: always() && steps.build.outcome == 'success'
+        if: always() && steps.build.outcome == 'success' && matrix.machine == 'macos-26'
         run: openeggbert/eggbert-editor/tools/try_window.sh try shots
 
       - name: Keep the pictures

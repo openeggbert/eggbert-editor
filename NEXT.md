@@ -2,6 +2,17 @@
 
 ## Current verified state
 
+### Version 0.3.1: Windows and macOS again (2026-12-22)
+
+The editor on cna-ui is built for Windows and macOS too, in the hosted CI only: `EGGBERT_BUILD_CNAUI` compiles cna-ui and CNA along, because CNA is a shared library on Linux only. Do not use that option on the machine where cna-ui is developed.
+
+- Windows: GCC of MSYS2 (UCRT64), everything of the compiler linked in, SDL as two DLLs. macOS: AppleClang, macOS 14 or newer, a bundle with an ad hoc signature; the package is made on a machine with an Apple processor. An Intel machine runs the same build and tests, because those with Apple processors are often not to be had; then rerun the failed job.
+- Evidence: the CI run of the tagged commit. Each system builds, runs all tests and makes the packages. On Windows and on macOS with an Apple processor the packaged program is also started in a window, and pictures of the screen are kept with the run (`tools/try_window.*`); on Windows the window was resized and a menu and a dialog were used.
+- Changed for it: commands use the Command key on macOS; the theme "system" follows the setting of Windows and macOS; the first window fits a small screen; JSON numbers are read without `from_chars` where the library has none for fractions.
+- Found by it, fixed in cna-ui `96bc0dd`: events of further windows were read behind the end of the list. That ended the program on Windows at the first dialog and could lose such events on Linux.
+
+Not checked: working with the editor on a real Windows or macOS machine, in particular music, playtests and the discovery of installations. The Intel machine of the CI cannot show the window: its virtual graphics are refused by SDL, which wants the Metal family Mac 2.
+
 ### Version 0.3.0: the editor on cna-ui instead of Qt (2026-12-22)
 
 The owner's instruction and decisions are in `plan.md`, **Migration from Qt to cna-ui**. Nothing in the program, its tests or its packages uses Qt any more. The sections below this one were written for the Qt version; where they name Qt classes, the same behaviour now comes from `src/base` (texts, files, atomic writes, settings, JSON, XML, time, programs) and `src/ui` (controls, actions, docks, dialogs, drawing). The last version with Qt is the tag `v0.2.0`; `2e94062` has one more change to it.
@@ -17,7 +28,7 @@ The packages of 0.3.0 are the ones that the CI run of the tagged commit made on 
 
 Known limits:
 
-- Windows and macOS were not built or tried; the CI covers Linux only.
+- Windows and macOS were not built or tried for 0.3.0; see 0.3.1.
 - The editor needs cna-ui from `2cf98c9` on: older builds lose the keyboard on X11 without a window manager when a list or a dialog closes. Checked on Xvfb with that build; not tried with a window manager.
 - The two screenshots in `docs/screenshots` still show the Qt version; the example worlds in them are not in the repository.
 - Licence, decided by the owner on 2026-12-22: the editor stays GPL-3.0-only and has an additional permission (section 7, `COPYING.EXCEPTION`) to be conveyed with CNA, which is under the Ms-PL. The packages contain it and the licence texts of all libraries. No lawyer has looked at it. Whoever passes on a package also has to offer the source of the editor and of the CNA used.
