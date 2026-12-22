@@ -13,11 +13,11 @@ Evidence, all on Linux x86-64:
 - On a virtual X11 screen: every command that opens a window was run and looked at; menus, choices, dialogs, the light and dark theme and Czech were used with mouse and keyboard; panels were undocked, dragged as windows, also straight from their side beyond the main window, closed and found again at their place after a restart.
 - `cpack -G "TGZ;DEB"`: 12 MB each, with CNA and SDL inside. The program was run from an unpacked package.
 
-Version 0.3.0 was built with cna-ui `ec9fd23`, cna `ef352b6a0`, sharp-runtime `6f59d393`, easy-gl `6fde799`, meta-gl `9027351`. cna-ui was being worked on at that time: its headers of trees and tree tables had changes that were not committed yet, and the commit was not pushed. So make the packages to be passed on again with a cna-ui whose source is published, and name its commit, since the source of these projects belongs to the packages.
+The packages of 0.3.0 are the ones that the CI run of the tagged commit made on Ubuntu 24.04. `.github/workflows/ci.yml` names the published commits of cna-ui, CNA, sharp-runtime, easy-gl and meta-gl they contain; their source belongs to the packages. To use newer ones, change these lines.
 
 Known limits:
 
-- Windows and macOS were not built or tried, and `.github/workflows/ci.yml` has never run in its new form (it builds cna-ui itself and covers Linux only).
+- Windows and macOS were not built or tried; the CI covers Linux only.
 - The editor needs cna-ui from `2cf98c9` on: older builds lose the keyboard on X11 without a window manager when a list or a dialog closes. Checked on Xvfb with that build; not tried with a window manager.
 - The two screenshots in `docs/screenshots` still show the Qt version; the example worlds in them are not in the repository.
 - Licence, decided by the owner on 2026-12-22: the editor stays GPL-3.0-only and has an additional permission (section 7, `COPYING.EXCEPTION`) to be conveyed with CNA, which is under the Ms-PL. The packages contain it and the licence texts of all libraries. No lawyer has looked at it. Whoever passes on a package also has to offer the source of the editor and of the CNA used.
