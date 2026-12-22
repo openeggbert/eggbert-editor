@@ -216,8 +216,9 @@ ListBox::~ListBox() {
 }
 
 void ListBox::changed() {
+    // Worked out once, when it is needed, however many items are added.
     arranged_ = false;
-    arrange();
+    requestLayout();
     update();
 }
 

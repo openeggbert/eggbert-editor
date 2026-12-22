@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "sprite_icons.hpp"
 
-#include <QPainter>
-
 #include <algorithm>
 
+#include "app/drawing.hpp"
 #include "app/game_assets.hpp"
+#include "app/picture.hpp"
 #include "app/world_renderer.hpp"
 
 namespace eggbert {
@@ -24,38 +24,28 @@ std::optional<GameAssets::Sprite> tileSprite(SectionKind layer, int value,
     return artwork->sprite(1, value);
 }
 
-QPixmap blank(int size) {
-    QPixmap pixmap(size, size);
-    pixmap.fill(Qt::transparent);
-    return pixmap;
-}
-
 // The sprite scaled so that its logical cell (at least 64 pixels, larger for
 // big pictures) fits the thumbnail, on the canvas background colour.
-QPixmap drawSprite(const GameAssets::Sprite &sprite, int size) {
-    auto pixmap = blank(size);
-    QPainter painter(&pixmap);
-    painter.fillRect(pixmap.rect(), schematicBackgroundColor());
-    const int extent = std::max({64, sprite.offset.x() + sprite.source.width(),
-                                 sprite.offset.y() + sprite.source.height()});
-    const double scale = static_cast<double>(size) / extent;
-    painter.setRenderHint(QPainter::SmoothPixmapTransform, scale < 1.0);
-    const QRectF target(sprite.offset.x() * scale, sprite.offset.y() * scale,
-                        sprite.source.width() * scale, sprite.source.height() * scale);
-    painter.drawImage(target, *sprite.sheet, sprite.source);
-    return pixmap;
+Picture drawSprite(const GameAssets::Sprite &sprite, int size) {
+    return Picture::drawn(size, size, [&](auto &graphics, const Area &all) {
+        const Drawing drawing(graphics);
+        drawing.fill(all, schematicBackgroundColor());
+        const int extent = std::max({64, sprite.offset.x + sprite.source.width,
+                                     sprite.offset.y + sprite.source.height});
+        const double scale = static_cast<double>(size) / extent;
+        const Area target(sprite.offset.x * scale, sprite.offset.y * scale,
+                          sprite.source.width * scale, sprite.source.height * scale);
+        drawing.picture(*sprite.sheet, sprite.source, target, scale < 1.0);
+    });
 }
 
-QPixmap drawSwatch(const QColor &color, const QString &text, int size) {
-    auto pixmap = blank(size);
-    QPainter painter(&pixmap);
-    painter.fillRect(pixmap.rect(), color);
-    auto font = painter.font();
-    font.setPixelSize(std::max(8, size / 3));
-    painter.setFont(font);
-    painter.setPen(color.lightness() > 140 ? Qt::black : Qt::white);
-    painter.drawText(pixmap.rect(), Qt::AlignCenter, text);
-    return pixmap;
+Picture drawSwatch(const Colour &color, const std::string &text, int size) {
+    return Picture::drawn(size, size, [&](auto &graphics, const Area &all) {
+        const Drawing drawing(graphics);
+        drawing.fill(all, color);
+        drawing.label(all, text, std::max(8, size / 3),
+                      color.lightness() > 140 ? Colour{0, 0, 0} : Colour{255, 255, 255});
+    });
 }
 
 } // namespace
@@ -69,10 +59,11 @@ bool tileHasVisibleArtwork(SectionKind layer, int value, const GameAssets *artwo
     if (!sprite) {
         return false;
     }
-    const auto area = sprite->source.intersected(sprite->sheet->rect());
-    for (int y = area.top(); y <= area.bottom(); ++y) {
-        for (int x = area.left(); x <= area.right(); ++x) {
-            if (qAlpha(sprite->sheet->pixel(x, y)) != 0) {
+    const auto all = sprite->sheet->bounds();
+    const auto &source = sprite->source;
+    for (int y = std::max(0, source.y); y < std::min(all.height, source.bottom()); ++y) {
+        for (int x = std::max(0, source.x); x < std::min(all.width, source.right()); ++x) {
+            if (sprite->sheet->pixel(x, y).alpha != 0) {
                 return true;
             }
         }
@@ -80,36 +71,35 @@ bool tileHasVisibleArtwork(SectionKind layer, int value, const GameAssets *artwo
     return false;
 }
 
-QPixmap tileThumbnail(SectionKind layer, int value, const GameAssets *artwork, int size) {
+Picture tileThumbnail(SectionKind layer, int value, const GameAssets *artwork, int size) {
     if (value == layout::emptyCell) {
-        auto pixmap = blank(size);
-        QPainter painter(&pixmap);
-        painter.fillRect(pixmap.rect(), schematicBackgroundColor());
-        painter.setPen(QPen(QColor(150, 150, 160), 1, Qt::DashLine));
-        painter.drawRect(pixmap.rect().adjusted(1, 1, -2, -2));
-        return pixmap;
+        return Picture::drawn(size, size, [&](auto &graphics, const Area &all) {
+            const Drawing drawing(graphics);
+            drawing.fill(all, schematicBackgroundColor());
+            drawing.frame({1, 1, size - 2, size - 2}, 1, Colour{150, 150, 160}, true);
+        });
     }
     if (const auto sprite = tileSprite(layer, value, artwork)) {
         return drawSprite(*sprite, size);
     }
     return drawSwatch(schematicTileColor(layer, static_cast<std::int16_t>(value)),
-                      QString::number(value), size);
+                      std::to_string(value), size);
 }
 
-QPixmap spriteThumbnail(int channel, int icon, const GameAssets *artwork, int size) {
+Picture spriteThumbnail(int channel, int icon, const GameAssets *artwork, int size) {
     if (artwork) {
         if (const auto sprite = artwork->sprite(channel, icon)) {
             return drawSprite(*sprite, size);
         }
     }
-    return drawSwatch(schematicBackgroundColor(), QString::number(icon), size);
+    return drawSwatch(schematicBackgroundColor(), std::to_string(icon), size);
 }
 
 bool objectHasArtwork(int channel, int icon, const GameAssets *artwork) {
     return artwork != nullptr && artwork->sprite(channel, icon).has_value();
 }
 
-QPixmap objectThumbnail(int type, int channel, int icon, const GameAssets *artwork, int size) {
+Picture objectThumbnail(int type, int channel, int icon, const GameAssets *artwork, int size) {
     if (artwork != nullptr) {
         const auto frame = stillObjectIcon(artwork->profile(), type, channel, icon);
         if (const auto sprite = artwork->sprite(channel, frame)) {
@@ -117,7 +107,7 @@ QPixmap objectThumbnail(int type, int channel, int icon, const GameAssets *artwo
         }
     }
     return drawSwatch(schematicObjectColor(static_cast<std::int16_t>(type)),
-                      QStringLiteral("T%1").arg(type), size);
+                      "T" + std::to_string(type), size);
 }
 
 } // namespace eggbert

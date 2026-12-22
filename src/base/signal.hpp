@@ -2,6 +2,7 @@
 #pragma once
 
 #include <algorithm>
+#include <concepts>
 #include <functional>
 #include <memory>
 #include <utility>
@@ -41,9 +42,14 @@ class Signal {
 public:
     using Listener = std::function<void(Args...)>;
 
-    void connect(Listener listener) { add(std::move(listener)); }
-    [[nodiscard]] Listening listen(Listener listener) {
-        const auto id = add(std::move(listener));
+    // A listener may leave out what the signal says.
+    template <typename Function>
+    void connect(Function listener) {
+        add(fitted(std::move(listener)));
+    }
+    template <typename Function>
+    [[nodiscard]] Listening listen(Function listener) {
+        const auto id = add(fitted(std::move(listener)));
         return Listening([weak = std::weak_ptr(listeners_), id] {
             if (const auto listeners = weak.lock()) {
                 std::erase_if(*listeners, [id](const Entry &entry) { return entry.id == id; });
@@ -68,6 +74,14 @@ private:
         std::size_t id;
         Listener call;
     };
+    template <typename Function>
+    static Listener fitted(Function listener) {
+        if constexpr (std::invocable<Function &, Args...>) {
+            return listener;
+        } else {
+            return [call = std::move(listener)](Args...) mutable { call(); };
+        }
+    }
     std::size_t add(Listener listener) {
         listeners_->push_back({++last_, std::move(listener)});
         return last_;

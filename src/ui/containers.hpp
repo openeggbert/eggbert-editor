@@ -78,6 +78,23 @@ public:
     Row() { setAlignment(cnaui::geometry::Pos::CENTER_LEFT); }
 };
 
+// Parts in rows and columns.
+class Grid : public Widget<cnaui::scene::layout::GridPane> {
+public:
+    Grid() {
+        setHgap(8);
+        setVgap(6);
+    }
+    template <typename T>
+    T *add(std::shared_ptr<T> part, int row, int column, int columns = 1) {
+        if constexpr (std::derived_from<T, Region>) {
+            part->setMaxWidth(unlimited);
+        }
+        GridPane::add(part, column, row, columns, 1);
+        return part.get();
+    }
+};
+
 // Two columns: names and the fields they are for.
 class Form : public Widget<cnaui::scene::layout::GridPane> {
 public:

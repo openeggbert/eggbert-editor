@@ -1,16 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 
-#include <QDialog>
-#include <QStringList>
 
 #include <optional>
 
+#include "ui/controls.hpp"
+#include "ui/dialog.hpp"
+#include "ui/tree_box.hpp"
 #include "world/campaign_plan.hpp"
-
-class QLabel;
-class QPushButton;
-class QTreeWidget;
 
 namespace eggbert {
 
@@ -37,15 +34,13 @@ struct CampaignRequest {
 // can hold with its eight mission places, and the final world; which exist,
 // which are free, and what each still needs. It only collects a request;
 // the main window carries it out.
-class CampaignDialog final : public QDialog {
-    Q_OBJECT
-
+class CampaignDialog final : public ui::Dialog {
 public:
-    CampaignDialog(const CampaignPlan &plan, const QStringList &findings,
-                   QWidget *parent = nullptr);
+    CampaignDialog(const CampaignPlan &plan, const StringList &findings,
+                   ui::Window *owner = nullptr);
 
     [[nodiscard]] std::optional<CampaignRequest> request() const { return request_; }
-    [[nodiscard]] QTreeWidget *tree() const { return tree_; }
+    [[nodiscard]] ui::TreeBox *tree() const { return tree_; }
     // Selects the row of a world number; false when the tree has none.
     bool selectWorld(int number);
 
@@ -55,12 +50,12 @@ private:
 
     CampaignPlan plan_;
     std::optional<CampaignRequest> request_;
-    QTreeWidget *tree_ = nullptr;
-    QLabel *hint_ = nullptr;
-    QPushButton *open_ = nullptr;
-    QPushButton *create_ = nullptr;
-    QPushButton *createKey_ = nullptr;
-    QPushButton *sign_ = nullptr;
+    ui::TreeBox *tree_ = nullptr;
+    ui::Label *hint_ = nullptr;
+    ui::Button *open_ = nullptr;
+    ui::Button *create_ = nullptr;
+    ui::Button *createKey_ = nullptr;
+    ui::Button *sign_ = nullptr;
 };
 
 } // namespace eggbert

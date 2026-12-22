@@ -1,52 +1,50 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "objects_panel.hpp"
 
-#include <QCheckBox>
-#include <QFormLayout>
-#include <QHBoxLayout>
-#include <QHeaderView>
-#include <QLabel>
-#include <QScrollArea>
-#include <QSpinBox>
-#include <QTreeWidget>
-#include <QVBoxLayout>
-
 #include <limits>
 
 #include "app/game_assets.hpp"
 #include "app/sprite_icons.hpp"
+#include "base/translation.hpp"
+#include "ui/containers.hpp"
+#include "ui/controls.hpp"
+#include "ui/tree_box.hpp"
 #include "world/profile.hpp"
 
 namespace eggbert {
 
 namespace {
 
-constexpr int slotRole = Qt::UserRole;
-
-QString pointText(Point value) {
-    return QStringLiteral("%1, %2").arg(value.x).arg(value.y);
+Phrase tr(std::string_view text, int count = -1) {
+    return translate("eggbert::ObjectsPanel", text, count);
 }
 
-QString fieldLabel(ObjectField field) {
+constexpr int slotRole = 0;
+
+std::string pointText(Point value) {
+    return Phrase("%1, %2").arg(value.x).arg(value.y);
+}
+
+std::string fieldLabel(ObjectField field) {
     switch (field) {
     case ObjectField::stepAdvance:
-        return ObjectsPanel::tr("Advance duration (ticks)");
+        return tr("Advance duration (ticks)");
     case ObjectField::stepRecede:
-        return ObjectsPanel::tr("Return duration (ticks)");
+        return tr("Return duration (ticks)");
     case ObjectField::timeStopStart:
-        return ObjectsPanel::tr("Wait at start (ticks)");
+        return tr("Wait at start (ticks)");
     case ObjectField::timeStopEnd:
-        return ObjectsPanel::tr("Wait at end (ticks)");
+        return tr("Wait at end (ticks)");
     case ObjectField::posStart:
-        return ObjectsPanel::tr("Start x, y (pixels)");
+        return tr("Start x, y (pixels)");
     case ObjectField::posEnd:
-        return ObjectsPanel::tr("End x, y (pixels)");
+        return tr("End x, y (pixels)");
     case ObjectField::posCurrent:
-        return ObjectsPanel::tr("Current x, y (pixels)");
+        return tr("Current x, y (pixels)");
     case ObjectField::channel:
-        return ObjectsPanel::tr("Stored channel");
+        return tr("Stored channel");
     case ObjectField::icon:
-        return ObjectsPanel::tr("Stored icon");
+        return tr("Stored icon");
     default:
         break;
     }
@@ -55,50 +53,48 @@ QString fieldLabel(ObjectField field) {
 
 } // namespace
 
-ObjectsPanel::ObjectsPanel(QWidget *parent) : QWidget(parent) {
-    auto *layout = new QVBoxLayout(this);
-    layout->setContentsMargins(4, 4, 4, 4);
+ObjectsPanel::ObjectsPanel() {
+    setContentsMargins(4, 4, 4, 4);
 
-    capacity_ = new QLabel(this);
-    capacity_->setObjectName(QStringLiteral("capacityLabel"));
+    capacity_ = make<ui::Label>();
+    capacity_->setObjectName("capacityLabel");
     capacity_->setWordWrap(true);
-    layout->addWidget(capacity_);
 
-    showFree_ = new QCheckBox(tr("Show free slots"), this);
-    showFree_->setObjectName(QStringLiteral("showFreeCheck"));
-    layout->addWidget(showFree_);
-    connect(showFree_, &QCheckBox::toggled, this, [this] { refresh(); });
+    showFree_ = make<ui::CheckBox>(tr("Show free slots"));
+    showFree_->setObjectName("showFreeCheck");
+    showFree_->toggled.connect([this] { refresh(); });
 
-    tree_ = new QTreeWidget(this);
-    tree_->setObjectName(QStringLiteral("objectsTree"));
+    tree_ = makeStretched<ui::TreeBox>();
+    tree_->setObjectName("objectsTree");
     tree_->setAccessibleName(tr("Object records"));
-    tree_->setRootIsDecorated(false);
-    tree_->setAlternatingRowColors(true);
+    tree_->setFlat(true);
     tree_->setHeaderLabels(
         {tr("Slot"), tr("Type"), tr("Start"), tr("End"), tr("Current"), tr("Ch"), tr("Icon")});
-    tree_->header()->setSectionResizeMode(QHeaderView::ResizeToContents);
-    layout->addWidget(tree_, 1);
-    connect(tree_, &QTreeWidget::currentItemChanged, this, [this](QTreeWidgetItem *item) {
+    tree_->setColumnModes(ui::TreeBox::Width::contents);
+    tree_->currentItemChanged.connect([this](ui::TreeItem *item) {
         if (refreshing_ || !tab_ || item == nullptr) {
             return;
         }
-        tab_->setSelectedSlot(static_cast<std::size_t>(item->data(0, slotRole).toULongLong()));
+        tab_->setSelectedSlot(static_cast<std::size_t>(item->data(slotRole).toNumber()));
     });
-    connect(tree_, &QTreeWidget::itemActivated, this, [this](QTreeWidgetItem *item) {
+    tree_->itemActivated.connect([this](ui::TreeItem *item) {
         if (item != nullptr) {
-            emit slotActivated(item->data(0, slotRole).toULongLong());
+            slotActivated(item->data(slotRole).toNumber());
         }
     });
 
-    stored_ = new QLabel(this);
-    stored_->setObjectName(QStringLiteral("storedFieldsLabel"));
+    stored_ = make<ui::Label>();
+    stored_->setObjectName("storedFieldsLabel");
     stored_->setWordWrap(true);
-    stored_->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    layout->addWidget(stored_);
+    stored_->setCopyable(true);
 
-    form_ = new QWidget(this);
-    auto *form = new QFormLayout(form_);
-    form->setContentsMargins(0, 0, 0, 0);
+    // The editors scroll so the dock can be short and leave room for the
+    // other panels.
+    auto *scroll = makeStretched<ui::ScrollBox>();
+    scroll->setObjectName("objectEditorsScroll");
+    scroll->setFrame(false);
+    scroll->setMinimumHeight(90);
+    form_ = scroll->setWidget(std::make_shared<ui::Form>());
     constexpr int intMin = std::numeric_limits<int>::min();
     constexpr int intMax = std::numeric_limits<int>::max();
     for (const auto &descriptor : objectFields) {
@@ -106,46 +102,31 @@ ObjectsPanel::ObjectsPanel(QWidget *parent) : QWidget(parent) {
             continue;
         }
         const auto index = static_cast<std::size_t>(descriptor.field);
-        const auto name = QString::fromUtf8(descriptor.name.data(),
-                                            static_cast<qsizetype>(descriptor.name.size()));
-        const auto connectSpin = [this](QSpinBox *spin) {
-            connect(spin, &QSpinBox::editingFinished, this, [this] { commitEditors(); });
+        const auto name = std::string(descriptor.name);
+        const auto connectSpin = [this](ui::SpinBox *spin) {
+            spin->editingFinished.connect([this] { commitEditors(); });
         };
         if (descriptor.type == WireType::point) {
-            auto *row = new QWidget(form_);
-            auto *rowLayout = new QHBoxLayout(row);
-            rowLayout->setContentsMargins(0, 0, 0, 0);
-            pointX_[index] = new QSpinBox(row);
-            pointY_[index] = new QSpinBox(row);
-            pointX_[index]->setObjectName(QStringLiteral("object_%1_x").arg(name));
+            auto *row = form_->makeRow<ui::Row>(fieldLabel(descriptor.field));
+            pointX_[index] = row->make<ui::SpinBox>();
+            pointY_[index] = row->make<ui::SpinBox>();
+            pointX_[index]->setObjectName(Phrase("object_%1_x").arg(name));
             pointX_[index]->setAccessibleName(tr("%1, x").arg(fieldLabel(descriptor.field)));
-            pointY_[index]->setObjectName(QStringLiteral("object_%1_y").arg(name));
+            pointY_[index]->setObjectName(Phrase("object_%1_y").arg(name));
             pointY_[index]->setAccessibleName(tr("%1, y").arg(fieldLabel(descriptor.field)));
             for (auto *spin : {pointX_[index], pointY_[index]}) {
                 spin->setRange(intMin, intMax);
                 spin->setSingleStep(layout::cellPixels);
-                rowLayout->addWidget(spin);
                 connectSpin(spin);
             }
-            form->addRow(fieldLabel(descriptor.field), row);
         } else {
-            scalar_[index] = new QSpinBox(form_);
-            scalar_[index]->setObjectName(QStringLiteral("object_%1").arg(name));
+            scalar_[index] = form_->makeRow<ui::SpinBox>(fieldLabel(descriptor.field));
+            scalar_[index]->setObjectName(Phrase("object_%1").arg(name));
             scalar_[index]->setAccessibleName(fieldLabel(descriptor.field));
             scalar_[index]->setRange(-32768, 32767);
             connectSpin(scalar_[index]);
-            form->addRow(fieldLabel(descriptor.field), scalar_[index]);
         }
     }
-    // The editors scroll so the dock can be short and leave room for the
-    // other panels.
-    auto *scroll = new QScrollArea(this);
-    scroll->setObjectName(QStringLiteral("objectEditorsScroll"));
-    scroll->setWidget(form_);
-    scroll->setWidgetResizable(true);
-    scroll->setFrameShape(QFrame::NoFrame);
-    scroll->setMinimumHeight(90);
-    layout->addWidget(scroll, 1);
     setMinimumWidth(340);
     refresh();
 }
@@ -163,22 +144,22 @@ void ObjectsPanel::setTab(DocumentTab *tab) {
         return;
     }
     if (tab_) {
-        disconnect(tab_, nullptr, this, nullptr);
+        following_.clear();
     }
     tab_ = tab;
     if (tab_) {
-        connect(tab_, &DocumentTab::documentChanged, this, [this] { refresh(); });
-        connect(tab_, &DocumentTab::profileChanged, this, [this] { refresh(); });
-        connect(tab_, &DocumentTab::objectSelectionChanged, this, [this] { refresh(); });
+        following_.push_back(tab_->documentChanged.listen([this] { refresh(); }));
+        following_.push_back(tab_->profileChanged.listen([this] { refresh(); }));
+        following_.push_back(tab_->objectSelectionChanged.listen([this] { refresh(); }));
     }
     refresh();
 }
 
-QString ObjectsPanel::capacityText() const {
+std::string ObjectsPanel::capacityText() const {
     return capacity_->text();
 }
 
-QSpinBox *ObjectsPanel::fieldEditor(ObjectField field, int component) const {
+ui::SpinBox *ObjectsPanel::fieldEditor(ObjectField field, int component) const {
     const auto index = static_cast<std::size_t>(field);
     if (objectField(field).type == WireType::point) {
         return component == 0 ? pointX_[index] : pointY_[index];
@@ -198,7 +179,7 @@ void ObjectsPanel::refresh() {
     }
     const auto view = tab_->document().view();
     const auto capacity = poolCapacity(view);
-    QString text = capacity.stored == 0
+    std::string text = capacity.stored == 0
                        ? tr("No complete object pool in this document.")
                        : tr("Stored slots %1 - in use %2 - free %3")
                              .arg(capacity.stored)
@@ -206,13 +187,13 @@ void ObjectsPanel::refresh() {
                              .arg(capacity.free);
     if (capacity.stored != 0) {
         if (capacity.free == 0) {
-            text += QLatin1Char('\n') +
+            text += '\n' +
                     tr("The pool is full: this is the format's hard limit. Nothing can be added "
                        "and effects the game creates while playing will find no slot.");
         } else if (const auto *info = profileInfo(tab_->profile());
                    info != nullptr &&
                    capacity.free < static_cast<std::size_t>(info->lowHeadroomFreeSlots)) {
-            text += QLatin1Char('\n') +
+            text += '\n' +
                     tr("Low headroom (estimate, not a proven limit): fewer than %1 free slots "
                        "may leave no room for effects created while playing.")
                         .arg(info->lowHeadroomFreeSlots);
@@ -220,26 +201,26 @@ void ObjectsPanel::refresh() {
     }
     capacity_->setText(text);
 
-    QTreeWidgetItem *selectedItem = nullptr;
+    ui::TreeItem *selectedItem = nullptr;
     if (const auto objects = view.objects()) {
         for (std::size_t slot = 0; slot < objects->slotCount(); ++slot) {
             const auto record = *objects->record(slot);
             if (record.isFree() && !showFree_->isChecked()) {
                 continue;
             }
-            auto *item = new QTreeWidgetItem(tree_);
-            item->setData(0, slotRole, static_cast<qulonglong>(slot));
-            item->setText(0, QString::number(slot));
+            auto *item = tree_->addItem();
+            item->setData(slotRole, static_cast<std::uint64_t>(slot));
+            item->setText(0, std::to_string(slot));
             item->setText(1, record.isFree() ? tr("free (0)") : tab_->objectTypeText(record.type));
             if (!record.isFree()) {
-                item->setIcon(1, QIcon(objectThumbnail(record.type, record.channel, record.icon,
-                                                       artwork_.get(), 20)));
+                item->setPicture(1, objectThumbnail(record.type, record.channel, record.icon,
+                                                       artwork_.get(), 20));
             }
             item->setText(2, pointText(record.posStart));
             item->setText(3, pointText(record.posEnd));
             item->setText(4, pointText(record.posCurrent));
-            item->setText(5, QString::number(record.channel));
-            item->setText(6, QString::number(record.icon));
+            item->setText(5, std::to_string(record.channel));
+            item->setText(6, std::to_string(record.icon));
             if (tab_->selectedSlot() == slot) {
                 selectedItem = item;
             }
@@ -257,7 +238,7 @@ void ObjectsPanel::refreshEditors() {
     const auto objects = tab_ ? tab_->document().view().objects() : std::nullopt;
     const auto record = slot && objects ? objects->record(*slot) : std::nullopt;
     if (!record) {
-        stored_->setText(tab_ ? tr("Select an object to see its stored fields.") : QString());
+        stored_->setText(tab_ ? tr("Select an object to see its stored fields.") : std::string());
         form_->setEnabled(false);
         return;
     }

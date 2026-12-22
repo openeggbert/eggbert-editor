@@ -26,6 +26,8 @@ namespace files {
 [[nodiscard]] bool isLink(std::string_view path);
 // -1 when there is no such file.
 [[nodiscard]] std::int64_t size(std::string_view path);
+// When the file was written last, as a number that changes with it.
+[[nodiscard]] std::int64_t modified(std::string_view path);
 // Without looking at the disk: absolute, and without "." and "..".
 [[nodiscard]] std::string absolute(std::string_view path);
 // With links resolved; empty when nothing is there.

@@ -1,109 +1,117 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "demo_viewer.hpp"
 
-#include <QDir>
-#include <QFile>
-#include <QFileInfo>
-#include <QHeaderView>
-#include <QKeyEvent>
-#include <QLabel>
-#include <QMouseEvent>
-#include <QPainter>
-#include <QPushButton>
-#include <QTableWidget>
-#include <QVBoxLayout>
-
 #include <algorithm>
+#include <cmath>
+
+#include "CNAUI/scene/canvas/GraphicsContext.hpp"
 
 #include "app/core_texts.hpp"
+#include "app/drawing.hpp"
+#include "base/files.hpp"
+#include "base/text.hpp"
+#include "base/translation.hpp"
+#include "ui/containers.hpp"
+#include "ui/controls.hpp"
+#include "ui/dialog.hpp"
+#include "ui/theme.hpp"
+#include "ui/tree_box.hpp"
 #include "world/installation.hpp"
 
 namespace eggbert {
 
 namespace {
 
+Phrase tr(std::string_view text, int count = -1) {
+    return translate("eggbert::DemoViewer", text, count);
+}
+
 constexpr int rowHeight = 22;
 constexpr int rowGap = 4;
 constexpr int topMargin = 6;
 constexpr int rightMargin = 8;
 // Demo files are small; this bounds what is read before it is checked.
-constexpr qint64 maximumFileBytes = 1024 * 1024;
+constexpr std::int64_t maximumFileBytes = 1024 * 1024;
 
 } // namespace
 
-QString demoKeyLabel(std::size_t key) {
+std::string demoKeyLabel(std::size_t key) {
     switch (key) {
     case 0:
-        return DemoViewer::tr("Left");
+        return tr("Left");
     case 1:
-        return DemoViewer::tr("Right");
+        return tr("Right");
     case 2:
-        return DemoViewer::tr("Up");
+        return tr("Up");
     case 3:
-        return DemoViewer::tr("Down");
+        return tr("Down");
     case 4:
-        return DemoViewer::tr("Jump");
+        return tr("Jump");
     case 5:
-        return DemoViewer::tr("Fire");
+        return tr("Fire");
     default:
         return {};
     }
 }
 
-QString demoInputLabel(std::int16_t input) {
-    QStringList names;
+std::string demoInputLabel(std::int16_t input) {
+    StringList names;
     for (std::size_t key = 0; key < demoKeyCount; ++key) {
         if ((input & (1 << key)) != 0) {
             names << demoKeyLabel(key);
         }
     }
-    return names.isEmpty() ? DemoViewer::tr("no key") : names.join(QStringLiteral(" + "));
+    return names.empty() ? tr("no key") : names.join(" + ");
 }
 
-QString demoDuration(int steps) {
+std::string demoDuration(int steps) {
     const auto tenths = (static_cast<long long>(steps) * demoStepMilliseconds + 50) / 100;
-    return DemoViewer::tr("about %1 s").arg(QString::number(static_cast<double>(tenths) / 10.0,
-                                                           'f', 1));
+    return tr("about %1 s").arg(text::fixed(static_cast<double>(tenths) / 10.0, 1));
 }
 
-DemoTimeline::DemoTimeline(const DemoRecording &recording, QWidget *parent)
-    : QWidget(parent), recording_(recording) {
-    setMouseTracking(true);
-    setFocusPolicy(Qt::StrongFocus);
-    setAccessibleName(tr("Timeline of the keys held"));
-    setAccessibleDescription(
+DemoTimeline::DemoTimeline(const DemoRecording &recording) : recording_(recording) {
+    setFocusTraversable(true);
+    setAccessibleName(
+        tr("Timeline of the keys held") + ". " +
         tr("One row per key; the arrow keys move the step whose keys are named below."));
-    setMinimumHeight(sizeHint().height());
+    addEventHandler(MouseEvent::MOUSE_PRESSED, [this](MouseEvent &event) {
+        requestFocus();
+        pointed(event);
+    });
+    addEventHandler(MouseEvent::MOUSE_MOVED, [this](MouseEvent &event) { pointed(event); });
+    addEventHandler(MouseEvent::MOUSE_DRAGGED, [this](MouseEvent &event) { pointed(event); });
+    addEventHandler(KeyEvent::KEY_PRESSED, [this](KeyEvent &event) { keyPressed(event); });
+    focusedProperty().subscribe([this](const bool &, const bool &) { update(); });
 }
 
-QSize DemoTimeline::sizeHint() const {
-    return {640, topMargin * 2 + static_cast<int>(demoKeyCount) * (rowHeight + rowGap)};
+double DemoTimeline::computePrefHeight(double) const {
+    return topMargin * 2 + static_cast<int>(demoKeyCount) * (rowHeight + rowGap);
 }
 
 int DemoTimeline::axisLeft() const {
     int widest = 0;
     for (std::size_t key = 0; key < demoKeyCount; ++key) {
-        widest = std::max(widest, fontMetrics().horizontalAdvance(demoKeyLabel(key)));
+        widest = std::max(widest, static_cast<int>(std::ceil(ui::textWidth(demoKeyLabel(key)))));
     }
     return widest + 16;
 }
 
-int DemoTimeline::axisWidth() const { return std::max(1, width() - axisLeft() - rightMargin); }
+int DemoTimeline::axisWidth() const { return std::max(1, static_cast<int>(viewWidth()) - axisLeft() - rightMargin); }
 
 int DemoTimeline::xOfStep(int step) const {
     const auto last = std::max(1, recording_.lastTime());
     return axisLeft() + static_cast<int>(static_cast<long long>(step) * axisWidth() / last);
 }
 
-int DemoTimeline::stepAt(int x) const {
+int DemoTimeline::stepAt(double x) const {
     if (x < axisLeft() || x >= axisLeft() + axisWidth()) {
         return -1;
     }
     const auto last = std::max(1, recording_.lastTime());
-    return static_cast<int>(static_cast<long long>(x - axisLeft()) * last / axisWidth());
+    return static_cast<int>(std::floor((x - axisLeft()) * last / axisWidth()));
 }
 
-QRect DemoTimeline::rowRect(std::size_t key) const {
+Box DemoTimeline::rowRect(std::size_t key) const {
     return {axisLeft(), topMargin + static_cast<int>(key) * (rowHeight + rowGap), axisWidth(),
             rowHeight};
 }
@@ -115,80 +123,77 @@ void DemoTimeline::setCursorStep(int step) {
     }
     cursor_ = step;
     update();
-    emit cursorStepChanged(cursor_);
+    cursorStepChanged(cursor_);
 }
 
-void DemoTimeline::paintEvent(QPaintEvent *) {
-    QPainter painter(this);
-    const auto &colors = palette();
-    painter.fillRect(rect(), colors.window());
+void DemoTimeline::paint(GraphicsContext &graphics, double width, double height) {
+    const Drawing drawing(graphics);
+    const auto &colours = palette();
+    drawing.fill(Area(0, 0, width, height), colours.window);
+    graphics.setTextAlign(cnaui::scene::text::TextAlignment::RIGHT);
+    graphics.setTextBaseline(cnaui::geometry::VPos::CENTER);
     for (std::size_t key = 0; key < demoKeyCount; ++key) {
         const auto row = rowRect(key);
-        painter.setPen(colors.color(QPalette::WindowText));
-        painter.drawText(QRect(0, row.top(), axisLeft() - 8, row.height()),
-                         Qt::AlignRight | Qt::AlignVCenter, demoKeyLabel(key));
-        painter.fillRect(row, colors.base());
+        graphics.setFill(cnaui::scene::paint::Color(colours.text));
+        graphics.fillText(demoKeyLabel(key), axisLeft() - 8, row.y + row.height / 2.0);
+        drawing.fill(row, colours.base);
         for (const auto &interval : recording_.held(key)) {
             const auto left = xOfStep(interval.from);
             // Even the shortest press stays visible.
             const auto right = std::max(left + 1, xOfStep(interval.to));
-            painter.fillRect(QRect(left, row.top() + 3, right - left, row.height() - 6),
-                             colors.highlight());
+            drawing.fill(Box{left, row.y + 3, right - left, row.height - 6}, colours.highlight);
         }
-        painter.setPen(colors.color(QPalette::Mid));
-        painter.drawRect(row.adjusted(0, 0, -1, -1));
+        drawing.frame(row, 1, colours.border);
     }
-    painter.setPen(QPen(colors.color(QPalette::WindowText), hasFocus() ? 2 : 1));
-    const auto x = xOfStep(cursor_);
-    painter.drawLine(x, topMargin - 3, x, rowRect(demoKeyCount - 1).bottom() + 3);
+    const auto top = topMargin - 3;
+    drawing.fill(Box{xOfStep(cursor_), top, isFocused() ? 2 : 1,
+                     rowRect(demoKeyCount - 1).bottom() + 3 - top},
+                 colours.text);
 }
 
-void DemoTimeline::mouseMoveEvent(QMouseEvent *event) {
-    if (const auto step = stepAt(event->position().toPoint().x()); step >= 0) {
+void DemoTimeline::pointed(MouseEvent &event) {
+    if (const auto step = stepAt(event.getX()); step >= 0) {
         setCursorStep(step);
     }
 }
 
-void DemoTimeline::mousePressEvent(QMouseEvent *event) { mouseMoveEvent(event); }
-
-void DemoTimeline::keyPressEvent(QKeyEvent *event) {
+void DemoTimeline::keyPressed(KeyEvent &event) {
     const auto page = std::max(1, recording_.lastTime() / 20);
-    switch (event->key()) {
-    case Qt::Key_Left:
+    switch (event.getCode()) {
+    case KeyCode::LEFT:
         setCursorStep(cursor_ - 1);
         break;
-    case Qt::Key_Right:
+    case KeyCode::RIGHT:
         setCursorStep(cursor_ + 1);
         break;
-    case Qt::Key_PageUp:
+    case KeyCode::PAGE_UP:
         setCursorStep(cursor_ - page);
         break;
-    case Qt::Key_PageDown:
+    case KeyCode::PAGE_DOWN:
         setCursorStep(cursor_ + page);
         break;
-    case Qt::Key_Home:
+    case KeyCode::HOME:
         setCursorStep(0);
         break;
-    case Qt::Key_End:
+    case KeyCode::END:
         setCursorStep(recording_.lastTime());
         break;
     default:
-        QWidget::keyPressEvent(event);
+        return;
     }
+    event.consume();
 }
 
-DemoViewer *DemoViewer::open(const QString &path, QWidget *parent, QString *error) {
-    QFile file(path);
-    if (!file.open(QIODevice::ReadOnly) || file.size() > maximumFileBytes) {
+std::unique_ptr<DemoViewer> DemoViewer::open(const std::string &path, ui::Window *owner,
+                                             std::string *error) {
+    const auto bytes = files::read(path, maximumFileBytes);
+    if (!bytes) {
         if (error != nullptr) {
             *error = tr("%1 could not be read.").arg(path);
         }
         return nullptr;
     }
-    const auto bytes = file.readAll();
-    auto recording = DemoRecording::parse(
-        {reinterpret_cast<const std::byte *>(bytes.constData()),
-         static_cast<std::size_t>(bytes.size())});
+    auto recording = DemoRecording::parse(bytesOf(*bytes));
     if (!recording) {
         if (error != nullptr) {
             *error = tr("%1 is not a demo recording. %2")
@@ -196,39 +201,38 @@ DemoViewer *DemoViewer::open(const QString &path, QWidget *parent, QString *erro
         }
         return nullptr;
     }
-    return new DemoViewer(path, std::move(*recording), parent);
+    return std::unique_ptr<DemoViewer>(new DemoViewer(path, std::move(*recording), owner));
 }
 
-DemoViewer::DemoViewer(const QString &path, DemoRecording recording, QWidget *parent)
-    : QWidget(parent, Qt::Window), path_(path), recording_(std::move(recording)) {
-    setAttribute(Qt::WA_DeleteOnClose);
-    const QFileInfo info(path);
-    setWindowTitle(tr("Demo Recording - %1").arg(info.fileName()));
+DemoViewer::DemoViewer(const std::string &path, DemoRecording recording, ui::Window *owner)
+    : ui::Dialog(owner), path_(path), recording_(std::move(recording)) {
+    const auto fileName = files::name(path);
+    setWindowTitle(tr("Demo Recording - %1").arg(fileName));
 
-    auto *layout = new QVBoxLayout(this);
-    summary_ = new QLabel(tr("%1 recorded event(s) over %2 game step(s), %3 at the games' normal "
+    auto *column = layout();
+    summary_ = column->make<ui::Label>(tr("%1 recorded event(s) over %2 game step(s), %3 at the games' normal "
                              "speed. The file is only read, never changed.")
                               .arg(recording_.events.size())
                               .arg(recording_.lastTime())
-                              .arg(demoDuration(recording_.lastTime())),
-                          this);
+                              .arg(demoDuration(recording_.lastTime())));
     summary_->setWordWrap(true);
-    layout->addWidget(summary_);
 
     // The games replay demo NNN on world NNN of the same folder.
-    const auto name = classifyDataFileName(info.fileName().toStdString());
-    worldLabel_ = new QLabel(this);
+    const auto name = classifyDataFileName(fileName);
+    worldLabel_ = column->make<ui::Label>();
     worldLabel_->setWordWrap(true);
-    openWorld_ = new QPushButton(this);
+    const auto openWorld = std::make_shared<ui::Button>();
+    openWorld_ = openWorld.get();
     if (name.kind == DataFileKind::demoRecording) {
-        const auto wanted = QString::fromStdString(worldSlotFileName({false, 0, name.number}));
-        for (const auto &candidate : info.dir().entryList(QDir::Files)) {
-            if (!wanted.isEmpty() && candidate.compare(wanted, Qt::CaseInsensitive) == 0) {
-                worldPath_ = info.dir().filePath(candidate);
+        const auto wanted = worldSlotFileName({false, 0, name.number});
+        const auto folder = files::parent(path);
+        for (const auto &candidate : files::list(folder, files::Kind::files)) {
+            if (!wanted.empty() && text::equalsIgnoringCase(candidate, wanted)) {
+                worldPath_ = files::join(folder, candidate);
                 break;
             }
         }
-        worldLabel_->setText(worldPath_.isEmpty()
+        worldLabel_->setText(worldPath_.empty()
                                  ? tr("The games replay it on world %1; no file for that world "
                                       "is in this folder.")
                                        .arg(name.number)
@@ -239,48 +243,37 @@ DemoViewer::DemoViewer(const QString &path, DemoRecording recording, QWidget *pa
                                 "digits), so the world it belongs to is not known."));
         openWorld_->setText(tr("&Open World"));
     }
-    openWorld_->setEnabled(!worldPath_.isEmpty());
-    connect(openWorld_, &QPushButton::clicked, this, [this] {
-        if (openWorldFile && !worldPath_.isEmpty()) {
+    openWorld_->setEnabled(!worldPath_.empty());
+    openWorld_->clicked.connect([this] {
+        if (openWorldFile && !worldPath_.empty()) {
             openWorldFile(worldPath_);
         }
     });
-    layout->addWidget(worldLabel_);
 
-    timeline_ = new DemoTimeline(recording_, this);
-    layout->addWidget(timeline_);
-    cursorLabel_ = new QLabel(this);
-    layout->addWidget(cursorLabel_);
-    connect(timeline_, &DemoTimeline::cursorStepChanged, this, &DemoViewer::describeCursor);
+    timeline_ = column->make<DemoTimeline>(recording_);
+    cursorLabel_ = column->make<ui::Label>();
+    timeline_->cursorStepChanged.connect([this](int step) { describeCursor(step); });
     describeCursor(0);
 
-    keys_ = new QTableWidget(static_cast<int>(demoKeyCount), 3, this);
+    keys_ = column->makeStretched<ui::TreeBox>();
     keys_->setAccessibleName(tr("Keys of the recording"));
-    keys_->setHorizontalHeaderLabels({tr("Key"), tr("Pressed"), tr("Held")});
-    keys_->verticalHeader()->hide();
-    keys_->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    keys_->setSelectionBehavior(QAbstractItemView::SelectRows);
+    keys_->setHeaderLabels({tr("Key"), tr("Pressed"), tr("Held")});
+    keys_->setFlat(true);
     const auto presses = recording_.presses();
     const auto steps = recording_.heldSteps();
     for (std::size_t key = 0; key < demoKeyCount; ++key) {
-        const auto row = static_cast<int>(key);
-        keys_->setItem(row, 0, new QTableWidgetItem(demoKeyLabel(key)));
-        keys_->setItem(row, 1, new QTableWidgetItem(tr("%1 time(s)").arg(presses[key])));
-        keys_->setItem(row, 2,
-                       new QTableWidgetItem(tr("%1 step(s), %2")
-                                                .arg(steps[key])
-                                                .arg(demoDuration(static_cast<int>(steps[key])))));
+        keys_->addItem({demoKeyLabel(key), tr("%1 time(s)").arg(presses[key]),
+                        tr("%1 step(s), %2")
+                            .arg(steps[key])
+                            .arg(demoDuration(static_cast<int>(steps[key])))});
     }
-    keys_->horizontalHeader()->setStretchLastSection(true);
-    keys_->resizeColumnsToContents();
-    layout->addWidget(keys_, 1);
+    keys_->setColumnModes(ui::TreeBox::Width::contents);
+    keys_->setColumnMode(2, ui::TreeBox::Width::rest);
 
-    auto *note = new QLabel(tr("A recording holds the keys the player held, not where the "
-                               "player was: a path through the world cannot be drawn from it."),
-                            this);
+    auto *note = column->make<ui::Label>(tr("A recording holds the keys the player held, not where the "
+                               "player was: a path through the world cannot be drawn from it."));
     note->setWordWrap(true);
-    layout->addWidget(note);
-    layout->addWidget(openWorld_, 0, Qt::AlignLeft);
+    column->make<ui::Row>()->add(openWorld);
     resize(720, 520);
 }
 

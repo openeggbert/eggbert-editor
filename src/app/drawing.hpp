@@ -27,7 +27,8 @@ public:
 
     void fill(const Area &area, const cnaui::scene::paint::Color &colour) const;
     // A frame along the edge of `box`, half of a thick one outside.
-    void frame(const Box &box, int thickness, const cnaui::scene::paint::Color &colour) const;
+    void frame(const Box &box, int thickness, const cnaui::scene::paint::Color &colour,
+               bool dashed = false) const;
     void line(double x1, double y1, double x2, double y2, double width,
               const cnaui::scene::paint::Color &colour, bool dashed = false) const;
     void disc(const Area &area, const cnaui::scene::paint::Color &colour,

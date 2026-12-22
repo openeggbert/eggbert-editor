@@ -1,35 +1,29 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "app/text_world_editor.hpp"
-#include "app/document_file.hpp"
-
-#include <QCloseEvent>
-#include <QComboBox>
-#include <QFile>
-#include <QFileDialog>
-#include <QFileInfo>
-#include <QFormLayout>
-#include <QHBoxLayout>
-#include <QHeaderView>
-#include <QLabel>
-#include <QListWidget>
-#include <QMessageBox>
-#include <QMouseEvent>
-#include <QPainter>
-#include <QPushButton>
-#include <QSaveFile>
-#include <QScrollArea>
-#include <QShortcut>
-#include <QSpinBox>
-#include <QTabWidget>
-#include <QTableWidget>
-#include <QVBoxLayout>
 
 #include "app/core_texts.hpp"
+#include "app/document_file.hpp"
+#include "app/drawing.hpp"
+#include "base/files.hpp"
+#include "base/text.hpp"
+#include "base/translation.hpp"
+#include "ui/action.hpp"
+#include "ui/containers.hpp"
+#include "ui/controls.hpp"
+#include "ui/dialog.hpp"
+#include "ui/file_dialog.hpp"
+#include "ui/list_box.hpp"
+#include "ui/tree_box.hpp"
+
 namespace eggbert {
 
 namespace {
 
-constexpr qint64 largestFile = 4 * 1024 * 1024;
+Phrase tr(std::string_view text, int count = -1) {
+    return translate("eggbert::TextWorldEditor", text, count);
+}
+
+constexpr std::int64_t largestFile = 4 * 1024 * 1024;
 
 struct ObjectColumn {
     const char *field;
@@ -47,25 +41,63 @@ constexpr ObjectColumn objectColumns[] = {
     {"icon", 0, "icon"},
 };
 
-QColor tileColor(long long value) {
-    return QColor::fromHsv(static_cast<int>((value * 47) % 360), 150, 200);
+Colour tileColor(long long value) {
+    return Colour::fromHsv(static_cast<int>((value * 47) % 360), 150, 200);
 }
 
-std::optional<std::string> readText(const QString &path) {
-    QFile file(path);
-    if (file.size() > largestFile || !file.open(QIODevice::ReadOnly)) {
-        return std::nullopt;
-    }
-    const auto bytes = file.readAll();
-    return std::string(bytes.constData(), static_cast<std::size_t>(bytes.size()));
+std::optional<std::string> readText(const std::string &path) {
+    return files::size(path) <= largestFile ? files::read(path) : std::nullopt;
 }
 
 } // namespace
 
-TextWorldCanvas::TextWorldCanvas(QWidget *parent) : QWidget(parent) {
-    setCellSize(cell_);
-    setMouseTracking(false);
+TextWorldCanvas::TextWorldCanvas() {
     setAccessibleName(tr("Map of the text world"));
+    addVerticalBar();
+    addHorizontalBar();
+    const auto cellAt = [this](const MouseEvent &event) -> std::optional<CellPos> {
+        const double x = std::floor((event.getX() + horizontalBar()->getValue()) / cell_);
+        const double y = std::floor((event.getY() + verticalBar()->getValue()) / cell_);
+        if (x < 0 || y < 0 || x >= static_cast<double>(layout::mapWidth) ||
+            y >= static_cast<double>(layout::mapHeight)) {
+            return std::nullopt;
+        }
+        return CellPos{static_cast<std::size_t>(x), static_cast<std::size_t>(y)};
+    };
+    addEventHandler(MouseEvent::MOUSE_PRESSED, [this, cellAt](MouseEvent &event) {
+        if (const auto cell = cellAt(event)) {
+            lastDragged_ = cell;
+            cellPressed(static_cast<int>(cell->x), static_cast<int>(cell->y),
+                        event.getButton() == MouseButton::SECONDARY);
+        }
+    });
+    addEventHandler(MouseEvent::MOUSE_RELEASED, [this](MouseEvent &event) {
+        if (event.getButton() == MouseButton::PRIMARY) {
+            lastDragged_.reset();
+            dragReleased();
+        }
+    });
+    addEventHandler(MouseEvent::MOUSE_DRAGGED, [this, cellAt](MouseEvent &event) {
+        // Each further cell a drag with the left button reaches.
+        if (!event.isPrimaryButtonDown()) {
+            return;
+        }
+        if (const auto cell = cellAt(event); cell && lastDragged_ != cell) {
+            lastDragged_ = cell;
+            cellDragged(static_cast<int>(cell->x), static_cast<int>(cell->y));
+        }
+    });
+    addEventHandler(ScrollEvent::SCROLL, [this](ScrollEvent &event) {
+        auto *bar = event.isShiftDown() || (event.getDeltaY() == 0 && event.getDeltaX() != 0)
+                        ? horizontalBar()
+                        : verticalBar();
+        const auto delta = event.getDeltaY() != 0 ? event.getDeltaY() : event.getDeltaX();
+        if (bar->isVisible() && delta != 0) {
+            bar->setValue(std::clamp(bar->getValue() - delta / ScrollEvent::NOTCH * 60,
+                                     bar->getMin(), bar->getMax()));
+            event.consume();
+        }
+    });
 }
 
 void TextWorldCanvas::setWorld(const TextWorld *world) {
@@ -75,89 +107,97 @@ void TextWorldCanvas::setWorld(const TextWorld *world) {
 
 void TextWorldCanvas::setCellSize(int pixels) {
     cell_ = std::clamp(pixels, 4, 48);
-    setFixedSize(static_cast<int>(layout::mapWidth) * cell_,
-                 static_cast<int>(layout::mapHeight) * cell_);
+    resized();
     update();
 }
 
-void TextWorldCanvas::paintEvent(QPaintEvent *event) {
-    QPainter painter(this);
-    painter.fillRect(event->rect(), QColor(24, 26, 32));
+void TextWorldCanvas::resized() {
+    setBar(horizontalBar(), static_cast<double>(layout::mapWidth) * cell_, viewWidth(), 20);
+    setBar(verticalBar(), static_cast<double>(layout::mapHeight) * cell_, viewHeight(), 20);
+}
+
+void TextWorldCanvas::paint(GraphicsContext &graphics, double width, double height) {
+    const Drawing drawing(graphics);
+    drawing.fill({0, 0, width, height}, Colour{24, 26, 32});
     if (world_ == nullptr) {
         return;
     }
-    const int first = std::max(0, event->rect().left() / cell_);
-    const int last = std::min(static_cast<int>(layout::mapWidth) - 1, event->rect().right() / cell_);
-    auto font = painter.font();
-    font.setPixelSize(std::max(6, cell_ / 2));
-    painter.setFont(font);
-    for (int x = first; x <= last; ++x) {
-        for (int y = 0; y < static_cast<int>(layout::mapHeight); ++y) {
-            const QRect box(x * cell_, y * cell_, cell_, cell_);
+    const auto left = static_cast<int>(std::round(horizontalBar()->getValue()));
+    const auto top = static_cast<int>(std::round(verticalBar()->getValue()));
+    const auto cellBox = [&](int x, int y) {
+        return Box{x * cell_ - left, y * cell_ - top, cell_, cell_};
+    };
+    const Colour black{0, 0, 0};
+    const Colour white{255, 255, 255};
+    const double letters = std::max(6, cell_ / 2);
+    const int lastColumn = std::min(static_cast<int>(layout::mapWidth) - 1,
+                                    (left + static_cast<int>(width)) / cell_);
+    const int lastRow = std::min(static_cast<int>(layout::mapHeight) - 1,
+                                 (top + static_cast<int>(height)) / cell_);
+    for (int x = left / cell_; x <= lastColumn; ++x) {
+        for (int y = top / cell_; y <= lastRow; ++y) {
+            const auto box = cellBox(x, y);
             const auto back = world_->tile(SectionKind::bigDecor, static_cast<std::size_t>(x),
                                            static_cast<std::size_t>(y));
             const auto tile = world_->tile(SectionKind::foreground, static_cast<std::size_t>(x),
                                            static_cast<std::size_t>(y));
             if (tile && *tile != -1) {
-                painter.fillRect(box.adjusted(0, 0, -1, -1), tileColor(*tile));
+                drawing.fill(Box{box.x, box.y, box.width - 1, box.height - 1}, tileColor(*tile));
                 if (cell_ >= 20) {
-                    painter.setPen(Qt::black);
-                    painter.drawText(box, Qt::AlignCenter, QString::number(*tile));
+                    drawing.label(box, std::to_string(*tile), letters, black);
                 }
             }
             if (back && *back != -1) {
-                painter.setPen(QPen(tileColor(*back).lighter(140), 1, Qt::DashLine));
-                painter.drawRect(box.adjusted(1, 1, -2, -2));
+                drawing.frame({box.x + 1, box.y + 1, box.width - 2, box.height - 2}, 1,
+                              tileColor(*back).lighter(140), true);
             }
         }
     }
-    painter.setRenderHint(QPainter::Antialiasing);
-    const auto mark = [&](Point position, const QString &label, const QColor &color, bool diamond) {
-        const QPointF centre((position.x + 32.0) * cell_ / 64.0, (position.y + 32.0) * cell_ / 64.0);
+    const auto mark = [&](Point position, const std::string &label, const Colour &color,
+                          bool diamond) {
+        const double x = (position.x + 32.0) * cell_ / 64.0 - left;
+        const double y = (position.y + 32.0) * cell_ / 64.0 - top;
         const double radius = std::max(3.0, cell_ * 0.45);
-        painter.setPen(QPen(Qt::white, 1));
-        painter.setBrush(color);
+        const Area area{x - radius, y - radius, 2 * radius, 2 * radius};
         if (diamond) {
-            const QPointF points[] = {centre + QPointF(0, -radius), centre + QPointF(radius, 0),
-                                      centre + QPointF(0, radius), centre + QPointF(-radius, 0)};
-            painter.drawPolygon(points, 4);
+            const std::vector<double> xs{x, x + radius, x, x - radius};
+            const std::vector<double> ys{y - radius, y, y + radius, y};
+            graphics.setFill(cnaui::scene::paint::Color(color));
+            graphics.fillPolygon(xs, ys);
+            graphics.setStroke(cnaui::scene::paint::Color(white));
+            graphics.setLineWidth(1);
+            graphics.strokePolygon(xs, ys);
         } else {
-            painter.drawEllipse(centre, radius, radius);
+            drawing.disc(area, color, white);
         }
         if (cell_ >= 16) {
-            painter.setPen(Qt::black);
-            painter.drawText(QRectF(centre.x() - radius, centre.y() - radius, 2 * radius, 2 * radius),
-                             Qt::AlignCenter, label);
+            drawing.label(area, label, letters, black);
         }
     };
     for (std::size_t index = 0; index < world_->objectCount(); ++index) {
         const auto start = world_->objectPoint(index, "posStart");
         const auto type = world_->objectValue(index, "type");
         if (start) {
-            mark(*start, type ? QString::number(*type) : QStringLiteral("?"), QColor(255, 200, 60),
+            mark(*start, type ? std::to_string(*type) : std::string("?"), Colour{255, 200, 60},
                  false);
         }
     }
     if (const auto start = world_->headerPoint("blupiPos")) {
-        mark(*start, QStringLiteral("S"), QColor(120, 220, 255), true);
+        mark(*start, "S", Colour{120, 220, 255}, true);
     }
     // What a drag in progress would write, and the marked rectangle.
-    painter.setRenderHint(QPainter::Antialiasing, false);
     for (const auto &cell : preview_) {
-        painter.fillRect(QRect(static_cast<int>(cell.x) * cell_, static_cast<int>(cell.y) * cell_,
-                               cell_, cell_),
-                         QColor(255, 255, 255, 110));
+        drawing.fill(cellBox(static_cast<int>(cell.x), static_cast<int>(cell.y)),
+                     Colour{255, 255, 255, 110});
     }
     if (selection_) {
-        const QRect box(static_cast<int>(selection_->min.x) * cell_,
-                        static_cast<int>(selection_->min.y) * cell_,
-                        static_cast<int>(selection_->max.x - selection_->min.x + 1) * cell_,
-                        static_cast<int>(selection_->max.y - selection_->min.y + 1) * cell_);
-        painter.setBrush(Qt::NoBrush);
-        painter.setPen(QPen(Qt::black, 3));
-        painter.drawRect(box.adjusted(1, 1, -2, -2));
-        painter.setPen(QPen(Qt::white, 1, Qt::DashLine));
-        painter.drawRect(box.adjusted(1, 1, -2, -2));
+        const auto first = cellBox(static_cast<int>(selection_->min.x),
+                                   static_cast<int>(selection_->min.y));
+        const Box box{first.x + 1, first.y + 1,
+                      static_cast<int>(selection_->max.x - selection_->min.x + 1) * cell_ - 2,
+                      static_cast<int>(selection_->max.y - selection_->min.y + 1) * cell_ - 2};
+        drawing.frame(box, 3, black);
+        drawing.frame(box, 1, white, true);
     }
 }
 
@@ -171,42 +211,8 @@ void TextWorldCanvas::setSelection(std::optional<CellRect> selection) {
     update();
 }
 
-void TextWorldCanvas::mousePressEvent(QMouseEvent *event) {
-    const auto position = event->position().toPoint();
-    const int x = position.x() / cell_;
-    const int y = position.y() / cell_;
-    if (x >= 0 && y >= 0 && x < static_cast<int>(layout::mapWidth) &&
-        y < static_cast<int>(layout::mapHeight)) {
-        lastDragged_ = CellPos{static_cast<std::size_t>(x), static_cast<std::size_t>(y)};
-        emit cellPressed(x, y, event->button() == Qt::RightButton);
-    }
-}
-
-void TextWorldCanvas::mouseReleaseEvent(QMouseEvent *event) {
-    if (event->button() == Qt::LeftButton) {
-        lastDragged_.reset();
-        emit dragReleased();
-    }
-}
-
-void TextWorldCanvas::mouseMoveEvent(QMouseEvent *event) {
-    // Each further cell a drag with the left button reaches.
-    if ((event->buttons() & Qt::LeftButton) != 0) {
-        const auto position = event->position().toPoint();
-        const int x = position.x() / cell_;
-        const int y = position.y() / cell_;
-        if (x >= 0 && y >= 0 && x < static_cast<int>(layout::mapWidth) &&
-            y < static_cast<int>(layout::mapHeight)) {
-            const CellPos cell{static_cast<std::size_t>(x), static_cast<std::size_t>(y)};
-            if (lastDragged_ != cell) {
-                lastDragged_ = cell;
-                emit cellDragged(x, y);
-            }
-        }
-    }
-}
-
-TextWorldEditor *TextWorldEditor::open(const QString &path, QWidget *parent, QString *error) {
+std::unique_ptr<TextWorldEditor> TextWorldEditor::open(const std::string &path, ui::Window *owner,
+                                                       std::string *error) {
     auto text = readText(path);
     if (!text) {
         if (error != nullptr) {
@@ -214,178 +220,149 @@ TextWorldEditor *TextWorldEditor::open(const QString &path, QWidget *parent, QSt
         }
         return nullptr;
     }
-    return new TextWorldEditor(path, std::move(*text), parent);
+    return std::unique_ptr<TextWorldEditor>(new TextWorldEditor(path, std::move(*text), owner));
 }
 
-TextWorldEditor::TextWorldEditor(QString path, std::string text, QWidget *parent)
-    : QWidget(parent, Qt::Window), path_(std::move(path)),
+TextWorldEditor::TextWorldEditor(std::string path, std::string text, ui::Window *owner)
+    : ui::Dialog(owner), path_(std::move(path)),
       document_(std::make_unique<TextWorldDocument>(text)), disk_(std::move(text)) {
-    setAttribute(Qt::WA_DeleteOnClose);
-    setObjectName(QStringLiteral("textWorldEditor"));
-    showError = [this](const QString &message) {
-        QMessageBox::warning(this, tr("Mobile Eggbert Text World"), message);
+    showError = [this](const std::string &message) {
+        ui::warn(stage(), tr("Mobile Eggbert Text World"), message);
     };
     confirmDiscard = [this] {
-        return QMessageBox::question(this, tr("Mobile Eggbert Text World"),
-                                     tr("%1 has unsaved changes. Close without saving?")
-                                         .arg(QFileInfo(path_).fileName())) == QMessageBox::Yes;
+        return ui::ask(stage(), tr("Mobile Eggbert Text World"),
+                       tr("%1 has unsaved changes. Close without saving?")
+                           .arg(files::name(path_))) == ui::Standard::yes;
     };
-    saveAsPath = [this](const QString &suggested) {
-        return QFileDialog::getSaveFileName(this, tr("Save Text World As"), suggested,
-                                            tr("Text worlds (*.txt);;All files (*)"));
+    saveAsPath = [this](const std::string &suggested) {
+        return ui::chooseSavePath(stage(), tr("Save Text World As"), suggested,
+                                  tr("Text worlds (*.txt);;All files (*)"));
     };
 
-    auto *layout = new QVBoxLayout(this);
-    auto *bar = new QHBoxLayout;
-    save_ = new QPushButton(tr("Save"), this);
-    save_->setObjectName(QStringLiteral("textWorldSave"));
-    auto *saveAsButton = new QPushButton(tr("Save As..."), this);
-    undo_ = new QPushButton(tr("Undo"), this);
-    undo_->setObjectName(QStringLiteral("textWorldUndo"));
-    redo_ = new QPushButton(tr("Redo"), this);
-    redo_->setObjectName(QStringLiteral("textWorldRedo"));
-    layer_ = new QComboBox(this);
-    layer_->setObjectName(QStringLiteral("textWorldLayer"));
+    auto *column = layout();
+    column->setObjectName("textWorldEditor");
+    auto *bar = column->make<ui::Row>();
+    save_ = bar->make<ui::Button>(tr("Save"));
+    save_->setObjectName("textWorldSave");
+    auto *saveAsButton = bar->make<ui::Button>(tr("Save As..."));
+    undo_ = bar->make<ui::Button>(tr("Undo"));
+    undo_->setObjectName("textWorldUndo");
+    redo_ = bar->make<ui::Button>(tr("Redo"));
+    redo_->setObjectName("textWorldRedo");
+    layer_ = bar->make<ui::ComboBox>();
+    layer_->setObjectName("textWorldLayer");
     layer_->setAccessibleName(tr("Block the map paints into"));
-    layer_->addItem(QStringLiteral("Decor"), static_cast<int>(SectionKind::foreground));
-    layer_->addItem(QStringLiteral("BigDecor"), static_cast<int>(SectionKind::bigDecor));
-    value_ = new QSpinBox(this);
-    value_->setObjectName(QStringLiteral("textWorldValue"));
+    layer_->addItem("Decor", static_cast<int>(SectionKind::foreground));
+    layer_->addItem("BigDecor", static_cast<int>(SectionKind::bigDecor));
+    value_ = bar->make<ui::SpinBox>();
+    value_->setObjectName("textWorldValue");
     value_->setAccessibleName(tr("Tile number to paint (-1 empties the cell)"));
     value_->setRange(static_cast<int>(TextWorldDocument::smallestTile),
                      static_cast<int>(TextWorldDocument::largestTile));
     value_->setPrefix(tr("Tile "));
-    auto *zoom = new QSpinBox(this);
-    zoom->setAccessibleName(tr("Cell size in pixels"));
-    zoom->setRange(4, 48);
-    zoom->setSuffix(tr(" px"));
-    tool_ = new QComboBox(this);
-    tool_->setObjectName(QStringLiteral("textWorldTool"));
+    tool_ = bar->make<ui::ComboBox>();
+    tool_->setObjectName("textWorldTool");
     tool_->setAccessibleName(tr("What a drag on the map does"));
     tool_->addItem(tr("Paint"), static_cast<int>(TextTool::paint));
     tool_->addItem(tr("Line"), static_cast<int>(TextTool::line));
     tool_->addItem(tr("Rectangle"), static_cast<int>(TextTool::rectangle));
     tool_->addItem(tr("Select"), static_cast<int>(TextTool::select));
-    fillSelection_ = new QPushButton(tr("Fill Selection"), this);
-    fillSelection_->setObjectName(QStringLiteral("textWorldFillSelection"));
+    fillSelection_ = bar->make<ui::Button>(tr("Fill Selection"));
+    fillSelection_->setObjectName("textWorldFillSelection");
     fillSelection_->setToolTip(tr("Writes the tile number into every cell of the marked "
                                   "rectangle of the chosen block (-1 empties them)."));
     fillSelection_->setEnabled(false);
-    for (auto *widget : {static_cast<QWidget *>(save_), static_cast<QWidget *>(saveAsButton),
-                         static_cast<QWidget *>(undo_), static_cast<QWidget *>(redo_),
-                         static_cast<QWidget *>(layer_), static_cast<QWidget *>(value_),
-                         static_cast<QWidget *>(tool_), static_cast<QWidget *>(fillSelection_),
-                         static_cast<QWidget *>(zoom)}) {
-        bar->addWidget(widget);
-    }
-    bar->addStretch(1);
-    layout->addLayout(bar);
-    auto *hint = new QLabel(
+    auto *zoom = bar->make<ui::SpinBox>();
+    zoom->setAccessibleName(tr("Cell size in pixels"));
+    zoom->setRange(4, 48);
+    zoom->setSuffix(tr(" px"));
+    bar->addStretch();
+    column->make<ui::Label>(
         tr("Click or drag on the map to write the tile number into the chosen block; right-click "
            "picks a cell's number. Line and Rectangle write on release; Select marks a "
            "rectangle for Fill Selection. Tiles are shown as numbered colours: no pictures or "
-           "rules of the Windows games are applied, and nothing is converted."),
-        this);
-    hint->setWordWrap(true);
-    layout->addWidget(hint);
+           "rules of the Windows games are applied, and nothing is converted."))
+        ->setWordWrap(true);
 
-    auto *columns = new QHBoxLayout;
-    canvas_ = new TextWorldCanvas(this);
+    auto *columns = column->makeStretched<ui::Row>();
+    canvas_ = columns->makeStretched<TextWorldCanvas>();
     zoom->setValue(canvas_->cellSize());
-    auto *scroll = new QScrollArea(this);
-    scroll->setWidget(canvas_);
-    columns->addWidget(scroll, 3);
 
-    auto *tabs = new QTabWidget(this);
-    auto *worldPage = new QWidget(tabs);
-    auto *form = new QFormLayout(worldPage);
-    const auto spin = [&](const QString &name, const QString &label) {
-        auto *box = new QSpinBox(worldPage);
+    auto *tabs = columns->make<ui::TabBox>();
+    tabs->setPrefWidth(470);
+    tabs->setMinWidth(300);
+    auto *form = tabs->addTab(std::make_shared<ui::Form>(), tr("World"));
+    const auto spin = [&](const std::string &name, const std::string &label) {
+        auto *box = form->makeRow<ui::SpinBox>(label);
         box->setObjectName(name);
         box->setAccessibleName(label);
-        box->setRange(-1'000'000, 1'000'000);
         box->setKeyboardTracking(false);
-        form->addRow(label, box);
+        box->setRange(-1'000'000, 1'000'000);
         return box;
     };
-    region_ = spin(QStringLiteral("textWorldRegion"), QStringLiteral("region"));
-    direction_ = spin(QStringLiteral("textWorldDirection"), QStringLiteral("blupiDir"));
-    startX_ = spin(QStringLiteral("textWorldStartX"), QStringLiteral("blupiPos x"));
-    startY_ = spin(QStringLiteral("textWorldStartY"), QStringLiteral("blupiPos y"));
-    tabs->addTab(worldPage, tr("World"));
-    auto *objectPage = new QWidget(tabs);
-    auto *objectLayout = new QVBoxLayout(objectPage);
-    objectLayout->setContentsMargins(0, 0, 0, 0);
-    objects_ = new QTableWidget(objectPage);
-    objects_->setObjectName(QStringLiteral("textWorldObjects"));
+    region_ = spin("textWorldRegion", "region");
+    direction_ = spin("textWorldDirection", "blupiDir");
+    startX_ = spin("textWorldStartX", "blupiPos x");
+    startY_ = spin("textWorldStartY", "blupiPos y");
+    auto *objectPage = tabs->addTab(std::make_shared<ui::Column>(), tr("Objects"));
+    objects_ = objectPage->makeStretched<ui::TreeBox>();
+    objects_->setObjectName("textWorldObjects");
     objects_->setAccessibleName(tr("Objects of the text world"));
-    objects_->setColumnCount(static_cast<int>(std::size(objectColumns)));
-    QStringList titles;
-    for (const auto &column : objectColumns) {
-        titles << QString::fromLatin1(column.title);
+    objects_->setFlat(true);
+    StringList titles;
+    for (const auto &each : objectColumns) {
+        titles.emplace_back(each.title);
     }
-    objects_->setHorizontalHeaderLabels(titles);
-    objects_->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
-    objects_->setSelectionBehavior(QAbstractItemView::SelectRows);
-    objects_->setSelectionMode(QAbstractItemView::SingleSelection);
-    objectLayout->addWidget(objects_, 1);
-    auto *objectButtons = new QHBoxLayout;
-    addObject_ = new QPushButton(tr("&Add Object"), objectPage);
-    addObject_->setObjectName(QStringLiteral("textWorldAddObject"));
+    objects_->setHeaderLabels(titles);
+    objects_->setColumnModes(ui::TreeBox::Width::contents);
+    auto *objectButtons = objectPage->make<ui::Row>();
+    addObject_ = objectButtons->make<ui::Button>(tr("&Add Object"));
+    addObject_->setObjectName("textWorldAddObject");
     addObject_->setToolTip(tr("Appends an object line with type 1 at the start position; give "
                               "it its numbers in the table."));
-    duplicateObject_ = new QPushButton(tr("&Duplicate"), objectPage);
-    duplicateObject_->setObjectName(QStringLiteral("textWorldDuplicateObject"));
+    duplicateObject_ = objectButtons->make<ui::Button>(tr("&Duplicate"));
+    duplicateObject_->setObjectName("textWorldDuplicateObject");
     duplicateObject_->setToolTip(tr("Inserts an exact copy of the chosen object's line after it."));
-    removeObject_ = new QPushButton(tr("&Remove"), objectPage);
-    removeObject_->setObjectName(QStringLiteral("textWorldRemoveObject"));
+    removeObject_ = objectButtons->make<ui::Button>(tr("&Remove"));
+    removeObject_->setObjectName("textWorldRemoveObject");
     removeObject_->setToolTip(tr("Removes the chosen object's line; the objects after it move "
                                  "up by one."));
-    objectButtons->addWidget(addObject_);
-    objectButtons->addWidget(duplicateObject_);
-    objectButtons->addWidget(removeObject_);
-    objectButtons->addStretch(1);
-    objectLayout->addLayout(objectButtons);
-    tabs->addTab(objectPage, tr("Objects"));
-    connect(addObject_, &QPushButton::clicked, this, [this] { addObject(); });
-    connect(duplicateObject_, &QPushButton::clicked, this, [this] { duplicateSelectedObject(); });
-    connect(removeObject_, &QPushButton::clicked, this, [this] { removeSelectedObject(); });
-    connect(objects_, &QTableWidget::currentCellChanged, this, [this] {
+    objectButtons->addStretch();
+    addObject_->clicked.connect([this] { addObject(); });
+    duplicateObject_->clicked.connect([this] { duplicateSelectedObject(); });
+    removeObject_->clicked.connect([this] { removeSelectedObject(); });
+    objects_->currentItemChanged.connect([this] {
         const bool chosen = objects_->currentRow() >= 0;
         duplicateObject_->setEnabled(
             chosen && document_->world().objectCount() < textWorldMostObjects);
         removeObject_->setEnabled(chosen);
     });
-    problems_ = new QListWidget(tabs);
-    problems_->setObjectName(QStringLiteral("textWorldProblems"));
+    problems_ = tabs->addTab(std::make_shared<ui::ListBox>(), tr("Problems"));
+    problems_->setObjectName("textWorldProblems");
     problems_->setAccessibleName(tr("Shape problems of the file"));
     problems_->setWordWrap(true);
-    tabs->addTab(problems_, tr("Problems"));
-    columns->addWidget(tabs, 2);
-    layout->addLayout(columns, 1);
-    status_ = new QLabel(this);
-    status_->setObjectName(QStringLiteral("textWorldStatus"));
-    layout->addWidget(status_);
+    status_ = column->make<ui::Label>();
+    status_->setObjectName("textWorldStatus");
 
-    connect(save_, &QPushButton::clicked, this, [this] { save(); });
-    connect(saveAsButton, &QPushButton::clicked, this, [this] {
+    save_->clicked.connect([this] { save(); });
+    saveAsButton->clicked.connect([this] {
         const auto target = saveAsPath(path_);
-        if (!target.isEmpty()) {
+        if (!target.empty()) {
             saveAs(target);
         }
     });
-    connect(undo_, &QPushButton::clicked, this, [this] {
+    undo_->clicked.connect([this] {
         if (document_->undo()) {
             refresh();
         }
     });
-    connect(redo_, &QPushButton::clicked, this, [this] {
+    redo_->clicked.connect([this] {
         if (document_->redo()) {
             refresh();
         }
     });
-    connect(zoom, &QSpinBox::valueChanged, canvas_, &TextWorldCanvas::setCellSize);
-    connect(canvas_, &TextWorldCanvas::cellPressed, this, [this](int x, int y, bool pick) {
+    zoom->valueChanged.connect([this](int pixels) { canvas_->setCellSize(pixels); });
+    canvas_->cellPressed.connect([this](int x, int y, bool pick) {
         const CellPos cell{static_cast<std::size_t>(x), static_cast<std::size_t>(y)};
         if (pick) {
             pickCell(cell.x, cell.y);
@@ -406,7 +383,7 @@ TextWorldEditor::TextWorldEditor(QString path, std::string text, QWidget *parent
             break;
         }
     });
-    connect(canvas_, &TextWorldCanvas::cellDragged, this, [this](int x, int y) {
+    canvas_->cellDragged.connect([this](int x, int y) {
         if (!dragStart_) {
             return;
         }
@@ -430,7 +407,7 @@ TextWorldEditor::TextWorldEditor(QString path, std::string text, QWidget *parent
         }
         dragLast_ = cell;
     });
-    connect(canvas_, &TextWorldCanvas::dragReleased, this, [this] {
+    canvas_->dragReleased.connect([this] {
         const auto start = dragStart_;
         const auto last = dragLast_;
         dragStart_.reset();
@@ -445,9 +422,9 @@ TextWorldEditor::TextWorldEditor(QString path, std::string text, QWidget *parent
             drawRectangle(*start, *last);
         }
     });
-    connect(fillSelection_, &QPushButton::clicked, this, [this] { fillSelection(); });
-    const auto header = [this](QSpinBox *box, const char *name) {
-        connect(box, &QSpinBox::valueChanged, this, [this, name](int value) {
+    fillSelection_->clicked.connect([this] { fillSelection(); });
+    const auto header = [this](ui::SpinBox *box, const char *name) {
+        box->valueChanged.connect([this, name](int value) {
             if (!refreshing_ && document_->setHeaderValue(name, value)) {
                 refresh();
             }
@@ -460,29 +437,30 @@ TextWorldEditor::TextWorldEditor(QString path, std::string text, QWidget *parent
             refresh();
         }
     };
-    connect(startX_, &QSpinBox::valueChanged, this, startChanged);
-    connect(startY_, &QSpinBox::valueChanged, this, startChanged);
-    connect(objects_, &QTableWidget::cellChanged, this, [this](int row, int column) {
+    startX_->valueChanged.connect(startChanged);
+    startY_->valueChanged.connect(startChanged);
+    objects_->itemEdited.connect([this](ui::TreeItem *item, int column) {
         if (refreshing_) {
             return;
         }
         const auto &what = objectColumns[column];
-        bool ok = false;
-        const auto value = objects_->item(row, column)->text().trimmed().toInt(&ok);
-        const auto index = static_cast<std::size_t>(row);
-        if (ok && what.part == 0) {
-            document_->setObjectValue(index, what.field, value);
-        } else if (ok) {
+        const auto value = text::toInt(text::trimmed(item->text(column)));
+        const auto index = static_cast<std::size_t>(objects_->indexOfTopLevelItem(item));
+        if (value && what.part == 0) {
+            document_->setObjectValue(index, what.field, *value);
+        } else if (value) {
             if (auto point = document_->world().objectPoint(index, what.field)) {
-                (what.part == 1 ? point->x : point->y) = value;
+                (what.part == 1 ? point->x : point->y) = *value;
                 document_->setObjectPoint(index, what.field, *point);
             }
         }
         refresh(); // also puts back the stored number after a rejected entry
     });
-    new QShortcut(QKeySequence::Save, this, [this] { save(); });
-    new QShortcut(QKeySequence::Undo, this, [this] { undo_->click(); });
-    new QShortcut(QKeySequence::Redo, this, [this] { redo_->click(); });
+    auto &keys = stage()->getScene()->getAccelerators();
+    keys[ui::shortcut("Ctrl+S")] = [this] { save(); };
+    keys[ui::shortcut("Ctrl+Z")] = [this] { undo_->click(); };
+    keys[ui::shortcut("Ctrl+Y")] = [this] { redo_->click(); };
+    keys[ui::shortcut("Ctrl+Shift+Z")] = [this] { redo_->click(); };
     resize(1200, 800);
     refresh();
 }
@@ -541,7 +519,7 @@ void TextWorldEditor::pickCell(std::size_t x, std::size_t y) {
     }
 }
 
-bool TextWorldEditor::write(const QString &path, bool checkDisk) {
+bool TextWorldEditor::write(const std::string &path, bool checkDisk) {
     if (checkDisk) {
         // Something else changed or removed the file since it was read.
         const auto now = readText(path);
@@ -553,12 +531,7 @@ bool TextWorldEditor::write(const QString &path, bool checkDisk) {
         }
     }
     const auto text = document_->text();
-    QSaveFile file(path);
-    file.setDirectWriteFallback(false);
-    if (!file.open(QIODevice::WriteOnly) ||
-        file.write(text.data(), static_cast<qint64>(text.size())) !=
-            static_cast<qint64>(text.size()) ||
-        !file.commit()) {
+    if (!files::write(path, text)) {
         showError(tr("%1 could not be written; the file is as it was.").arg(path));
         return false;
     }
@@ -577,10 +550,10 @@ bool TextWorldEditor::addObject() {
         return false;
     }
     refresh();
-    objects_->setCurrentCell(objects_->rowCount() - 1, 0);
+    objects_->setCurrentItem(objects_->topLevelItem(objects_->topLevelItemCount() - 1));
     status_->setText(tr("Object %1 added with type 1 at the start position. Set its numbers in "
                         "the table.")
-                         .arg(objects_->rowCount()));
+                         .arg(objects_->topLevelItemCount()));
     return true;
 }
 
@@ -590,7 +563,7 @@ bool TextWorldEditor::duplicateSelectedObject() {
         return false;
     }
     refresh();
-    objects_->setCurrentCell(row + 1, 0);
+    objects_->setCurrentItem(objects_->topLevelItem(row + 1));
     status_->setText(tr("Object %1 copied as object %2.").arg(row + 1).arg(row + 2));
     return true;
 }
@@ -601,8 +574,8 @@ bool TextWorldEditor::removeSelectedObject() {
         return false;
     }
     refresh();
-    if (objects_->rowCount() > 0) {
-        objects_->setCurrentCell(std::min(row, objects_->rowCount() - 1), 0);
+    if (objects_->topLevelItemCount() > 0) {
+        objects_->setCurrentItem(objects_->topLevelItem(std::min(row, objects_->topLevelItemCount() - 1)));
     }
     status_->setText(tr("Object %1 removed; the objects after it moved up by one.").arg(row + 1));
     return true;
@@ -612,16 +585,12 @@ bool TextWorldEditor::save() {
     return document_->isModified() && write(path_, true);
 }
 
-bool TextWorldEditor::saveAs(const QString &path) {
+bool TextWorldEditor::saveAs(const std::string &path) {
     return (!canSaveAs || canSaveAs(path)) && write(path, sameWorldPath(path, path_));
 }
 
-void TextWorldEditor::closeEvent(QCloseEvent *event) {
-    if (document_->isModified() && !confirmDiscard()) {
-        event->ignore();
-        return;
-    }
-    event->accept();
+bool TextWorldEditor::closing() {
+    return !document_->isModified() || confirmDiscard();
 }
 
 void TextWorldEditor::refresh() {
@@ -629,13 +598,13 @@ void TextWorldEditor::refresh() {
     const auto &world = document_->world();
     canvas_->setWorld(&world);
     setWindowTitle(tr("%1%2 - Mobile Eggbert text world")
-                       .arg(QFileInfo(path_).fileName(),
-                            document_->isModified() ? QStringLiteral(" *") : QString()));
+                       .arg(files::name(path_),
+                            document_->isModified() ? " *" : std::string()));
     save_->setEnabled(document_->isModified());
     undo_->setEnabled(document_->canUndo());
     redo_->setEnabled(document_->canRedo());
     undo_->setToolTip(coreText(document_->undoLabel()));
-    const auto show = [&](QSpinBox *box, std::optional<long long> value) {
+    const auto show = [&](ui::SpinBox *box, std::optional<long long> value) {
         box->setEnabled(value.has_value());
         box->setValue(value ? static_cast<int>(*value) : 0);
     };
@@ -645,9 +614,18 @@ void TextWorldEditor::refresh() {
     show(startX_, start ? std::optional<long long>(start->x) : std::nullopt);
     show(startY_, start ? std::optional<long long>(start->y) : std::nullopt);
 
+    // The rows stay when only their numbers changed: one of them may be the
+    // one whose edit led here.
     const auto chosenRow = objects_->currentRow();
-    objects_->setRowCount(static_cast<int>(world.objectCount()));
+    const auto rows = static_cast<int>(world.objectCount());
+    if (objects_->topLevelItemCount() != rows) {
+        objects_->clear();
+        for (int row = 0; row < rows; ++row) {
+            objects_->addItem();
+        }
+    }
     for (std::size_t index = 0; index < world.objectCount(); ++index) {
+        auto *item = objects_->topLevelItem(static_cast<int>(index));
         for (int column = 0; column < static_cast<int>(std::size(objectColumns)); ++column) {
             const auto &what = objectColumns[column];
             std::optional<long long> value;
@@ -656,16 +634,14 @@ void TextWorldEditor::refresh() {
             } else if (const auto point = world.objectPoint(index, what.field)) {
                 value = what.part == 1 ? point->x : point->y;
             }
-            auto *item = new QTableWidgetItem(value ? QString::number(*value) : QString());
+            item->setText(column, value ? std::to_string(*value) : std::string());
             // A field the file does not have cannot be typed into existence.
-            item->setFlags(value ? item->flags() | Qt::ItemIsEditable
-                                 : item->flags() & ~Qt::ItemIsEditable);
-            objects_->setItem(static_cast<int>(index), column, item);
+            item->setEditable(column, value.has_value());
         }
     }
     // Filling the table must not lose the chosen row.
-    if (chosenRow >= 0 && chosenRow < objects_->rowCount() && objects_->currentRow() != chosenRow) {
-        objects_->setCurrentCell(chosenRow, 0);
+    if (chosenRow >= 0 && chosenRow < rows && objects_->currentRow() != chosenRow) {
+        objects_->setCurrentItem(objects_->topLevelItem(chosenRow));
     }
     const bool full = world.objectCount() >= textWorldMostObjects;
     addObject_->setEnabled(!full);
@@ -682,7 +658,7 @@ void TextWorldEditor::refresh() {
     status_->setText(tr("%1 object(s), %2 shape problem(s)%3")
                          .arg(world.objectCount())
                          .arg(found.size())
-                         .arg(document_->isModified() ? tr(" - unsaved changes") : QString()));
+                         .arg(document_->isModified() ? tr(" - unsaved changes") : std::string()));
     refreshing_ = false;
 }
 

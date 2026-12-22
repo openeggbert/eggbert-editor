@@ -1,21 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 
-#include <QWidget>
 
 #include <functional>
 #include <memory>
 #include <optional>
 #include <vector>
 
+#include "base/signal.hpp"
+#include "ui/controls.hpp"
+#include "ui/dialog.hpp"
+#include "ui/list_box.hpp"
+#include "ui/painted.hpp"
+#include "ui/tree_box.hpp"
 #include "world/text_world_document.hpp"
-
-class QComboBox;
-class QLabel;
-class QListWidget;
-class QPushButton;
-class QSpinBox;
-class QTableWidget;
 
 namespace eggbert {
 
@@ -41,31 +39,30 @@ enum class TextTool {
 // It is deliberately separate from the BLP editor: no catalogs, pictures or
 // rules of the Windows games are applied, tiles are shown as numbered
 // colours, and nothing is converted.
-class TextWorldEditor final : public QWidget {
-    Q_OBJECT
-
+class TextWorldEditor final : public ui::Dialog {
 public:
     // Null, with `error` set, when the file cannot be read.
-    static TextWorldEditor *open(const QString &path, QWidget *parent, QString *error);
+    static std::unique_ptr<TextWorldEditor> open(const std::string &path, ui::Window *owner,
+                                                 std::string *error);
 
-    [[nodiscard]] const QString &path() const { return path_; }
+    [[nodiscard]] const std::string &path() const { return path_; }
     [[nodiscard]] const TextWorldDocument &document() const { return *document_; }
 
     // The layer and tile number the canvas paints with.
-    [[nodiscard]] QComboBox *layerCombo() const { return layer_; }
-    [[nodiscard]] QSpinBox *valueSpin() const { return value_; }
-    [[nodiscard]] QTableWidget *objectTable() const { return objects_; }
-    [[nodiscard]] QListWidget *problemList() const { return problems_; }
-    [[nodiscard]] QPushButton *saveButton() const { return save_; }
-    [[nodiscard]] QPushButton *undoButton() const { return undo_; }
-    [[nodiscard]] QPushButton *redoButton() const { return redo_; }
+    [[nodiscard]] ui::ComboBox *layerCombo() const { return layer_; }
+    [[nodiscard]] ui::SpinBox *valueSpin() const { return value_; }
+    [[nodiscard]] ui::TreeBox *objectTable() const { return objects_; }
+    [[nodiscard]] ui::ListBox *problemList() const { return problems_; }
+    [[nodiscard]] ui::Button *saveButton() const { return save_; }
+    [[nodiscard]] ui::Button *undoButton() const { return undo_; }
+    [[nodiscard]] ui::Button *redoButton() const { return redo_; }
     [[nodiscard]] TextWorldCanvas *canvas() const { return canvas_; }
-    [[nodiscard]] QPushButton *addObjectButton() const { return addObject_; }
-    [[nodiscard]] QPushButton *duplicateObjectButton() const { return duplicateObject_; }
-    [[nodiscard]] QPushButton *removeObjectButton() const { return removeObject_; }
-    [[nodiscard]] QLabel *statusLabel() const { return status_; }
-    [[nodiscard]] QComboBox *toolCombo() const { return tool_; }
-    [[nodiscard]] QPushButton *fillSelectionButton() const { return fillSelection_; }
+    [[nodiscard]] ui::Button *addObjectButton() const { return addObject_; }
+    [[nodiscard]] ui::Button *duplicateObjectButton() const { return duplicateObject_; }
+    [[nodiscard]] ui::Button *removeObjectButton() const { return removeObject_; }
+    [[nodiscard]] ui::Label *statusLabel() const { return status_; }
+    [[nodiscard]] ui::ComboBox *toolCombo() const { return tool_; }
+    [[nodiscard]] ui::Button *fillSelectionButton() const { return fillSelection_; }
     [[nodiscard]] TextTool tool() const;
     void setTool(TextTool tool);
     // Shapes in the chosen block with the chosen number, each one undo step.
@@ -88,59 +85,57 @@ public:
     bool duplicateSelectedObject();
     bool removeSelectedObject();
     bool save();
-    bool saveAs(const QString &path);
-    std::function<bool(const QString &)> canSaveAs;
+    bool saveAs(const std::string &path);
+    std::function<bool(const std::string &)> canSaveAs;
 
     // Replaceable for tests.
-    std::function<void(const QString &)> showError;
+    std::function<void(const std::string &)> showError;
     std::function<bool()> confirmDiscard;
-    std::function<QString(const QString &suggested)> saveAsPath;
+    std::function<std::string(const std::string &suggested)> saveAsPath;
 
 protected:
-    void closeEvent(QCloseEvent *event) override;
+    bool closing() override;
 
 private:
-    TextWorldEditor(QString path, std::string text, QWidget *parent);
+    TextWorldEditor(std::string path, std::string text, ui::Window *owner);
     void refresh();
     [[nodiscard]] SectionKind currentLayer() const;
-    bool write(const QString &path, bool checkDisk);
+    bool write(const std::string &path, bool checkDisk);
 
-    QString path_;
+    std::string path_;
     std::unique_ptr<TextWorldDocument> document_;
     // The text as last read from or written to the file.
     std::string disk_;
     bool refreshing_ = false;
     TextWorldCanvas *canvas_ = nullptr;
-    QComboBox *layer_ = nullptr;
-    QSpinBox *value_ = nullptr;
-    QTableWidget *objects_ = nullptr;
-    QListWidget *problems_ = nullptr;
-    QLabel *status_ = nullptr;
-    QPushButton *save_ = nullptr;
-    QPushButton *undo_ = nullptr;
-    QPushButton *redo_ = nullptr;
-    QPushButton *addObject_ = nullptr;
-    QPushButton *duplicateObject_ = nullptr;
-    QPushButton *removeObject_ = nullptr;
-    QComboBox *tool_ = nullptr;
-    QPushButton *fillSelection_ = nullptr;
+    ui::ComboBox *layer_ = nullptr;
+    ui::SpinBox *value_ = nullptr;
+    ui::TreeBox *objects_ = nullptr;
+    ui::ListBox *problems_ = nullptr;
+    ui::Label *status_ = nullptr;
+    ui::Button *save_ = nullptr;
+    ui::Button *undo_ = nullptr;
+    ui::Button *redo_ = nullptr;
+    ui::Button *addObject_ = nullptr;
+    ui::Button *duplicateObject_ = nullptr;
+    ui::Button *removeObject_ = nullptr;
+    ui::ComboBox *tool_ = nullptr;
+    ui::Button *fillSelection_ = nullptr;
     std::optional<CellRect> selection_;
     std::optional<CellPos> dragStart_;
     std::optional<CellPos> dragLast_;
-    QSpinBox *region_ = nullptr;
-    QSpinBox *direction_ = nullptr;
-    QSpinBox *startX_ = nullptr;
-    QSpinBox *startY_ = nullptr;
+    ui::SpinBox *region_ = nullptr;
+    ui::SpinBox *direction_ = nullptr;
+    ui::SpinBox *startX_ = nullptr;
+    ui::SpinBox *startY_ = nullptr;
 };
 
 // The map: Decor cells as coloured squares (the number inside when there is
 // room), BigDecor cells as outlines, objects as circles with their type and
 // the start as a diamond.
-class TextWorldCanvas final : public QWidget {
-    Q_OBJECT
-
+class TextWorldCanvas final : public ui::Painted {
 public:
-    explicit TextWorldCanvas(QWidget *parent = nullptr);
+    TextWorldCanvas();
     void setWorld(const TextWorld *world);
     void setCellSize(int pixels);
     [[nodiscard]] int cellSize() const { return cell_; }
@@ -150,18 +145,16 @@ public:
     void setSelection(std::optional<CellRect> selection);
     [[nodiscard]] const std::vector<CellPos> &preview() const { return preview_; }
 
-signals:
+public:
     // A press on a cell (the right button picks), each further cell a drag
     // with the left button reaches, and the end of the drag.
-    void cellPressed(int x, int y, bool pick);
-    void cellDragged(int x, int y);
-    void dragReleased();
+    Signal<int, int, bool> cellPressed;
+    Signal<int, int> cellDragged;
+    Signal<> dragReleased;
 
 protected:
-    void paintEvent(QPaintEvent *event) override;
-    void mousePressEvent(QMouseEvent *event) override;
-    void mouseMoveEvent(QMouseEvent *event) override;
-    void mouseReleaseEvent(QMouseEvent *event) override;
+    void paint(GraphicsContext &graphics, double width, double height) override;
+    void resized() override;
 
 private:
     const TextWorld *world_ = nullptr;

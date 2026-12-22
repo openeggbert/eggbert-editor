@@ -1,76 +1,76 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "png_export_dialog.hpp"
 
-#include <QCheckBox>
-#include <QComboBox>
-#include <QDialogButtonBox>
-#include <QFormLayout>
-#include <QLabel>
-#include <QVBoxLayout>
+#include "base/text.hpp"
+#include "base/translation.hpp"
+#include "ui/containers.hpp"
+#include "ui/controls.hpp"
+#include "ui/dialog.hpp"
 
 namespace eggbert {
 
-PngExportDialog::PngExportDialog(const RenderOptions &initial,
-                                 std::shared_ptr<const GameAssets> available, QWidget *parent)
-    : QDialog(parent), available_(std::move(available)) {
-    setWindowTitle(tr("Export World PNG"));
-    auto *layout = new QVBoxLayout(this);
-    auto *form = new QFormLayout;
-    layout->addLayout(form);
+namespace {
 
-    scale_ = new QComboBox(this);
-    scale_->setObjectName(QStringLiteral("pngScaleCombo"));
+Phrase tr(std::string_view text, int count = -1) {
+    return translate("eggbert::PngExportDialog", text, count);
+}
+
+} // namespace
+
+PngExportDialog::PngExportDialog(const RenderOptions &initial,
+                                 std::shared_ptr<const GameAssets> available, ui::Window *owner)
+    : ui::Dialog(owner), available_(std::move(available)) {
+    setWindowTitle(tr("Export World PNG"));
+    auto *column = layout();
+    auto *form = column->make<ui::Form>();
+
+    scale_ = form->makeRow<ui::ComboBox>(tr("Size"));
+    scale_->setObjectName("pngScaleCombo");
     for (const int pixels : {64, 32, 16, 8, 4, 2}) {
         scale_->addItem(pixels == 64 ? tr("Native: 64 pixels per cell")
                                      : tr("%1 pixels per cell").arg(pixels),
                         pixels);
     }
-    form->addRow(tr("Size"), scale_);
 
-    const auto addBox = [&](const QString &name, const QString &text, bool checked) {
-        auto *box = new QCheckBox(text, this);
+    const auto addBox = [&](const std::string &name, const std::string &text, bool checked) {
+        auto *box = form->makeWide<ui::CheckBox>(text);
         box->setObjectName(name);
         box->setChecked(checked);
-        form->addRow(box);
-        connect(box, &QCheckBox::toggled, this, [this] { refresh(); });
+        box->toggled.connect([this] { refresh(); });
         return box;
     };
-    foreground_ = addBox(QStringLiteral("pngForeground"), tr("Foreground layer"),
+    foreground_ = addBox("pngForeground", tr("Foreground layer"),
                          initial.showForeground);
-    bigDecor_ = addBox(QStringLiteral("pngBigDecor"), tr("bigDecor layer"), initial.showBigDecor);
-    objects_ = addBox(QStringLiteral("pngObjects"), tr("Objects"), initial.showObjects);
-    starts_ = addBox(QStringLiteral("pngStarts"), tr("Player starts"), initial.showStarts);
-    paths_ = addBox(QStringLiteral("pngPaths"), tr("Motion paths"), initial.showPaths);
-    grid_ = addBox(QStringLiteral("pngGrid"), tr("Grid"), initial.showGrid);
-    labels_ = addBox(QStringLiteral("pngLabels"), tr("Value labels (large sizes only)"),
+    bigDecor_ = addBox("pngBigDecor", tr("bigDecor layer"), initial.showBigDecor);
+    objects_ = addBox("pngObjects", tr("Objects"), initial.showObjects);
+    starts_ = addBox("pngStarts", tr("Player starts"), initial.showStarts);
+    paths_ = addBox("pngPaths", tr("Motion paths"), initial.showPaths);
+    grid_ = addBox("pngGrid", tr("Grid"), initial.showGrid);
+    labels_ = addBox("pngLabels", tr("Value labels (large sizes only)"),
                      initial.showLabels);
-    transparent_ = addBox(QStringLiteral("pngTransparent"), tr("Transparent background"), false);
-    artwork_ = addBox(QStringLiteral("pngArtwork"), tr("Draw with game artwork"),
+    transparent_ = addBox("pngTransparent", tr("Transparent background"), false);
+    artwork_ = addBox("pngArtwork", tr("Draw with game artwork"),
                       available_ != nullptr && initial.artwork != nullptr);
     artwork_->setEnabled(available_ != nullptr && available_->usable());
-    backdrop_ = addBox(QStringLiteral("pngBackdrop"), tr("Backdrop picture (with game artwork)"),
+    backdrop_ = addBox("pngBackdrop", tr("Backdrop picture (with game artwork)"),
                        initial.showBackdrop);
     const auto syncBackdrop = [this] {
         backdrop_->setEnabled(artwork_->isEnabled() && artwork_->isChecked() &&
                               !transparent_->isChecked());
     };
-    connect(artwork_, &QCheckBox::toggled, this, syncBackdrop);
-    connect(transparent_, &QCheckBox::toggled, this, syncBackdrop);
+    artwork_->toggled.connect(syncBackdrop);
+    transparent_->toggled.connect(syncBackdrop);
     syncBackdrop();
 
-    selectionOnly_ = addBox(QStringLiteral("pngSelectionOnly"), tr("Selected cells only"), false);
+    selectionOnly_ = addBox("pngSelectionOnly", tr("Selected cells only"), false);
     selectionOnly_->setEnabled(false);
 
-    estimate_ = new QLabel(this);
-    estimate_->setObjectName(QStringLiteral("pngEstimate"));
+    estimate_ = column->make<ui::Label>();
+    estimate_->setObjectName("pngEstimate");
     estimate_->setWordWrap(true);
-    layout->addWidget(estimate_);
 
-    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel, this);
-    connect(buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
-    connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
-    layout->addWidget(buttons);
-    connect(scale_, &QComboBox::currentIndexChanged, this, [this] { refresh(); });
+    addButtons({ui::Standard::save, ui::Standard::cancel});
+    scale_->currentIndexChanged.connect([this] { refresh(); });
     refresh();
 }
 
@@ -110,7 +110,7 @@ PngExportOptions PngExportDialog::options() const {
     return options;
 }
 
-QString PngExportDialog::estimateText() const {
+std::string PngExportDialog::estimateText() const {
     return estimate_->text();
 }
 
@@ -120,9 +120,8 @@ void PngExportDialog::refresh() {
                    "is written.")
                     .arg(estimate.width)
                     .arg(estimate.height)
-                    .arg(QString::number(
-                        static_cast<double>(estimate.imageBytes) / (1024.0 * 1024.0), 'f', 1));
-    text += QLatin1Char(' ') +
+                    .arg(text::fixed(static_cast<double>(estimate.imageBytes) / (1024.0 * 1024.0), 1));
+    text += ' ' +
             (options().render.artwork != nullptr
                  ? tr("It will contain artwork from your game directory. That artwork is "
                       "copyrighted by its owners: keep such pictures for your own use unless you "

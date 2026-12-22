@@ -1,22 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 
-#include <QWidget>
 
+#include <array>
 #include <memory>
 #include <optional>
 
+#include "base/signal.hpp"
+#include "ui/containers.hpp"
+#include "ui/controls.hpp"
+#include "ui/list_box.hpp"
 #include "world/layout.hpp"
-
-class QAbstractButton;
-class QButtonGroup;
-class QCheckBox;
-class QComboBox;
-class QLabel;
-class QGroupBox;
-class QListWidget;
-class QPushButton;
-class QTabWidget;
 
 namespace eggbert {
 
@@ -28,11 +22,9 @@ class GameAssets;
 // when it is loaded and are schematic swatches otherwise, so the panel never
 // needs game data. Choosing is reported by signals; the panel itself changes
 // nothing in a document.
-class PalettePanel final : public QWidget {
-    Q_OBJECT
-
+class PalettePanel final : public ui::Column {
 public:
-    explicit PalettePanel(QWidget *parent = nullptr);
+    PalettePanel();
 
     // What to offer. `artwork` may be null. Rebuilds only when something
     // changed.
@@ -40,8 +32,8 @@ public:
                     std::shared_ptr<const GameAssets> artwork);
     // Marks the current choices without emitting signals.
     void setCurrentTile(int value);
-    void setCurrentPreset(const QString &id, std::optional<std::int16_t> appearance = {});
-    void setCurrentBrush(const QString &id);
+    void setCurrentPreset(const std::string &id, std::optional<std::int16_t> appearance = {});
+    void setCurrentBrush(const std::string &id);
     // What the World tab shows as the document's current settings.
     struct WorldState {
         bool available = false; // a document with a complete header
@@ -54,14 +46,14 @@ public:
     };
     void setWorldState(const WorldState &state);
     // Text under the music list and which music number is playing (0: none).
-    void setMusicStatus(const QString &text, int playingNumber, bool canPlay);
+    void setMusicStatus(const std::string &text, int playingNumber, bool canPlay);
     [[nodiscard]] bool playWhenChosen() const;
 
-    [[nodiscard]] QListWidget *backdropList() const { return backdrops_; }
-    [[nodiscard]] QListWidget *musicList() const { return music_; }
-    [[nodiscard]] QAbstractButton *sizeButton(bool horizontally, bool vertically) const;
-    [[nodiscard]] QPushButton *playButton() const { return play_; }
-    [[nodiscard]] QString musicStatus() const;
+    [[nodiscard]] ui::ListBox *backdropList() const { return backdrops_; }
+    [[nodiscard]] ui::ListBox *musicList() const { return music_; }
+    [[nodiscard]] ui::ToggleButton *sizeButton(bool horizontally, bool vertically) const;
+    [[nodiscard]] ui::Button *playButton() const { return play_; }
+    [[nodiscard]] std::string musicStatus() const;
     static constexpr int backdropThumbnailWidth = 96;
     static constexpr int backdropThumbnailHeight = 72;
 
@@ -74,45 +66,45 @@ public:
     // Group strips above the grids: the games' own editor groups plus
     // "all" (and, for tiles, "other") entries. Selecting a group only
     // changes what the grid below shows.
-    [[nodiscard]] QListWidget *tileGroupList() const { return tileGroups_; }
-    [[nodiscard]] QListWidget *objectGroupList() const { return objectGroups_; }
+    [[nodiscard]] ui::ListBox *tileGroupList() const { return tileGroups_; }
+    [[nodiscard]] ui::ListBox *objectGroupList() const { return objectGroups_; }
     // Shows a group by its id; false when there is no such group. The ids
     // of the built-in groups are the constants below.
-    bool showTileGroup(const QString &id);
-    bool showObjectGroup(const QString &id);
-    [[nodiscard]] QString currentTileGroup() const { return tileGroup_; }
-    [[nodiscard]] QString currentObjectGroup() const { return objectGroup_; }
+    bool showTileGroup(const std::string &id);
+    bool showObjectGroup(const std::string &id);
+    [[nodiscard]] std::string currentTileGroup() const { return tileGroup_; }
+    [[nodiscard]] std::string currentObjectGroup() const { return objectGroup_; }
     static constexpr const char *allForegroundGroup = "@all-foreground";
     static constexpr const char *otherForegroundGroup = "@other-foreground";
     static constexpr const char *allBigDecorGroup = "@all-bigdecor";
     static constexpr const char *allObjectsGroup = "@all-objects";
 
-    [[nodiscard]] QListWidget *tileList() const { return tiles_; }
-    [[nodiscard]] QListWidget *objectList() const { return objects_; }
-    [[nodiscard]] QListWidget *brushList() const { return brushes_; }
-    [[nodiscard]] QTabWidget *tabs() const { return tabs_; }
+    [[nodiscard]] ui::ListBox *tileList() const { return tiles_; }
+    [[nodiscard]] ui::ListBox *objectList() const { return objects_; }
+    [[nodiscard]] ui::ListBox *brushList() const { return brushes_; }
+    [[nodiscard]] ui::TabBox *tabs() const { return tabs_; }
     [[nodiscard]] bool showsArtwork() const { return artwork_ != nullptr; }
     [[nodiscard]] bool hintVisible() const;
-    [[nodiscard]] QString hintText() const;
+    [[nodiscard]] std::string hintText() const;
 
     static constexpr int tileThumbnailSize = 48;
     static constexpr int objectThumbnailSize = 56;
 
-signals:
+public:
     // `layer` is the SectionKind the tile belongs to (a group decides it).
-    void tileChosen(int layer, int value);
-    void presetChosen(const QString &id);
-    void presetPictureChosen(const QString &id, int picture);
-    void presetChannelChosen(const QString &id, int channel);
-    void brushChosen(const QString &id);
-    void artworkDirectoryRequested();
+    Signal<int, int> tileChosen;
+    Signal<const std::string &> presetChosen;
+    Signal<const std::string &, int> presetPictureChosen;
+    Signal<const std::string &, int> presetChannelChosen;
+    Signal<const std::string &> brushChosen;
+    Signal<> artworkDirectoryRequested;
     // The World tab: each is a request to change the header.
-    void worldSizeChosen(bool scrollsHorizontally, bool scrollsVertically);
-    void regionChosen(int region);
-    void musicChosen(int music);
+    Signal<bool, bool> worldSizeChosen;
+    Signal<int> regionChosen;
+    Signal<int> musicChosen;
     // Listen to a music number / stop listening; changes nothing stored.
-    void musicPlayRequested(int music);
-    void musicStopRequested();
+    Signal<int> musicPlayRequested;
+    Signal<> musicStopRequested;
 
 private:
     void rebuild();
@@ -121,7 +113,8 @@ private:
     void rebuildObjectGroups();
     void rebuildObjects();
     void rebuildWorld();
-    [[nodiscard]] SectionKind tileGroupLayer(const QString &id) const;
+    void showSize();
+    [[nodiscard]] SectionKind tileGroupLayer(const std::string &id) const;
 
     GameProfile profile_ = GameProfile::unknown;
     SectionKind layer_ = SectionKind::foreground;
@@ -129,29 +122,29 @@ private:
     bool built_ = false;
     bool hasWorld_ = true;
 
-    QLabel *hint_ = nullptr;
-    QPushButton *chooseDirectory_ = nullptr;
-    QTabWidget *tabs_ = nullptr;
-    QString tileGroup_ = QString::fromLatin1(allForegroundGroup);
-    QString objectGroup_ = QString::fromLatin1(allObjectsGroup);
-    QListWidget *tileGroups_ = nullptr;
-    QListWidget *objectGroups_ = nullptr;
-    QListWidget *tiles_ = nullptr;
-    QListWidget *objects_ = nullptr;
-    QComboBox *appearance_ = nullptr;
-    QString appearanceId_;
-    QString currentPresetId_;
+    ui::Label *hint_ = nullptr;
+    ui::Button *chooseDirectory_ = nullptr;
+    ui::TabBox *tabs_ = nullptr;
+    std::string tileGroup_ = allForegroundGroup;
+    std::string objectGroup_ = allObjectsGroup;
+    ui::ListBox *tileGroups_ = nullptr;
+    ui::ListBox *objectGroups_ = nullptr;
+    ui::ListBox *tiles_ = nullptr;
+    ui::ListBox *objects_ = nullptr;
+    ui::ComboBox *appearance_ = nullptr;
+    std::string appearanceId_;
+    std::string currentPresetId_;
     std::optional<std::int16_t> currentAppearance_;
-    QListWidget *brushes_ = nullptr;
-    QListWidget *backdrops_ = nullptr;
-    QListWidget *music_ = nullptr;
-    QPushButton *play_ = nullptr;
-    QCheckBox *playWhenChosen_ = nullptr;
-    QLabel *musicStatus_ = nullptr;
-    QLabel *worldNote_ = nullptr;
-    QGroupBox *sizeBox_ = nullptr;
-    QGroupBox *musicBox_ = nullptr;
-    QButtonGroup *sizeGroup_ = nullptr;
+    ui::ListBox *brushes_ = nullptr;
+    ui::ListBox *backdrops_ = nullptr;
+    ui::ListBox *music_ = nullptr;
+    ui::Button *play_ = nullptr;
+    ui::CheckBox *playWhenChosen_ = nullptr;
+    ui::Label *musicStatus_ = nullptr;
+    ui::Label *worldNote_ = nullptr;
+    ui::GroupBox *sizeBox_ = nullptr;
+    ui::GroupBox *musicBox_ = nullptr;
+    std::array<ui::ToggleButton *, 4> sizes_{}; // bit 0 horizontally, bit 1 vertically
     WorldState world_;
     int playing_ = 0;
 };

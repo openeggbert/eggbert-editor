@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 
-#include <QImage>
-
+#include "app/picture.hpp"
 #include "world/stamp.hpp"
 
 namespace eggbert {
@@ -14,6 +13,6 @@ inline constexpr int stampThumbnailSide = 96;
 // Foreground tiles in their schematic colours, bigDecor tiles where no
 // foreground tile covers them, a dot per object start; holes transparent.
 // Never drawn with game artwork.
-[[nodiscard]] QImage stampThumbnail(const Stamp &stamp, int side);
+[[nodiscard]] Picture stampThumbnail(const Stamp &stamp, int side);
 
 } // namespace eggbert

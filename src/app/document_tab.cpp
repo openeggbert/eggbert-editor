@@ -1,60 +1,61 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "document_tab.hpp"
 
-#include "app/catalog_texts.hpp"
-#include "app/core_texts.hpp"
-
-#include <QApplication>
-#include <QMenu>
-#include <QFileInfo>
-#include <QKeyEvent>
-#include <QLabel>
-#include <QVBoxLayout>
-
 #include <algorithm>
 #include <utility>
 
+#include "app/catalog_texts.hpp"
+#include "app/core_texts.hpp"
+#include "base/files.hpp"
+#include "base/text.hpp"
+#include "base/translation.hpp"
+#include "ui/action.hpp"
+#include "ui/controls.hpp"
 #include "world/world_stats.hpp"
 
 namespace eggbert {
 
 namespace {
 
-QString fromView(std::string_view text) {
-    return QString::fromUtf8(text.data(), static_cast<qsizetype>(text.size()));
+Phrase tr(std::string_view text, int count = -1) {
+    return translate("eggbert::DocumentTab", text, count);
+}
+
+std::string fromView(std::string_view text) {
+    return std::string(text);
 }
 
 } // namespace
 
-QString editErrorText(const EditFailure &failure) {
+std::string editErrorText(const EditFailure &failure) {
     switch (failure.error) {
     case EditError::readOnly:
-        return DocumentTab::tr("This document is read-only.");
+        return tr("This document is read-only.");
     case EditError::emptyTransaction:
-        return DocumentTab::tr("Nothing would change.");
+        return tr("Nothing would change.");
     case EditError::malformedChange:
     case EditError::unsortedOrOverlapping:
-        return DocumentTab::tr("Internal error: malformed change at offset %1.")
+        return tr("Internal error: malformed change at offset %1.")
             .arg(failure.offset);
     case EditError::outsideLayout:
-        return DocumentTab::tr("The change at offset %1 is outside the world layout.")
+        return tr("The change at offset %1 is outside the world layout.")
             .arg(failure.offset);
     case EditError::protectedRange:
-        return DocumentTab::tr("Offset %1 is in a preserved range and cannot be edited.")
+        return tr("Offset %1 is in a preserved range and cannot be edited.")
             .arg(failure.offset);
     case EditError::staleBeforeBytes:
-        return DocumentTab::tr("The document changed underneath this edit (offset %1).")
+        return tr("The document changed underneath this edit (offset %1).")
             .arg(failure.offset);
     }
     return {};
 }
 
-QString layerDisplayName(SectionKind layer) {
+std::string layerDisplayName(SectionKind layer) {
     switch (layer) {
     case SectionKind::foreground:
-        return DocumentTab::tr("foreground");
+        return tr("foreground");
     case SectionKind::bigDecor:
-        return DocumentTab::tr("bigDecor");
+        return tr("bigDecor");
     case SectionKind::header:
     case SectionKind::objects:
         break;
@@ -62,53 +63,56 @@ QString layerDisplayName(SectionKind layer) {
     return {};
 }
 
-QString profileDisplayName(GameProfile profile) {
+std::string profileDisplayName(GameProfile profile) {
     switch (profile) {
     case GameProfile::unknown:
-        return DocumentTab::tr("Profile not chosen");
+        return tr("Profile not chosen");
     case GameProfile::speedyBlupi1:
-        return DocumentTab::tr("Speedy Blupi / Eggbert 1");
+        return tr("Speedy Blupi / Eggbert 1");
     case GameProfile::speedyBlupi2:
-        return DocumentTab::tr("Speedy Blupi II / Eggbert 2");
+        return tr("Speedy Blupi II / Eggbert 2");
     case GameProfile::mobileEggbert:
-        return DocumentTab::tr("Mobile Eggbert");
+        return tr("Mobile Eggbert");
     }
     return {};
 }
 
-DocumentTab::DocumentTab(std::unique_ptr<DocumentFile> file, QWidget *parent)
-    : QWidget(parent), file_(std::move(file)) {
-    auto *layout = new QVBoxLayout(this);
-    layout->setContentsMargins(0, 0, 0, 0);
-    layout->setSpacing(0);
+DocumentTab::DocumentTab(std::unique_ptr<DocumentFile> file) : file_(std::move(file)) {
+    setSpacing(0);
 
-    banner_ = new QLabel(this);
-    banner_->setObjectName(QStringLiteral("documentBanner"));
+    banner_ = make<ui::Label>();
+    banner_->setObjectName("documentBanner");
     banner_->setWordWrap(true);
-    banner_->setTextFormat(Qt::PlainText);
-    banner_->setMargin(6);
-    banner_->setStyleSheet(
-        QStringLiteral("QLabel { background: #5a4a12; color: #ffe9a8; }"));
-    layout->addWidget(banner_);
+    banner_->setStyle("-fx-background-color: #5a4a12; -fx-text-fill: #ffe9a8; -fx-padding: 6;");
 
-    canvas_ = new WorldCanvas(&file_->document(), this);
-    layout->addWidget(canvas_, 1);
-    canvas_->setContextMenuPolicy(Qt::CustomContextMenu);
-    connect(canvas_, &QWidget::customContextMenuRequested, this, &DocumentTab::inspectAt);
-    setFocusProxy(canvas_);
+    canvas_ = makeStretched<WorldCanvas>(&file_->document());
+    canvas_->contextMenuRequested.connect([this](Pixel pixel) { inspectAt(pixel); });
+    addEventHandler(cnaui::scene::input::KeyEvent::KEY_PRESSED,
+                    [this](cnaui::scene::input::KeyEvent &event) {
+                        if (event.getCode() != cnaui::scene::input::KeyCode::ESCAPE) {
+                            return;
+                        }
+                        if (movingSection_) {
+                            cancelSectionDrag();
+                            event.consume();
+                        } else if (pendingStamp_) {
+                            cancelStampPlacement();
+                            event.consume();
+                        }
+                    });
 
-    connect(canvas_, &WorldCanvas::toolPressed, this, &DocumentTab::onToolPressed);
-    connect(canvas_, &WorldCanvas::toolDragged, this, &DocumentTab::onToolDragged);
-    connect(canvas_, &WorldCanvas::releasedOutsideMap, this, &DocumentTab::cancelSectionDrag);
-    connect(canvas_, &WorldCanvas::toolReleased, this, &DocumentTab::onToolReleased);
+    canvas_->toolPressed.connect([this](CellPos cell) { onToolPressed(cell); });
+    canvas_->toolDragged.connect([this](CellPos cell) { onToolDragged(cell); });
+    canvas_->releasedOutsideMap.connect([this] { cancelSectionDrag(); });
+    canvas_->toolReleased.connect([this] { onToolReleased(); });
 
-    connect(canvas_, &WorldCanvas::cursorCellChanged, this, [this] {
+    canvas_->cursorCellChanged.connect([this] {
         if (pendingStamp_) {
             showStampGhost(canvas_->cursorCell());
         }
     });
     // Hovering with the adaptive brush shows every cell a click would change.
-    connect(canvas_, &WorldCanvas::hoveredCellChanged, this, [this] {
+    canvas_->hoveredCellChanged.connect([this] {
         if (pendingStamp_) {
             showStampGhost(canvas_->hoveredCell().value_or(canvas_->cursorCell()));
             return;
@@ -127,16 +131,16 @@ DocumentTab::DocumentTab(std::unique_ptr<DocumentFile> file, QWidget *parent)
         canvas_->setPreviewCells(std::move(cells));
     });
     variants_ = std::make_unique<SeededVariants>(
-        static_cast<std::uint32_t>(reinterpret_cast<quintptr>(this) >> 4) ^ 0x5EED1234u);
+        static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(this) >> 4) ^ 0x5EED1234u);
 
     canvas_->setToolActive(false);
     updateBanner();
 }
 
-QString DocumentTab::title() const {
-    auto name = QFileInfo(file_->path()).fileName();
+std::string DocumentTab::title() const {
+    auto name = files::name(file_->path());
     if (document().isModified()) {
-        name += QLatin1Char('*');
+        name += '*';
     }
     return name;
 }
@@ -151,7 +155,7 @@ void DocumentTab::setProfile(GameProfile profile) {
     placeChannel_.reset();
     canvas_->setProfile(profile);
     canvas_->update();
-    emit profileChanged();
+    profileChanged();
 }
 
 void DocumentTab::setTool(Tool tool) {
@@ -164,7 +168,7 @@ void DocumentTab::setTool(Tool tool) {
     }
     tool_ = tool;
     canvas_->setToolActive(tool != Tool::browse);
-    emit toolStateChanged();
+    toolStateChanged();
 }
 
 bool DocumentTab::setActiveLayer(SectionKind layer) {
@@ -173,18 +177,18 @@ bool DocumentTab::setActiveLayer(SectionKind layer) {
     }
     if (activeLayer_ != layer) {
         activeLayer_ = layer;
-        emit toolStateChanged();
+        toolStateChanged();
     }
     return true;
 }
 
-bool DocumentTab::replaceBytes(std::span<const std::byte> wanted, const QString &label) {
+bool DocumentTab::replaceBytes(std::span<const std::byte> wanted, const std::string &label) {
     const auto current = document().currentBytes();
     if (wanted.size() != current.size()) {
         return false;
     }
     Transaction transaction;
-    transaction.label = label.toStdString();
+    transaction.label = label;
     for (const auto &range : differingRanges(current, wanted)) {
         ByteChange change;
         change.offset = range.offset;
@@ -212,9 +216,9 @@ bool DocumentTab::applyWithPolicy(Transaction transaction, EditPolicy policy) {
     const auto result = document().apply(std::move(transaction), policy);
     if (!result) {
         if (result.error().error == EditError::readOnly) {
-            emit statusMessage(fromView(writeAccessReason(document().writeAccess())));
+            statusMessage(fromView(writeAccessReason(document().writeAccess())));
         } else if (result.error().error != EditError::emptyTransaction) {
-            emit statusMessage(editErrorText(result.error()));
+            statusMessage(editErrorText(result.error()));
         }
         return false;
     }
@@ -248,13 +252,13 @@ void DocumentTab::notifyDocumentChanged() {
         }
     }
     canvas_->setDocument(&document());
-    emit documentChanged();
+    documentChanged();
 }
 
 void DocumentTab::replaceFile(std::unique_ptr<DocumentFile> file) {
     file_ = std::move(file);
     canvas_->setDocument(&file_->document());
-    emit documentReplaced();
+    documentReplaced();
     if (!document().view().layer(activeLayer_)) {
         activeLayer_ = SectionKind::foreground;
     }
@@ -265,14 +269,14 @@ void DocumentTab::replaceFile(std::unique_ptr<DocumentFile> file) {
     selectNone();
     setSelectedSlot(std::nullopt);
     updateBanner();
-    emit toolStateChanged();
+    toolStateChanged();
     notifyDocumentChanged();
 }
 
 void DocumentTab::setTileId(std::int16_t id) {
     if (tileId_ != id) {
         tileId_ = id;
-        emit toolStateChanged();
+        toolStateChanged();
     }
 }
 
@@ -287,7 +291,7 @@ void DocumentTab::setLayerLocked(SectionKind layer, bool locked) {
     } else if (layer == SectionKind::bigDecor) {
         bigDecorLocked_ = locked;
     }
-    emit toolStateChanged();
+    toolStateChanged();
 }
 
 void DocumentTab::setIsolated(bool isolated) {
@@ -307,16 +311,16 @@ void DocumentTab::setIsolated(bool isolated) {
         canvas_->setRenderOptions(*isolated_);
         isolated_.reset();
     }
-    emit toolStateChanged();
+    toolStateChanged();
 }
 
 bool DocumentTab::canEditActiveLayer() {
     if (!document().isWritable()) {
-        emit statusMessage(fromView(writeAccessReason(document().writeAccess())));
+        statusMessage(fromView(writeAccessReason(document().writeAccess())));
         return false;
     }
     if (isLayerLocked(activeLayer_)) {
-        emit statusMessage(
+        statusMessage(
             tr("The %1 layer is locked.").arg(layerDisplayName(activeLayer_)));
         return false;
     }
@@ -327,12 +331,12 @@ const CellMask *DocumentTab::limit() const {
     return selection_.empty() ? nullptr : &selection_;
 }
 
-bool DocumentTab::commit(EditBuilder &builder, std::size_t cellsChanged, const QString &label,
+bool DocumentTab::commit(EditBuilder &builder, std::size_t cellsChanged, const std::string &label,
                          std::uint64_t mergeKey, bool confirmOverwrite) {
     if (!builder.hasChanges()) {
         return false;
     }
-    auto transaction = builder.build(label.toStdString(), mergeKey);
+    auto transaction = builder.build(label, mergeKey);
     if ((cellsChanged > broadEditCells || confirmOverwrite) && confirmBroadEdit) {
         BroadEditPreview preview;
         preview.label = label;
@@ -349,7 +353,7 @@ bool DocumentTab::commit(EditBuilder &builder, std::size_t cellsChanged, const Q
 }
 
 bool DocumentTab::paintStroke(std::span<const CellPos> cells, std::int16_t value,
-                              const QString &label, std::uint64_t mergeKey) {
+                              const std::string &label, std::uint64_t mergeKey) {
     if (!canEditActiveLayer()) {
         return false;
     }
@@ -359,7 +363,7 @@ bool DocumentTab::paintStroke(std::span<const CellPos> cells, std::int16_t value
         return false;
     }
     // Strokes grow cell by cell and are never "broad" in one step.
-    return applyTransaction(builder.build(label.toStdString(), mergeKey));
+    return applyTransaction(builder.build(label, mergeKey));
 }
 
 bool DocumentTab::pencilAt(CellPos cell, std::uint64_t mergeKey) {
@@ -377,7 +381,7 @@ bool DocumentTab::pickAt(CellPos cell) {
         return false;
     }
     setTileId(*value);
-    emit statusMessage(tr("Picked value %1 from the %2 layer at (%3, %4)")
+    statusMessage(tr("Picked value %1 from the %2 layer at (%3, %4)")
                            .arg(*value)
                            .arg(layerDisplayName(activeLayer_))
                            .arg(cell.x)
@@ -416,7 +420,7 @@ bool DocumentTab::fillAt(CellPos cell) {
 
 bool DocumentTab::applyMetadataEdit(const Metadata &metadata) {
     if (!document().isWritable()) {
-        emit statusMessage(fromView(writeAccessReason(document().writeAccess())));
+        statusMessage(fromView(writeAccessReason(document().writeAccess())));
         return false;
     }
     auto wanted = metadata;
@@ -431,7 +435,7 @@ bool DocumentTab::applyMetadataEdit(const Metadata &metadata) {
     if (!applyMetadata(builder, wanted) || !builder.hasChanges()) {
         return false;
     }
-    return applyTransaction(builder.build(tr("Edit Metadata").toStdString()));
+    return applyTransaction(builder.build(tr("Edit Metadata")));
 }
 
 void DocumentTab::setActiveStart(std::size_t index) {
@@ -440,13 +444,13 @@ void DocumentTab::setActiveStart(std::size_t index) {
     }
     if (index < 4 && index != activeStart_) {
         activeStart_ = index;
-        emit toolStateChanged();
+        toolStateChanged();
     }
 }
 
 bool DocumentTab::placeStartAt(CellPos cell) {
     if (!document().isWritable()) {
-        emit statusMessage(fromView(writeAccessReason(document().writeAccess())));
+        statusMessage(fromView(writeAccessReason(document().writeAccess())));
         return false;
     }
     const auto header = document().view().header();
@@ -454,7 +458,7 @@ bool DocumentTab::placeStartAt(CellPos cell) {
         return false;
     }
     EditBuilder builder(document());
-    QString label;
+    std::string label;
     if (*header->blupiPos(activeStart_) == startPositionForCell(cell)) {
         toggleStartDirection(builder, activeStart_);
         label = tr("Turn Start %1").arg(activeStart_ + 1);
@@ -470,12 +474,12 @@ bool DocumentTab::placeStartAt(CellPos cell) {
     if (!builder.hasChanges()) {
         return false;
     }
-    return applyTransaction(builder.build(label.toStdString()));
+    return applyTransaction(builder.build(label));
 }
 
 bool DocumentTab::copyActiveStartToAll() {
     if (!document().isWritable()) {
-        emit statusMessage(fromView(writeAccessReason(document().writeAccess())));
+        statusMessage(fromView(writeAccessReason(document().writeAccess())));
         return false;
     }
     EditBuilder builder(document());
@@ -483,30 +487,31 @@ bool DocumentTab::copyActiveStartToAll() {
         return false;
     }
     return applyTransaction(
-        builder.build(tr("Copy Start %1 to All").arg(activeStart_ + 1).toStdString()));
+        builder.build(tr("Copy Start %1 to All").arg(activeStart_ + 1)));
 }
 
-void DocumentTab::setAdaptiveBrush(const QString &id) {
+void DocumentTab::setAdaptiveBrush(const std::string &id) {
     if (adaptiveBrush_ != id) {
         adaptiveBrush_ = id;
-        emit toolStateChanged();
+        toolStateChanged();
     }
 }
 
 void DocumentTab::setCustomBorderRules(
     std::shared_ptr<const std::vector<CustomBorderRule>> rules) {
     customRules_ = std::move(rules);
-    emit toolStateChanged();
+    toolStateChanged();
 }
 
 const CustomBorderRule *DocumentTab::customBorderRule() const {
-    const QLatin1String prefix(customBrushPrefix);
-    if (customRules_ == nullptr || !adaptiveBrush_.startsWith(prefix)) {
+    const std::string_view prefix(customBrushPrefix);
+    if (customRules_ == nullptr || !adaptiveBrush_.starts_with(prefix)) {
         return nullptr;
     }
-    bool ok = false;
-    const auto index = adaptiveBrush_.mid(prefix.size()).toULongLong(&ok);
-    return ok && index < customRules_->size() ? &(*customRules_)[index] : nullptr;
+    const auto index = text::toInteger(adaptiveBrush_.substr(prefix.size()));
+    return index && *index >= 0 && static_cast<std::size_t>(*index) < customRules_->size()
+               ? &(*customRules_)[static_cast<std::size_t>(*index)]
+               : nullptr;
 }
 
 void DocumentTab::setVariantSource(std::unique_ptr<VariantSource> variants) {
@@ -514,13 +519,13 @@ void DocumentTab::setVariantSource(std::unique_ptr<VariantSource> variants) {
 }
 
 std::optional<std::int16_t> DocumentTab::adaptiveValue() const {
-    if (adaptiveBrush_ == QLatin1String(adaptiveTileBrush)) {
+    if (adaptiveBrush_ == adaptiveTileBrush) {
         return tileId_;
     }
-    if (adaptiveBrush_ == QLatin1String(adaptiveEraseBrush)) {
+    if (adaptiveBrush_ == adaptiveEraseBrush) {
         return layout::emptyCell;
     }
-    const auto *family = findAdaptiveFamily(profile_, adaptiveBrush_.toStdString());
+    const auto *family = findAdaptiveFamily(profile_, adaptiveBrush_);
     return family != nullptr ? std::optional<std::int16_t>(family->seed) : std::nullopt;
 }
 
@@ -551,16 +556,16 @@ bool DocumentTab::adaptiveAt(std::span<const CellPos> cells, std::uint64_t merge
     }
     const auto *customRule = customBorderRule();
     if (customRule == nullptr && profile_ == GameProfile::unknown) {
-        emit statusMessage(tr("Choose a game profile first: border rules are verified per game."));
+        statusMessage(tr("Choose a game profile first: border rules are verified per game."));
         return false;
     }
     if (isLayerLocked(SectionKind::foreground)) {
-        emit statusMessage(tr("The %1 layer is locked.").arg(layerDisplayName(SectionKind::foreground)));
+        statusMessage(tr("The %1 layer is locked.").arg(layerDisplayName(SectionKind::foreground)));
         return false;
     }
     const auto value = adaptiveValue();
     if (customRule == nullptr && !value) {
-        emit statusMessage(tr("Choose an adaptive brush of the chosen game first."));
+        statusMessage(tr("Choose an adaptive brush of the chosen game first."));
         return false;
     }
     // The footprint obeys the selection; neighbours outside it may still
@@ -583,12 +588,11 @@ bool DocumentTab::adaptiveAt(std::span<const CellPos> cells, std::uint64_t merge
         return false;
     }
     const auto label = customRule != nullptr ? tr("Custom Border Brush") : tr("Adaptive Brush");
-    if (!applyTransaction(builder.build(label.toStdString(), mergeKey))) {
+    if (!applyTransaction(builder.build(label, mergeKey))) {
         return false;
     }
     if (!result.sideEffects.empty()) {
-        emit statusMessage(tr("%n neighbouring cell(s) outside the brush took a new form", nullptr,
-                              static_cast<int>(result.sideEffects.size())));
+        statusMessage(tr("%n neighbouring cell(s) outside the brush took a new form", static_cast<int>(result.sideEffects.size())));
     }
     return true;
 }
@@ -597,7 +601,7 @@ bool DocumentTab::requireWritable() {
     if (document().isWritable()) {
         return true;
     }
-    emit statusMessage(fromView(writeAccessReason(document().writeAccess())));
+    statusMessage(fromView(writeAccessReason(document().writeAccess())));
     return false;
 }
 
@@ -605,32 +609,32 @@ void DocumentTab::reportObjectError(ObjectOpError error) {
     const auto capacity = poolCapacity(document().view());
     switch (error) {
     case ObjectOpError::poolFull:
-        emit statusMessage(tr("The object pool is full (%1 of %2 slots in use); nothing was "
+        statusMessage(tr("The object pool is full (%1 of %2 slots in use); nothing was "
                               "created.")
                                .arg(capacity.active)
                                .arg(capacity.stored));
         break;
     case ObjectOpError::noObjectPool:
-        emit statusMessage(tr("This document has no complete object pool."));
+        statusMessage(tr("This document has no complete object pool."));
         break;
     case ObjectOpError::invalidSlot:
     case ObjectOpError::slotIsFree:
-        emit statusMessage(tr("That slot holds no object."));
+        statusMessage(tr("That slot holds no object."));
         break;
     case ObjectOpError::outsideMap:
-        emit statusMessage(tr("The position is outside the representable range."));
+        statusMessage(tr("The position is outside the representable range."));
         break;
     case ObjectOpError::notApplicable:
-        emit statusMessage(tr("That operation does not apply to this object."));
+        statusMessage(tr("That operation does not apply to this object."));
         break;
     }
 }
 
-bool DocumentTab::applyObjectEdit(EditBuilder &builder, const QString &label) {
+bool DocumentTab::applyObjectEdit(EditBuilder &builder, const std::string &label) {
     if (!builder.hasChanges()) {
         return false;
     }
-    return applyTransaction(builder.build(label.toStdString()));
+    return applyTransaction(builder.build(label));
 }
 
 void DocumentTab::setSelectedSlot(std::optional<std::size_t> slot) {
@@ -646,24 +650,24 @@ void DocumentTab::setSelectedSlot(std::optional<std::size_t> slot) {
     inspectedObjectCell_.reset();
     selectedSlot_ = slot;
     canvas_->setSelectedSlot(slot);
-    emit objectSelectionChanged();
+    objectSelectionChanged();
 }
 
 const ObjectPreset *DocumentTab::placePreset() const {
-    return findObjectPreset(profile_, placePresetId_.toStdString());
+    return findObjectPreset(profile_, placePresetId_);
 }
 
-void DocumentTab::setPlacePreset(const QString &id, std::optional<std::int16_t> picture,
+void DocumentTab::setPlacePreset(const std::string &id, std::optional<std::int16_t> picture,
                                  std::optional<std::int16_t> channel) {
     if (placePresetId_ != id || placePicture_ != picture || placeChannel_ != channel) {
         placeChannel_ = channel;
         placePicture_ = picture;
         placePresetId_ = id;
-        emit toolStateChanged();
+        toolStateChanged();
     }
 }
 
-QString DocumentTab::objectTypeText(std::int16_t type) const {
+std::string DocumentTab::objectTypeText(std::int16_t type) const {
     const auto info = objectTypeInfo(profile_, type);
     switch (info.status) {
     case ObjectTypeStatus::placeable:
@@ -721,7 +725,7 @@ std::optional<std::size_t> DocumentTab::createObjectAt(CellPos cell,
     }
     const auto *preset = placePreset();
     if (preset == nullptr) {
-        emit statusMessage(profile_ == GameProfile::unknown
+        statusMessage(profile_ == GameProfile::unknown
                                ? tr("Choose a game profile first: object presets are verified "
                                     "per game.")
                                : tr("Choose an object preset first."));
@@ -738,11 +742,11 @@ std::optional<std::size_t> DocumentTab::createObjectAt(CellPos cell,
         return std::nullopt;
     }
     if (!applyTransaction(
-            builder.build(tr("Create %1").arg(catalogText(preset->name)).toStdString()))) {
+            builder.build(tr("Create %1").arg(catalogText(preset->name))))) {
         return std::nullopt;
     }
     setSelectedSlot(*slot);
-    emit statusMessage(tr("Created %1 in slot %2").arg(catalogText(preset->name)).arg(*slot));
+    statusMessage(tr("Created %1 in slot %2").arg(catalogText(preset->name)).arg(*slot));
     return *slot;
 }
 
@@ -769,7 +773,7 @@ bool DocumentTab::duplicateSelectedObject() {
         return false;
     }
     if (!canEditObject(*selectedSlot_)) {
-        emit statusMessage(tr("Only objects of a type verified for the chosen game can be "
+        statusMessage(tr("Only objects of a type verified for the chosen game can be "
                               "duplicated."));
         return false;
     }
@@ -791,7 +795,7 @@ bool DocumentTab::moveSelectedObject(Point delta) {
         return false;
     }
     if (!canEditObject(*selectedSlot_)) {
-        emit statusMessage(tr("Only objects of a type verified for the chosen game can be moved."));
+        statusMessage(tr("Only objects of a type verified for the chosen game can be moved."));
         return false;
     }
     EditBuilder builder(document());
@@ -857,7 +861,7 @@ void DocumentTab::setSelection(const CellMask &mask) {
     }
     selection_ = mask;
     canvas_->setSelectionMask(selection_);
-    emit selectionChanged();
+    selectionChanged();
 }
 
 void DocumentTab::selectAll() {
@@ -890,7 +894,7 @@ TileClipboard &TileClipboard::shared() {
 
 bool DocumentTab::copySelection() {
     if (selection_.empty()) {
-        emit statusMessage(tr("Nothing is selected."));
+        statusMessage(tr("Nothing is selected."));
         return false;
     }
     auto patch = copyPatch(document().view(), activeLayer_, selection_);
@@ -901,10 +905,9 @@ bool DocumentTab::copySelection() {
     clipboard.patch = std::move(patch);
     clipboard.profile = profile_;
     clipboard.sourceTab = this;
-    emit statusMessage(tr("Copied %n cell(s) from the %1 layer", nullptr,
-                          static_cast<int>(clipboard.patch.presentCount()))
+    statusMessage(tr("Copied %n cell(s) from the %1 layer", static_cast<int>(clipboard.patch.presentCount()))
                            .arg(layerDisplayName(activeLayer_)));
-    emit toolStateChanged();
+    toolStateChanged();
     return true;
 }
 
@@ -937,11 +940,11 @@ bool DocumentTab::canPaste() const {
 bool DocumentTab::paste() {
     const auto &clipboard = TileClipboard::shared();
     if (clipboard.patch.empty()) {
-        emit statusMessage(tr("The clipboard holds no tiles."));
+        statusMessage(tr("The clipboard holds no tiles."));
         return false;
     }
     if (!canPaste()) {
-        emit statusMessage(tr("These tiles were copied under a different or unknown game "
+        statusMessage(tr("These tiles were copied under a different or unknown game "
                               "profile; pasting them here is not available."));
         return false;
     }
@@ -962,7 +965,7 @@ bool DocumentTab::paste() {
     // The selection must not restrict a paste; it becomes the pasted area.
     if (!builder.hasChanges()) {
         setSelection(pasted);
-        emit statusMessage(tr("The pasted tiles equal what is already there."));
+        statusMessage(tr("The pasted tiles equal what is already there."));
         return false;
     }
     if (!commit(builder, changed, tr("Paste"))) {
@@ -970,9 +973,8 @@ bool DocumentTab::paste() {
     }
     setSelection(pasted);
     if (clipped != 0) {
-        emit statusMessage(
-            tr("%n cell(s) fell outside the map and were not pasted", nullptr,
-               static_cast<int>(clipped)));
+        statusMessage(
+            tr("%n cell(s) fell outside the map and were not pasted", static_cast<int>(clipped)));
     }
     return true;
 }
@@ -1014,12 +1016,12 @@ std::size_t DocumentTab::countValue(SectionKind layer, std::int16_t from) const 
 }
 
 bool DocumentTab::replaceEverywhere(SectionKind layer, std::int16_t from, std::int16_t to,
-                                    const QString &label) {
+                                    const std::string &label) {
     if (!requireWritable()) {
         return false;
     }
     if (isLayerLocked(layer)) {
-        emit statusMessage(tr("The %1 layer is locked.").arg(layerDisplayName(layer)));
+        statusMessage(tr("The %1 layer is locked.").arg(layerDisplayName(layer)));
         return false;
     }
     EditBuilder builder(document());
@@ -1027,16 +1029,16 @@ bool DocumentTab::replaceEverywhere(SectionKind layer, std::int16_t from, std::i
     if (!builder.hasChanges()) {
         return false;
     }
-    return applyTransaction(builder.build(label.toStdString()));
+    return applyTransaction(builder.build(label));
 }
 
-std::optional<Stamp> DocumentTab::stampFromSelection(const QString &name,
+std::optional<Stamp> DocumentTab::stampFromSelection(const std::string &name,
                                                      bool withObjects) const {
     const auto bounds = selection_.bounds();
     if (!bounds) {
         return std::nullopt;
     }
-    return makeStamp(document().view(), *bounds, name.toStdString(), profile_, withObjects);
+    return makeStamp(document().view(), *bounds, name, profile_, withObjects);
 }
 
 bool DocumentTab::placeStampAt(const Stamp &stamp, CellPos at) {
@@ -1044,13 +1046,13 @@ bool DocumentTab::placeStampAt(const Stamp &stamp, CellPos at) {
         return false;
     }
     if (stamp.game != GameProfile::unknown && stamp.game != profile_) {
-        emit statusMessage(tr("This stamp was made under another game profile; placing it here "
+        statusMessage(tr("This stamp was made under another game profile; placing it here "
                               "is not available."));
         return false;
     }
     for (const auto layer : {SectionKind::foreground, SectionKind::bigDecor}) {
         if (isLayerLocked(layer)) {
-            emit statusMessage(tr("The %1 layer is locked.").arg(layerDisplayName(layer)));
+            statusMessage(tr("The %1 layer is locked.").arg(layerDisplayName(layer)));
             return false;
         }
     }
@@ -1065,23 +1067,23 @@ bool DocumentTab::placeStampAt(const Stamp &stamp, CellPos at) {
     }
     const auto placed = placeStamp(builder, plain, at);
     if (!placed) {
-        emit statusMessage(coreText(placed.error()));
+        statusMessage(coreText(placed.error()));
         return false;
     }
     if (!builder.hasChanges()) {
-        emit statusMessage(tr("The stamp equals what is already there."));
+        statusMessage(tr("The stamp equals what is already there."));
         return false;
     }
     if (!commit(builder, placed->tilesChanged,
-                tr("Place Stamp %1").arg(QString::fromStdString(stamp.name)))) {
+                tr("Place Stamp %1").arg(stamp.name))) {
         return false;
     }
-    emit statusMessage(tr("%1 tile(s) written, %2 object(s) created%3")
+    statusMessage(tr("%1 tile(s) written, %2 object(s) created%3")
                            .arg(placed->tilesChanged)
                            .arg(placed->objectsCreated)
                            .arg(placed->tilesClipped != 0
                                     ? tr("; %1 fell outside the map").arg(placed->tilesClipped)
-                                    : QString()));
+                                    : std::string()));
     return true;
 }
 
@@ -1090,7 +1092,7 @@ bool DocumentTab::beginStampPlacement(Stamp stamp) {
         return false;
     }
     if (stamp.game != GameProfile::unknown && stamp.game != profile_) {
-        emit statusMessage(tr("This stamp was made under another game profile; placing it here "
+        statusMessage(tr("This stamp was made under another game profile; placing it here "
                               "is not available."));
         return false;
     }
@@ -1098,9 +1100,9 @@ bool DocumentTab::beginStampPlacement(Stamp stamp) {
     canvas_->setToolActive(true);
     // Under the pointer when it is over the map, else at the keyboard cursor.
     showStampGhost(canvas_->hoveredCell().value_or(canvas_->cursorCell()));
-    emit statusMessage(tr("Stamp \"%1\": click where its top-left corner goes, or move the "
+    statusMessage(tr("Stamp \"%1\": click where its top-left corner goes, or move the "
                           "cursor there and press Enter. Esc gives up.")
-                           .arg(QString::fromStdString(pendingStamp_->name)));
+                           .arg(pendingStamp_->name));
     return true;
 }
 
@@ -1109,7 +1111,7 @@ void DocumentTab::cancelStampPlacement() {
         return;
     }
     endStampPlacement();
-    emit statusMessage(tr("The stamp was not placed."));
+    statusMessage(tr("The stamp was not placed."));
 }
 
 void DocumentTab::endStampPlacement() {
@@ -1121,20 +1123,6 @@ void DocumentTab::endStampPlacement() {
 void DocumentTab::showStampGhost(CellPos at) {
     stampGhostAt_ = at;
     canvas_->setPreviewCells(stampFootprint(*pendingStamp_, at));
-}
-
-void DocumentTab::keyPressEvent(QKeyEvent *event) {
-    if (event->key() == Qt::Key_Escape && movingSection_) {
-        cancelSectionDrag();
-        event->accept();
-        return;
-    }
-    if (event->key() == Qt::Key_Escape && pendingStamp_) {
-        cancelStampPlacement();
-        event->accept();
-        return;
-    }
-    QWidget::keyPressEvent(event);
 }
 
 std::vector<std::size_t> DocumentTab::objectsInSelection() const {
@@ -1170,7 +1158,7 @@ bool DocumentTab::alignSelectedObjects(AlignMode mode) {
     EditBuilder builder(document());
     const auto changed = alignObjects(builder, found, mode);
     if (changed == 0 || !builder.hasChanges()) {
-        emit statusMessage(
+        statusMessage(
             found.size() < 2
                 ? (skipped != 0
                        ? tr("Select an area with at least two objects of a type verified for the "
@@ -1179,15 +1167,15 @@ bool DocumentTab::alignSelectedObjects(AlignMode mode) {
                 : tr("The objects are already placed that way."));
         return false;
     }
-    if (!applyTransaction(builder.build(tr("Align Objects").toStdString()))) {
+    if (!applyTransaction(builder.build(tr("Align Objects")))) {
         return false;
     }
-    emit statusMessage(
+    statusMessage(
         skipped != 0
             ? tr("%1 object(s) moved; %2 of a type not verified for the chosen game left as stored")
                   .arg(changed)
                   .arg(skipped)
-            : tr("%n object(s) moved", nullptr, static_cast<int>(changed)));
+            : tr("%n object(s) moved", static_cast<int>(changed)));
     return true;
 }
 
@@ -1217,19 +1205,19 @@ bool DocumentTab::flipSelection(bool horizontally) {
     return true;
 }
 
-void DocumentTab::inspectAt(QPoint pixel) {
-    const auto cell = canvas_->transform().cellAtScreen(pixel.x(), pixel.y());
+void DocumentTab::inspectAt(Pixel pixel) {
+    const auto cell = canvas_->transform().cellAtScreen(pixel.x, pixel.y);
     if (!cell) {
         return;
     }
-    auto *menu = new QMenu(canvas_);
-    menu->setObjectName(QStringLiteral("worldAtPoint"));
-    connect(menu, &QMenu::aboutToHide, menu, &QObject::deleteLater);
-    menu->addSection(tr("At cell (%1, %2)").arg(cell->x).arg(cell->y));
+    menu_ = std::make_unique<ui::PopupMenu>();
+    auto *menu = menu_.get();
+    menu->addAction(tr("At cell (%1, %2)").arg(cell->x).arg(cell->y))->setEnabled(false);
+    menu->addSeparator();
     const auto hits = canvas_->hitsAt(pixel);
     const auto pool = document().view().objects();
     for (const auto &hit : hits) {
-        QString label;
+        std::string label;
         if (hit.kind == SectionKind::objects && pool) {
             const auto record = *pool->record(hit.value);
             const auto info = objectTypeInfo(profile_, record.type);
@@ -1241,7 +1229,7 @@ void DocumentTab::inspectAt(QPoint pixel) {
             label = tr("%1 tile %2 at (%3, %4)").arg(layerDisplayName(hit.kind)).arg(hit.value)
                         .arg(hit.anchor.x).arg(hit.anchor.y);
         }
-        menu->addAction(label, this, [this, hit, cell] {
+        menu->addAction(label, [this, hit, cell] {
             canvas_->setCursorCell(*cell);
             if (hit.kind == SectionKind::objects) {
                 setTool(Tool::object);
@@ -1262,7 +1250,7 @@ void DocumentTab::inspectAt(QPoint pixel) {
     if (hits.empty()) {
         menu->addAction(tr("No visible element here"))->setEnabled(false);
     }
-    menu->popup(canvas_->mapToGlobal(pixel));
+    menu->popup(*canvas_, pixel.x, pixel.y);
 }
 
 void DocumentTab::cancelSectionDrag() {
@@ -1321,19 +1309,19 @@ bool DocumentTab::moveSection(CellPos from, CellPos to) {
     const auto view = document().view();
     for (const auto kind : {SectionKind::foreground, SectionKind::bigDecor}) {
         if (view.layer(kind) && isLayerLocked(kind)) {
-            emit statusMessage(tr("The %1 layer is locked.").arg(layerDisplayName(kind)));
+            statusMessage(tr("The %1 layer is locked.").arg(layerDisplayName(kind)));
             return false;
         }
     }
     const auto dest = sectionDestination(from, to);
     if (dest.outside) {
-        emit statusMessage(tr("Part of the selection would leave the map."));
+        statusMessage(tr("Part of the selection would leave the map."));
         return false;
     }
     const int dx = static_cast<int>(to.x) - static_cast<int>(from.x);
     const int dy = static_cast<int>(to.y) - static_cast<int>(from.y);
     if (dest.invalidPath) {
-        emit statusMessage(tr("Object %1 or its path would leave the map.").arg(*dest.invalidPath));
+        statusMessage(tr("Object %1 or its path would leave the map.").arg(*dest.invalidPath));
         return false;
     }
     const Point delta{dx * layout::cellPixels, dy * layout::cellPixels};
@@ -1426,7 +1414,7 @@ void DocumentTab::onToolPressed(CellPos cell) {
         break;
     case Tool::select:
         movingSection_ = selection_.test(cell) && document().isWritable() &&
-                         !(QApplication::keyboardModifiers() & Qt::ShiftModifier);
+                         !canvas_->isShiftDown();
         if (!movingSection_) {
             setSelection(CellMask::fromRect({cell, cell}));
         }
@@ -1627,15 +1615,15 @@ void DocumentTab::toggleBookmark(std::size_t offset) {
     }
 }
 
-QString DocumentTab::describeCell(CellPos cell) const {
+std::string DocumentTab::describeCell(CellPos cell) const {
     const auto view = document().view();
-    QStringList parts;
+    StringList parts;
     parts << tr("Cell (%1, %2)").arg(cell.x).arg(cell.y);
     if (file_->isTextWorld()) {
         // A text world has no byte offsets worth showing: its two blocks.
         parts << tr("Decor %1").arg(*view.foreground()->cell(cell.x, cell.y));
         parts << tr("BigDecor %1").arg(*view.bigDecor()->cell(cell.x, cell.y));
-        return parts.join(QStringLiteral("   "));
+        return parts.join("   ");
     }
     if (const auto layer = view.foreground()) {
         parts << tr("foreground %1 @ offset %2")
@@ -1647,7 +1635,7 @@ QString DocumentTab::describeCell(CellPos cell) const {
                      .arg(*layer->cell(cell.x, cell.y))
                      .arg(layer->cellRange(cell.x, cell.y)->offset);
     }
-    return parts.join(QStringLiteral("   "));
+    return parts.join("   ");
 }
 
 void DocumentTab::updateBanner() {

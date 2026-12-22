@@ -1,43 +1,41 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 
-#include <QPointer>
-#include <QWidget>
 
 #include "app/document_tab.hpp"
+#include "base/signal.hpp"
+#include "ui/containers.hpp"
+#include "ui/tree_box.hpp"
+#include "ui/widget.hpp"
 #include "world/world_stats.hpp"
-
-class QTreeWidget;
-class QTreeWidgetItem;
 
 namespace eggbert {
 
 // Read-only statistics of the current document. Activating a row asks the
 // window to select or locate what the row counts.
-class StatisticsPanel final : public QWidget {
-    Q_OBJECT
-
+class StatisticsPanel final : public ui::Column {
 public:
-    explicit StatisticsPanel(QWidget *parent = nullptr);
+    StatisticsPanel();
 
     void setTab(DocumentTab *tab);
     void refresh();
-    [[nodiscard]] QTreeWidget *tree() const { return tree_; }
+    [[nodiscard]] ui::TreeBox *tree() const { return tree_; }
     // Value column of the first row whose label matches; empty when absent.
-    [[nodiscard]] QString valueOf(const QString &label) const;
-    [[nodiscard]] QTreeWidgetItem *findRow(const QString &label) const;
+    [[nodiscard]] std::string valueOf(const std::string &label) const;
+    [[nodiscard]] ui::TreeItem *findRow(const std::string &label) const;
 
-signals:
-    void tileValueActivated(eggbert::SectionKind layer, int value);
-    void objectKeyActivated(eggbert::ObjectKey key, int value);
-    void startActivated(int index);
-    void byteRangeActivated(qulonglong offset, qulonglong size);
+public:
+    Signal<SectionKind, int> tileValueActivated;
+    Signal<ObjectKey, int> objectKeyActivated;
+    Signal<int> startActivated;
+    Signal<std::uint64_t, std::uint64_t> byteRangeActivated;
 
 private:
-    void activate(QTreeWidgetItem *item);
+    void activate(ui::TreeItem *item);
 
-    QPointer<DocumentTab> tab_;
-    QTreeWidget *tree_ = nullptr;
+    ui::Guarded<DocumentTab> tab_;
+    std::vector<Listening> following_;
+    ui::TreeBox *tree_ = nullptr;
 };
 
 } // namespace eggbert

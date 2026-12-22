@@ -1,16 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "world_canvas.hpp"
 
-#include "world/animation.hpp"
-
-#include <QTimer>
-#include <QKeyEvent>
-#include <QMouseEvent>
-#include <QPainter>
-#include <QWheelEvent>
-
 #include <algorithm>
 #include <cmath>
+
+#include "app/drawing.hpp"
+#include "app/timer.hpp"
 
 namespace eggbert {
 
@@ -31,18 +26,34 @@ double steppedZoom(double scale, bool in) {
 
 } // namespace
 
-WorldCanvas::WorldCanvas(const WorldDocument *document, QWidget *parent)
-    : QWidget(parent), document_(document) {
-    qRegisterMetaType<eggbert::CellPos>();
-    setFocusPolicy(Qt::StrongFocus);
-    setMouseTracking(true);
-    setMinimumSize(200, 150);
-    setAttribute(Qt::WA_OpaquePaintEvent);
-    clock_ = new QTimer(this);
-    clock_->setInterval(1000 / animationTicksPerSecond);
-    connect(clock_, &QTimer::timeout, this, [this] { advanceAnimation(1); });
+WorldCanvas::WorldCanvas(const WorldDocument *document)
+    : document_(document) {
+    setFocusTraversable(true);
+    setMinWidth(200);
+    setMinHeight(150);
+    clock_ = std::make_unique<Timer>(1000 / animationTicksPerSecond, true, [this] {
+        if (isShown()) {
+            advanceAnimation(1);
+        }
+    });
+    addEventHandler(MouseEvent::MOUSE_PRESSED, [this](MouseEvent &event) { pressed(event); });
+    addEventHandler(MouseEvent::MOUSE_MOVED, [this](MouseEvent &event) { moved(event); });
+    addEventHandler(MouseEvent::MOUSE_DRAGGED, [this](MouseEvent &event) { moved(event); });
+    addEventHandler(MouseEvent::MOUSE_RELEASED, [this](MouseEvent &event) { released(event); });
+    addEventHandler(MouseEvent::MOUSE_EXITED,
+                    [this](MouseEvent &) { setHovered(std::nullopt); });
+    addEventHandler(ScrollEvent::SCROLL, [this](ScrollEvent &event) { scrolled(event); });
+    addEventHandler(KeyEvent::KEY_PRESSED, [this](KeyEvent &event) { keyPressed(event); });
+    using cnaui::scene::input::ContextMenuEvent;
+    addEventHandler(ContextMenuEvent::CONTEXT_MENU_REQUESTED, [this](ContextMenuEvent &event) {
+        contextMenuRequested({static_cast<int>(event.getX()), static_cast<int>(event.getY())});
+        event.consume();
+    });
+    focusedProperty().subscribe([this](const bool &, const bool &) { update(); });
     setDocument(document);
 }
+
+WorldCanvas::~WorldCanvas() = default;
 
 void WorldCanvas::setAnimated(bool animated) {
     if (animated_ == animated) {
@@ -50,7 +61,7 @@ void WorldCanvas::setAnimated(bool animated) {
     }
     animated_ = animated;
     restartAnimation();
-    if (animated_ && isVisible()) {
+    if (animated_) {
         clock_->start();
     } else {
         clock_->stop();
@@ -97,18 +108,6 @@ Point WorldCanvas::shownPosition(std::size_t slot) const {
     return {};
 }
 
-void WorldCanvas::showEvent(QShowEvent *event) {
-    QWidget::showEvent(event);
-    if (animated_) {
-        clock_->start();
-    }
-}
-
-void WorldCanvas::hideEvent(QHideEvent *event) {
-    QWidget::hideEvent(event);
-    clock_->stop();
-}
-
 void WorldCanvas::setDocument(const WorldDocument *document) {
     document_ = document;
     const auto header = document ? document->view().header() : std::nullopt;
@@ -125,7 +124,7 @@ void WorldCanvas::setDocument(const WorldDocument *document) {
             applyViewChange();
         }
         if (cursor_ != previous) {
-            emit cursorCellChanged();
+            cursorCellChanged();
         }
     }
     update();
@@ -137,13 +136,13 @@ void WorldCanvas::setRenderOptions(const RenderOptions &options) {
     }
     options_ = options;
     update();
-    emit renderOptionsChanged();
+    renderOptionsChanged();
 }
 
 void WorldCanvas::applyViewChange() {
-    transform_.clampToWorld(width(), height());
+    transform_.clampToWorld(viewWidth(), viewHeight());
     update();
-    emit viewChanged();
+    viewChanged();
 }
 
 void WorldCanvas::userViewChange() {
@@ -153,7 +152,7 @@ void WorldCanvas::userViewChange() {
 }
 
 void WorldCanvas::setZoom(double scale) {
-    transform_.zoomAbout(width() / 2.0, height() / 2.0, scale);
+    transform_.zoomAbout(viewWidth() / 2.0, viewHeight() / 2.0, scale);
     userViewChange();
 }
 
@@ -170,7 +169,7 @@ void WorldCanvas::actualPixels() {
 }
 
 void WorldCanvas::fitWorld() {
-    transform_.fit(0, 0, transform_.extent.x, transform_.extent.y, width(), height(), 8);
+    transform_.fit(0, 0, transform_.extent.x, transform_.extent.y, viewWidth(), viewHeight(), 8);
     autoFit_ = true;
     applyViewChange();
 }
@@ -180,19 +179,19 @@ void WorldCanvas::fitCells(CellPos topLeft, CellPos bottomRight) {
     const auto top = std::min(topLeft.y, bottomRight.y);
     const auto right = std::max(topLeft.x, bottomRight.x);
     const auto bottom = std::max(topLeft.y, bottomRight.y);
-    const QRectF selected(double(left) * cell, double(top) * cell,
+    const Area selected(double(left) * cell, double(top) * cell,
                           double(right - left + 1) * cell, double(bottom - top + 1) * cell);
-    const QRectF area = selected.intersected(QRectF(0, 0, transform_.extent.x, transform_.extent.y));
-    if (area.isEmpty()) {
+    const Area area = selected.intersected(Area(0, 0, transform_.extent.x, transform_.extent.y));
+    if (area.empty()) {
         return;
     }
-    transform_.fit(area.x(), area.y(), area.width(), area.height(), width(), height(), 24);
+    transform_.fit(area.x, area.y, area.width, area.height, viewWidth(), viewHeight(), 24);
     userViewChange();
 }
 
 void WorldCanvas::centerOnWorld(double worldX, double worldY) {
-    transform_.originX = worldX - width() / (2 * transform_.scale);
-    transform_.originY = worldY - height() / (2 * transform_.scale);
+    transform_.originX = worldX - viewWidth() / (2 * transform_.scale);
+    transform_.originY = worldY - viewHeight() / (2 * transform_.scale);
     userViewChange();
 }
 
@@ -201,9 +200,9 @@ void WorldCanvas::centerOnCell(CellPos target) {
                   (static_cast<double>(target.y) + 0.5) * cell);
 }
 
-QRectF WorldCanvas::visibleWorldRect() const {
-    return QRectF(transform_.toWorldX(0), transform_.toWorldY(0), width() / transform_.scale,
-                  height() / transform_.scale);
+Area WorldCanvas::visibleWorldRect() const {
+    return Area(transform_.toWorldX(0), transform_.toWorldY(0), viewWidth() / transform_.scale,
+                  viewHeight() / transform_.scale);
 }
 
 void WorldCanvas::setCursorCell(CellPos target) {
@@ -215,25 +214,26 @@ void WorldCanvas::setCursorCell(CellPos target) {
     cursor_ = target;
     ensureCursorVisible();
     update();
-    emit cursorCellChanged();
+    cursorCellChanged();
 }
 
 void WorldCanvas::ensureCursorVisible() {
     const auto visible = visibleWorldRect();
-    const QRectF cursorRect = QRectF(double(cursor_.x) * cell, double(cursor_.y) * cell, cell, cell)
-                                  .intersected(QRectF(0, 0, transform_.extent.x, transform_.extent.y));
-    if (visible.contains(cursorRect)) {
+    const Area cursorRect = Area(double(cursor_.x) * cell, double(cursor_.y) * cell, cell, cell)
+                                  .intersected(Area(0, 0, transform_.extent.x, transform_.extent.y));
+    if (cursorRect.x >= visible.x && cursorRect.y >= visible.y &&
+        cursorRect.right() <= visible.right() && cursorRect.bottom() <= visible.bottom()) {
         return;
     }
-    if (cursorRect.left() < visible.left()) {
-        transform_.originX = cursorRect.left();
+    if (cursorRect.x < visible.x) {
+        transform_.originX = cursorRect.x;
     } else if (cursorRect.right() > visible.right()) {
-        transform_.originX = cursorRect.right() - visible.width();
+        transform_.originX = cursorRect.right() - visible.width;
     }
-    if (cursorRect.top() < visible.top()) {
-        transform_.originY = cursorRect.top();
+    if (cursorRect.y < visible.y) {
+        transform_.originY = cursorRect.y;
     } else if (cursorRect.bottom() > visible.bottom()) {
-        transform_.originY = cursorRect.bottom() - visible.height();
+        transform_.originY = cursorRect.bottom() - visible.height;
     }
     userViewChange();
 }
@@ -272,7 +272,7 @@ void WorldCanvas::setHovered(std::optional<CellPos> target) {
     }
     hovered_ = target;
     update();
-    emit hoveredCellChanged();
+    hoveredCellChanged();
 }
 
 RenderOptions WorldCanvas::currentRenderOptions() {
@@ -291,41 +291,41 @@ RenderOptions WorldCanvas::currentRenderOptions() {
     return options;
 }
 
-std::vector<WorldHit> WorldCanvas::hitsAt(QPoint pixel) {
-    if (!document_ || !rect().contains(pixel) || !transform_.cellAtScreen(pixel.x(), pixel.y())) {
+std::vector<WorldHit> WorldCanvas::hitsAt(Pixel pixel) {
+    if (!document_ || pixel.x < 0 || pixel.y < 0 || pixel.x >= viewWidth() ||
+        pixel.y >= viewHeight() || !transform_.cellAtScreen(pixel.x, pixel.y)) {
         return {};
     }
     auto options = currentRenderOptions();
     options.showBackdrop = false;
-    QImage sample(1, 1, QImage::Format_ARGB32_Premultiplied);
-    QPainter painter(&sample);
-    painter.translate(-pixel);
-    WorldPick pick{pixel, {}};
-    renderWorld(painter, document_->view(), transform_, QRectF(rect()), options, &pick);
-    std::reverse(pick.hits.begin(), pick.hits.end());
-    return pick.hits;
+    auto hits = worldHitsAt(pixel, document_->view(), transform_,
+                            Area(0, 0, viewWidth(), viewHeight()), options);
+    std::reverse(hits.begin(), hits.end());
+    return hits;
 }
 
-void WorldCanvas::paintEvent(QPaintEvent *) {
-    QPainter painter(this);
+void WorldCanvas::paint(GraphicsContext &graphics, double width, double height) {
+    const Drawing drawing(graphics);
+    const Area all(0, 0, width, height);
     if (document_ == nullptr) {
-        painter.fillRect(rect(), schematicOutsideColor());
+        drawing.fill(all, schematicOutsideColor());
         return;
     }
-    const auto options = currentRenderOptions();
-    renderWorld(painter, document_->view(), transform_, QRectF(rect()), options);
+    renderWorld(graphics, document_->view(), transform_, all, currentRenderOptions());
 
-    painter.setClipRect(QRectF(QPointF(std::floor(transform_.toScreenX(0)), std::floor(transform_.toScreenY(0))),
-                               QPointF(std::floor(transform_.toScreenX(transform_.extent.x)),
-                                       std::floor(transform_.toScreenY(transform_.extent.y)))), Qt::IntersectClip);
-    const auto cellRect = [this](CellPos first, CellPos last) {
-        const auto left = std::floor(transform_.toScreenX(static_cast<double>(first.x) * cell));
-        const auto top = std::floor(transform_.toScreenY(static_cast<double>(first.y) * cell));
-        const auto right =
-            std::floor(transform_.toScreenX(static_cast<double>(last.x + 1) * cell));
-        const auto bottom =
-            std::floor(transform_.toScreenY(static_cast<double>(last.y + 1) * cell));
-        return QRectF(left, top, right - left, bottom - top);
+    const auto pixelsBetween = [](double left, double top, double right, double bottom) {
+        const int x = static_cast<int>(std::floor(left)), y = static_cast<int>(std::floor(top));
+        return Box{x, y, static_cast<int>(std::floor(right)) - x,
+                   static_cast<int>(std::floor(bottom)) - y};
+    };
+    drawing.clip(pixelsBetween(transform_.toScreenX(0), transform_.toScreenY(0),
+                               transform_.toScreenX(transform_.extent.x),
+                               transform_.toScreenY(transform_.extent.y)));
+    const auto cellRect = [&](CellPos first, CellPos last) {
+        return pixelsBetween(transform_.toScreenX(static_cast<double>(first.x) * cell),
+                             transform_.toScreenY(static_cast<double>(first.y) * cell),
+                             transform_.toScreenX(static_cast<double>(last.x + 1) * cell),
+                             transform_.toScreenY(static_cast<double>(last.y + 1) * cell));
     };
     if (!selection_.empty()) {
         // Tint selected cells in view and outline the selection's bounds.
@@ -336,38 +336,32 @@ void WorldCanvas::paintEvent(QPaintEvent *) {
         const auto lastY = std::min<std::size_t>(
             transform_.rows() - 1,
             static_cast<std::size_t>(std::max(0.0, visible.bottom() / cell)));
-        const auto firstX = visible.left() > 0 ? static_cast<std::size_t>(visible.left() / cell) : 0;
-        const auto firstY = visible.top() > 0 ? static_cast<std::size_t>(visible.top() / cell) : 0;
+        const auto firstX = visible.x > 0 ? static_cast<std::size_t>(visible.x / cell) : 0;
+        const auto firstY = visible.y > 0 ? static_cast<std::size_t>(visible.y / cell) : 0;
         for (std::size_t x = firstX; x <= lastX; ++x) {
             for (std::size_t y = firstY; y <= lastY; ++y) {
                 if (selection_.test({x, y})) {
-                    painter.fillRect(cellRect({x, y}, {x, y}), QColor(80, 160, 255, 70));
+                    drawing.fill(cellRect({x, y}, {x, y}), Colour{80, 160, 255, 70});
                 }
             }
         }
         if (const auto bounds = selection_.bounds()) {
-            painter.setPen(QPen(QColor(120, 190, 255), 1, Qt::DashLine));
-            painter.drawRect(cellRect(bounds->min, bounds->max).adjusted(0, 0, -1, -1));
+            drawing.frame(cellRect(bounds->min, bounds->max), 1, Colour{120, 190, 255}, true);
         }
     }
-    if (!preview_.empty()) {
-        const auto visible = QRectF(rect());
-        for (const auto &pending : preview_) {
-            const auto area = cellRect(pending, pending);
-            if (area.intersects(visible)) {
-                painter.fillRect(area, previewConflicts_.test(pending) ? QColor(255, 70, 35, 155)
-                                                                      : QColor(255, 255, 255, 90));
-            }
+    for (const auto &pending : preview_) {
+        const Area area = cellRect(pending, pending);
+        if (area.intersects(all)) {
+            drawing.fill(area, previewConflicts_.test(pending) ? Colour{255, 70, 35, 155}
+                                                               : Colour{255, 255, 255, 90});
         }
     }
     if (!markedCells_.empty() || !markedSlots_.empty()) {
-        const QColor mark(255, 150, 0);
-        painter.setPen(QPen(mark, 2));
-        const auto visible = QRectF(rect());
+        const Colour mark{255, 150, 0};
         for (const auto &marked : markedCells_) {
             const auto area = cellRect(marked, marked);
-            if (area.intersects(visible)) {
-                painter.drawRect(area.adjusted(1, 1, -2, -2));
+            if (Area(area).intersects(all)) {
+                drawing.frame({area.x + 1, area.y + 1, area.width - 2, area.height - 2}, 2, mark);
             }
         }
         if (const auto objects = document_->view().objects()) {
@@ -376,11 +370,12 @@ void WorldCanvas::paintEvent(QPaintEvent *) {
                 if (!record) {
                     continue;
                 }
-                const auto size = schematicSpriteSize(record->channel);
+                const auto size = schematicSpriteSize(record->channel) * transform_.scale;
                 const auto shown = shownPosition(slot);
-                const QRectF area(transform_.toScreenX(shown.x), transform_.toScreenY(shown.y),
-                                  size * transform_.scale, size * transform_.scale);
-                painter.drawEllipse(area.adjusted(-3, -3, 3, 3));
+                graphics.setStroke(cnaui::scene::paint::Color(mark));
+                graphics.setLineWidth(2);
+                graphics.strokeOval(transform_.toScreenX(shown.x) - 3,
+                                    transform_.toScreenY(shown.y) - 3, size + 6, size + 6);
             }
         }
     }
@@ -388,139 +383,144 @@ void WorldCanvas::paintEvent(QPaintEvent *) {
         const auto objects = document_->view().objects();
         const auto record = objects ? objects->record(*selectedSlot_) : std::nullopt;
         if (record) {
-            const auto size = schematicSpriteSize(record->channel);
-            const auto box = [&](Point position) {
-                return QRectF(std::floor(transform_.toScreenX(position.x)),
-                              std::floor(transform_.toScreenY(position.y)),
-                              size * transform_.scale, size * transform_.scale);
+            const auto size = schematicSpriteSize(record->channel) * transform_.scale;
+            const auto box = [&](Point position, int inside = 0) {
+                const auto left = std::floor(transform_.toScreenX(position.x)) + inside;
+                const auto top = std::floor(transform_.toScreenY(position.y)) + inside;
+                return pixelsBetween(left, top, left + size - 2 * inside, top + size - 2 * inside);
             };
+            const auto middle = [&](Point position) {
+                return std::pair(std::floor(transform_.toScreenX(position.x)) + size / 2,
+                                 std::floor(transform_.toScreenY(position.y)) + size / 2);
+            };
+            const Colour white{255, 255, 255};
             if (record->posStart != record->posEnd) {
-                painter.setPen(QPen(QColor(255, 255, 255), 1, Qt::DashLine));
-                painter.drawLine(box(record->posStart).center(), box(record->posEnd).center());
-                painter.setPen(QPen(QColor(120, 255, 120), 2));
-                painter.drawRect(box(record->posStart).adjusted(1, 1, -2, -2));
-                painter.setPen(QPen(QColor(255, 120, 120), 2));
-                painter.drawRect(box(record->posEnd).adjusted(1, 1, -2, -2));
+                const auto [startX, startY] = middle(record->posStart);
+                const auto [endX, endY] = middle(record->posEnd);
+                drawing.line(startX, startY, endX, endY, 1, white, true);
+                drawing.frame(box(record->posStart, 1), 2, Colour{120, 255, 120});
+                drawing.frame(box(record->posEnd, 1), 2, Colour{255, 120, 120});
             }
-            painter.setPen(QPen(QColor(0, 0, 0), 4));
-            painter.drawRect(box(shownPosition(*selectedSlot_)).adjusted(0, 0, -1, -1));
-            painter.setPen(QPen(QColor(255, 255, 255), 2));
-            painter.drawRect(box(shownPosition(*selectedSlot_)).adjusted(0, 0, -1, -1));
+            const auto shown = box(shownPosition(*selectedSlot_));
+            drawing.frame(shown, 4, Colour{0, 0, 0});
+            drawing.frame(shown, 2, white);
         }
     }
     if (hovered_) {
-        painter.setPen(QPen(QColor(255, 255, 255, 200), 1));
-        painter.drawRect(cellRect(*hovered_, *hovered_).adjusted(0, 0, -1, -1));
+        drawing.frame(cellRect(*hovered_, *hovered_), 1, Colour{255, 255, 255, 200});
     }
-    if (hasFocus()) {
+    if (isFocused()) {
         // Visible keyboard focus: the cursor cell.
         const auto area = cellRect(cursor_, cursor_);
-        painter.setPen(QPen(QColor(0, 0, 0), 3));
-        painter.drawRect(area.adjusted(0, 0, -1, -1));
-        painter.setPen(QPen(QColor(255, 220, 60), 1));
-        painter.drawRect(area.adjusted(0, 0, -1, -1));
+        drawing.frame(area, 3, Colour{0, 0, 0});
+        drawing.frame(area, 1, Colour{255, 220, 60});
     }
+    drawing.restore();
 }
 
-void WorldCanvas::resizeEvent(QResizeEvent *) {
+void WorldCanvas::resized() {
     // Until the user changes the view, keep the whole world fitted while
     // the surrounding layout settles.
-    if (autoFit_ && width() > 0 && height() > 0) {
+    if (autoFit_ && viewWidth() > 0 && viewHeight() > 0) {
         fitWorld();
     } else {
         applyViewChange();
     }
 }
 
-void WorldCanvas::mousePressEvent(QMouseEvent *event) {
-    setFocus(Qt::MouseFocusReason);
-    const bool panButton = event->button() == Qt::MiddleButton ||
-                           (event->button() == Qt::LeftButton &&
-                            (!toolActive_ || (event->modifiers() & Qt::AltModifier)));
+void WorldCanvas::pressed(MouseEvent &event) {
+    requestFocus();
+    shiftDown_ = event.isShiftDown();
+    const bool panButton = event.getButton() == MouseButton::MIDDLE ||
+                           (event.getButton() == MouseButton::PRIMARY &&
+                            (!toolActive_ || event.isAltDown()));
     if (panButton) {
         panning_ = true;
-        lastPanPosition_ = event->position();
-        setCursor(Qt::ClosedHandCursor);
+        lastPanX_ = event.getX();
+        lastPanY_ = event.getY();
+        setCursor(cnaui::scene::Cursor::CLOSED_HAND);
         return;
     }
-    if (event->button() == Qt::LeftButton) {
-        const auto target = transform_.cellAtScreen(event->position().x(), event->position().y());
+    if (event.getButton() == MouseButton::PRIMARY) {
+        const auto target = transform_.cellAtScreen(event.getX(), event.getY());
         if (target) {
             toolGesture_ = true;
             lastToolCell_ = target;
             if (cursor_ != *target) {
                 cursor_ = *target;
-                emit cursorCellChanged();
+                cursorCellChanged();
             }
-            emit toolPressed(*target);
+            toolPressed(*target);
             update();
         }
     }
 }
 
-void WorldCanvas::mouseMoveEvent(QMouseEvent *event) {
+void WorldCanvas::moved(MouseEvent &event) {
     if (panning_) {
-        const auto delta = event->position() - lastPanPosition_;
-        lastPanPosition_ = event->position();
-        transform_.panByScreen(delta.x(), delta.y());
+        transform_.panByScreen(event.getX() - lastPanX_, event.getY() - lastPanY_);
+        lastPanX_ = event.getX();
+        lastPanY_ = event.getY();
         userViewChange();
         return;
     }
-    const auto target = transform_.cellAtScreen(event->position().x(), event->position().y());
+    const auto target = transform_.cellAtScreen(event.getX(), event.getY());
     setHovered(target);
     if (toolGesture_ && target && lastToolCell_ != target) {
         lastToolCell_ = target;
-        emit toolDragged(*target);
+        toolDragged(*target);
     }
 }
 
-void WorldCanvas::mouseReleaseEvent(QMouseEvent *event) {
-    if (panning_ && (event->button() == Qt::MiddleButton || event->button() == Qt::LeftButton)) {
+void WorldCanvas::released(MouseEvent &event) {
+    const auto button = event.getButton();
+    if (panning_ && (button == MouseButton::MIDDLE || button == MouseButton::PRIMARY)) {
         panning_ = false;
-        unsetCursor();
+        setCursor(cnaui::scene::Cursor::DEFAULT);
         return;
     }
-    if (toolGesture_ && event->button() == Qt::LeftButton) {
-        const auto end = transform_.cellAtScreen(event->position().x(), event->position().y());
-        if (!end || !rect().contains(event->position().toPoint())) {
-            emit releasedOutsideMap();
+    if (toolGesture_ && button == MouseButton::PRIMARY) {
+        const auto end = transform_.cellAtScreen(event.getX(), event.getY());
+        if (!end || event.getX() < 0 || event.getY() < 0 || event.getX() >= viewWidth() ||
+            event.getY() >= viewHeight()) {
+            releasedOutsideMap();
         } else if (lastToolCell_ != end) {
-            emit toolDragged(*end);
+            toolDragged(*end);
         }
         toolGesture_ = false;
         lastToolCell_.reset();
-        emit toolReleased();
+        toolReleased();
     }
 }
 
-void WorldCanvas::leaveEvent(QEvent *) {
-    setHovered(std::nullopt);
-}
-
-void WorldCanvas::wheelEvent(QWheelEvent *event) {
-    const auto delta = event->angleDelta();
-    if (event->modifiers() & Qt::ControlModifier) {
-        if (delta.y() != 0) {
+void WorldCanvas::scrolled(ScrollEvent &event) {
+    // One notch moves the world by 120 pixels.
+    const auto notchesX = event.getDeltaX() / ScrollEvent::NOTCH;
+    const auto notchesY = event.getDeltaY() / ScrollEvent::NOTCH;
+    if (event.isControlDown()) {
+        if (notchesY != 0) {
             // Zoom about the pointer.
-            const auto factor = std::pow(zoomStep, delta.y() / 120.0);
-            transform_.zoomAbout(event->position().x(), event->position().y(),
-                                 transform_.scale * factor);
+            transform_.zoomAbout(event.getX(), event.getY(),
+                                 transform_.scale * std::pow(zoomStep, notchesY));
             userViewChange();
         }
-    } else if (event->modifiers() & Qt::ShiftModifier) {
-        transform_.panByScreen(delta.y() != 0 ? delta.y() : delta.x(), 0);
+    } else if (event.isShiftDown()) {
+        transform_.panByScreen(120 * (notchesY != 0 ? notchesY : notchesX), 0);
         userViewChange();
     } else {
-        transform_.panByScreen(delta.x(), delta.y());
+        transform_.panByScreen(120 * notchesX, 120 * notchesY);
         userViewChange();
     }
-    setHovered(transform_.cellAtScreen(event->position().x(), event->position().y()));
-    event->accept();
+    setHovered(transform_.cellAtScreen(event.getX(), event.getY()));
+    event.consume();
 }
 
-void WorldCanvas::keyPressEvent(QKeyEvent *event) {
-    const bool pan = event->modifiers() & Qt::ControlModifier;
-    const int step = (event->modifiers() & Qt::ShiftModifier) ? 10 : 1;
+void WorldCanvas::keyPressed(KeyEvent &event) {
+    if (event.isAltDown() || event.isMetaDown()) {
+        return;
+    }
+    const bool pan = event.isControlDown();
+    const int step = event.isShiftDown() ? 10 : 1;
     const auto moveCursor = [&](int dx, int dy) {
         if (pan) {
             transform_.panByScreen(-dx * 64.0, -dy * 64.0);
@@ -535,44 +535,42 @@ void WorldCanvas::keyPressEvent(QKeyEvent *event) {
         setCursorCell({clampAxis(cursor_.x, dx * step, transform_.columns()),
                        clampAxis(cursor_.y, dy * step, transform_.rows())});
     };
-    switch (event->key()) {
-    case Qt::Key_Left:
+    switch (event.getCode()) {
+    case KeyCode::LEFT:
         moveCursor(-1, 0);
         break;
-    case Qt::Key_Right:
+    case KeyCode::RIGHT:
         moveCursor(1, 0);
         break;
-    case Qt::Key_Up:
+    case KeyCode::UP:
         moveCursor(0, -1);
         break;
-    case Qt::Key_Down:
+    case KeyCode::DOWN:
         moveCursor(0, 1);
         break;
-    case Qt::Key_Home:
+    case KeyCode::HOME:
         setCursorCell({0, cursor_.y});
         break;
-    case Qt::Key_End:
+    case KeyCode::END:
         setCursorCell({static_cast<std::size_t>(transform_.columns() - 1), cursor_.y});
         break;
-    case Qt::Key_PageUp:
+    case KeyCode::PAGE_UP:
         moveCursor(0, -10 / step);
         break;
-    case Qt::Key_PageDown:
+    case KeyCode::PAGE_DOWN:
         moveCursor(0, 10 / step);
         break;
-    case Qt::Key_Space:
-    case Qt::Key_Return:
-    case Qt::Key_Enter:
+    case KeyCode::SPACE:
+    case KeyCode::ENTER:
         if (toolActive_) {
-            emit toolPressed(cursor_);
-            emit toolReleased();
+            toolPressed(cursor_);
+            toolReleased();
         }
         break;
     default:
-        QWidget::keyPressEvent(event);
         return;
     }
-    event->accept();
+    event.consume();
 }
 
 } // namespace eggbert

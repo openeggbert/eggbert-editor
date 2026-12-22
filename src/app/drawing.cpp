@@ -33,7 +33,17 @@ void Drawing::fill(const Area &area, const Color &colour) const {
     }
 }
 
-void Drawing::frame(const Box &box, int thickness, const Color &colour) const {
+void Drawing::frame(const Box &box, int thickness, const Color &colour, bool dashed) const {
+    if (dashed) {
+        const double half = thickness / 2.0;
+        const double left = box.x + half, right = box.right() - half;
+        const double top = box.y + half, bottom = box.bottom() - half;
+        line(box.x, top, box.right(), top, thickness, colour, true);
+        line(box.x, bottom, box.right(), bottom, thickness, colour, true);
+        line(left, box.y, left, box.bottom(), thickness, colour, true);
+        line(right, box.y, right, box.bottom(), thickness, colour, true);
+        return;
+    }
     const int outside = thickness / 2;
     const Box outer{box.x - outside, box.y - outside, box.width + 2 * outside,
                     box.height + 2 * outside};

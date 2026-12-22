@@ -11,6 +11,9 @@
 #include "CNAUI/scene/canvas/Canvas.hpp"
 #include "CNAUI/scene/image/WritableImage.hpp"
 
+#include "app/drawing.hpp"
+#include "base/translation.hpp"
+
 namespace eggbert {
 
 namespace {
@@ -250,6 +253,21 @@ Picture Picture::drawn(int width, int height, const Draw &draw) {
     } catch (const std::bad_alloc &) {
         return {};
     }
+}
+
+Picture scaled(const Picture &picture, int width, int height, bool keepShape) {
+    if (picture.empty()) {
+        return {};
+    }
+    if (keepShape) {
+        const auto scale = std::min(static_cast<double>(width) / picture.width(),
+                                    static_cast<double>(height) / picture.height());
+        width = std::max(1, static_cast<int>(std::lround(picture.width() * scale)));
+        height = std::max(1, static_cast<int>(std::lround(picture.height() * scale)));
+    }
+    return Picture::drawn(width, height, [&](auto &graphics, const Area &) {
+        Drawing(graphics).picture(picture, picture.bounds(), Area(0, 0, width, height), true);
+    });
 }
 
 } // namespace eggbert

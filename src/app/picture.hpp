@@ -57,4 +57,7 @@ private:
     std::shared_ptr<const Data> data_;
 };
 
+// The picture in another size: as large as fits when it keeps its shape.
+[[nodiscard]] Picture scaled(const Picture &picture, int width, int height, bool keepShape = true);
+
 } // namespace eggbert

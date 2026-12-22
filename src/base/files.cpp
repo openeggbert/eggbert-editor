@@ -124,6 +124,12 @@ std::int64_t size(std::string_view path) {
     return error ? -1 : static_cast<std::int64_t>(bytes);
 }
 
+std::int64_t modified(std::string_view path) {
+    std::error_code error;
+    const auto time = std::filesystem::last_write_time(native(path), error);
+    return error ? -1 : static_cast<std::int64_t>(time.time_since_epoch().count());
+}
+
 std::string absolute(std::string_view path) {
     std::error_code error;
     auto full = fromNative(fs::absolute(native(path), error).lexically_normal());

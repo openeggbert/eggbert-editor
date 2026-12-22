@@ -1,191 +1,139 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "diagnostics_panel.hpp"
 
-#include <QCheckBox>
-#include <QEvent>
-#include <QHBoxLayout>
-#include <QHeaderView>
-#include <QLabel>
-#include <QPushButton>
-#include <QStyle>
-#include <QStyledItemDelegate>
-#include <QTimer>
-#include <QTreeWidget>
-#include <QVBoxLayout>
-
 #include <algorithm>
 
 #include "app/doctor_texts.hpp"
+#include "base/translation.hpp"
+#include "ui/containers.hpp"
+#include "ui/controls.hpp"
+#include "ui/tree_box.hpp"
 #include "world/hex_model.hpp"
 
 namespace eggbert {
 
 namespace {
 
-// Qt's tree wraps text but keeps every row one line high. This gives a row
-// the height the wrapped text of one column needs at that column's width.
-class WrappedColumnDelegate final : public QStyledItemDelegate {
-public:
-    WrappedColumnDelegate(QTreeWidget *tree, int column)
-        : QStyledItemDelegate(tree), tree_(tree), column_(column) {}
-
-    QSize sizeHint(const QStyleOptionViewItem &option, const QModelIndex &index) const override {
-        auto size = QStyledItemDelegate::sizeHint(option, index);
-        if (index.column() == column_) {
-            const int margin =
-                tree_->style()->pixelMetric(QStyle::PM_FocusFrameHMargin, nullptr, tree_) + 1;
-            const int width = std::max(40, tree_->columnWidth(column_) - 2 * margin);
-            const auto text = option.fontMetrics.boundingRect(
-                QRect(0, 0, width, 100'000), Qt::TextWordWrap, index.data().toString());
-            size.setHeight(std::max(size.height(), text.height() + 4));
-        }
-        return size;
-    }
-
-private:
-    QTreeWidget *tree_;
-    int column_;
-};
-
-constexpr int indexRole = Qt::UserRole;
-
-QString fromView(std::string_view text) {
-    return QString::fromUtf8(text.data(), static_cast<qsizetype>(text.size()));
+Phrase tr(std::string_view text, int count = -1) {
+    return translate("eggbert::DiagnosticsPanel", text, count);
 }
 
-QString severityText(Severity severity) {
+constexpr int indexRole = 0;
+
+std::string fromView(std::string_view text) {
+    return std::string(text);
+}
+
+std::string severityText(Severity severity) {
     switch (severity) {
     case Severity::error:
-        return DiagnosticsPanel::tr("Error");
+        return tr("Error");
     case Severity::warning:
-        return DiagnosticsPanel::tr("Warning");
+        return tr("Warning");
     case Severity::note:
-        return DiagnosticsPanel::tr("Note");
+        return tr("Note");
     }
     return {};
 }
 
-QString hexOf(std::span<const std::byte> bytes) {
+std::string hexOf(std::span<const std::byte> bytes) {
     constexpr std::size_t shown = 16;
-    auto text = QString::fromStdString(formatHex(bytes.first(std::min(bytes.size(), shown))));
+    auto text = formatHex(bytes.first(std::min(bytes.size(), shown)));
     if (bytes.size() > shown) {
-        text += QStringLiteral(" ...");
+        text += " ...";
     }
     return text;
 }
 
 } // namespace
 
-QString formatByteDifferences(const WorldDocument &document, bool againstOriginal) {
+std::string formatByteDifferences(const WorldDocument &document, bool againstOriginal) {
     const auto reference = againstOriginal ? document.originalBytes() : document.savedBytes();
     const auto ranges =
         againstOriginal ? document.changedRangesFromOriginal() : document.unsavedRanges();
-    QStringList lines;
+    StringList lines;
     std::size_t total = 0;
     for (const auto &range : ranges) {
         total += range.size;
     }
     lines << (againstOriginal
-                  ? DiagnosticsPanel::tr("%1 byte(s) in %2 range(s) differ from the file as opened.")
-                  : DiagnosticsPanel::tr("%1 byte(s) in %2 range(s) differ from the saved file."))
+                  ? tr("%1 byte(s) in %2 range(s) differ from the file as opened.")
+                  : tr("%1 byte(s) in %2 range(s) differ from the saved file."))
                  .arg(total)
                  .arg(ranges.size());
     constexpr std::size_t listed = 500;
     for (std::size_t index = 0; index < ranges.size() && index < listed; ++index) {
         const auto &range = ranges[index];
-        lines << DiagnosticsPanel::tr("Offset %1, %2 byte(s), %3: %4 -> %5")
+        lines << tr("Offset %1, %2 byte(s), %3: %4 -> %5")
                      .arg(range.offset)
                      .arg(range.size)
-                     .arg(QString::fromStdString(offsetLabel(document.probe(), range.offset)))
+                     .arg(offsetLabel(document.probe(), range.offset))
                      .arg(hexOf(reference.subspan(range.offset, range.size)))
                      .arg(hexOf(document.currentBytes().subspan(range.offset, range.size)));
     }
     if (ranges.size() > listed) {
-        lines << DiagnosticsPanel::tr("... and %1 more range(s)").arg(ranges.size() - listed);
+        lines << tr("... and %1 more range(s)").arg(ranges.size() - listed);
     }
-    return lines.join(QLatin1Char('\n'));
+    return lines.join("\n");
 }
 
-QString formatFix(const WorldDocument &document, const DoctorFix &fix) {
-    QStringList lines;
+std::string formatFix(const WorldDocument &document, const DoctorFix &fix) {
+    StringList lines;
     lines << fromView(fix.label);
     for (const auto &change : fix.changes) {
-        lines << DiagnosticsPanel::tr("Offset %1, %2 byte(s), %3: %4 -> %5")
+        lines << tr("Offset %1, %2 byte(s), %3: %4 -> %5")
                      .arg(change.offset)
                      .arg(change.after.size())
-                     .arg(QString::fromStdString(offsetLabel(document.probe(), change.offset)))
+                     .arg(offsetLabel(document.probe(), change.offset))
                      .arg(hexOf(change.before))
                      .arg(hexOf(change.after));
     }
-    return lines.join(QLatin1Char('\n'));
+    return lines.join("\n");
 }
 
-DiagnosticsPanel::DiagnosticsPanel(QWidget *parent) : QWidget(parent) {
-    auto *layout = new QVBoxLayout(this);
-    layout->setContentsMargins(4, 4, 4, 4);
+DiagnosticsPanel::DiagnosticsPanel() {
+    setContentsMargins(4, 4, 4, 4);
 
-    summary_ = new QLabel(this);
-    summary_->setObjectName(QStringLiteral("diagnosticsSummary"));
+    summary_ = make<ui::Label>();
+    summary_->setObjectName("diagnosticsSummary");
     summary_->setWordWrap(true);
-    layout->addWidget(summary_);
 
-    auto *filters = new QHBoxLayout;
-    const auto addFilter = [&](const QString &name, const QString &text) {
-        auto *box = new QCheckBox(text, this);
+    auto *filters = make<ui::Row>();
+    const auto addFilter = [&](const std::string &name, const std::string &text) {
+        auto *box = filters->make<ui::CheckBox>(text);
         box->setObjectName(name);
         box->setChecked(true);
-        filters->addWidget(box);
-        connect(box, &QCheckBox::toggled, this, [this] { rebuildList(); });
+        box->toggled.connect([this] { rebuildList(); });
         return box;
     };
-    showErrors_ = addFilter(QStringLiteral("showErrorsCheck"), tr("Errors"));
-    showWarnings_ = addFilter(QStringLiteral("showWarningsCheck"), tr("Warnings"));
-    showNotes_ = addFilter(QStringLiteral("showNotesCheck"), tr("Notes"));
-    filters->addStretch(1);
-    auto *validateButton = new QPushButton(tr("Validate"), this);
-    validateButton->setObjectName(QStringLiteral("validateButton"));
-    filters->addWidget(validateButton);
-    layout->addLayout(filters);
-    connect(validateButton, &QPushButton::clicked, this, [this] { validate(); });
+    showErrors_ = addFilter("showErrorsCheck", tr("Errors"));
+    showWarnings_ = addFilter("showWarningsCheck", tr("Warnings"));
+    showNotes_ = addFilter("showNotesCheck", tr("Notes"));
+    filters->addStretch();
+    auto *validateButton = filters->make<ui::Button>(tr("Validate"));
+    validateButton->setObjectName("validateButton");
+    validateButton->clicked.connect([this] { validate(); });
 
-    tree_ = new QTreeWidget(this);
-    tree_->setObjectName(QStringLiteral("diagnosticsTree"));
+    tree_ = makeStretched<ui::TreeBox>();
+    tree_->setObjectName("diagnosticsTree");
     tree_->setAccessibleName(tr("World Doctor findings"));
-    tree_->setRootIsDecorated(false);
-    tree_->setAlternatingRowColors(true);
+    tree_->setFlat(true);
     tree_->setHeaderLabels({tr("Severity"), tr("Rule"), tr("Finding"), tr("Offset")});
     // The finding takes the width that is left and wraps onto as many lines
     // as it needs, so that it can be read without a tooltip or scrolling.
-    // Its width is set by fitFindingColumn whenever the table's width or
-    // the other columns change.
-    tree_->header()->setStretchLastSection(false);
-    tree_->header()->setSectionResizeMode(QHeaderView::ResizeToContents);
-    tree_->header()->setSectionResizeMode(2, QHeaderView::Fixed);
-    tree_->setWordWrap(true);
-    tree_->setItemDelegate(new WrappedColumnDelegate(tree_, 2));
-    tree_->setTextElideMode(Qt::ElideNone);
-    tree_->setUniformRowHeights(false);
-    tree_->viewport()->installEventFilter(this);
-    connect(tree_->header(), &QHeaderView::sectionResized, this, [this](int section) {
-        if (section != 2) {
-            scheduleFit();
-        }
-    });
-    layout->addWidget(tree_, 1);
+    tree_->setColumnModes(ui::TreeBox::Width::contents);
+    tree_->setColumnMode(2, ui::TreeBox::Width::wrapped);
 
-    detail_ = new QLabel(this);
-    detail_->setObjectName(QStringLiteral("diagnosticsDetail"));
+    detail_ = make<ui::Label>();
+    detail_->setObjectName("diagnosticsDetail");
     detail_->setWordWrap(true);
-    detail_->setTextFormat(Qt::PlainText);
-    detail_->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    layout->addWidget(detail_);
+    detail_->setCopyable(true);
 
-    fixButton_ = new QPushButton(tr("Review Proposed Fix..."), this);
-    fixButton_->setObjectName(QStringLiteral("fixButton"));
+    fixButton_ = make<ui::Button>(tr("Review Proposed Fix..."));
+    fixButton_->setObjectName("fixButton");
     fixButton_->setEnabled(false);
-    layout->addWidget(fixButton_);
 
-    connect(tree_, &QTreeWidget::currentItemChanged, this, [this] {
+    tree_->currentItemChanged.connect([this] {
         const auto *finding = selectedFinding();
         if (finding == nullptr) {
             detail_->clear();
@@ -199,19 +147,19 @@ DiagnosticsPanel::DiagnosticsPanel(QWidget *parent) : QWidget(parent) {
                 .arg(finding->range.offset)
                 .arg(finding->range.size)
                 .arg(finding->profile == GameProfile::unknown
-                         ? QString()
+                         ? std::string()
                          : tr("\nJudged for: %1").arg(profileDisplayName(finding->profile))));
         fixButton_->setEnabled(finding->fix.has_value() && tab_ &&
                                tab_->document().isWritable());
     });
-    connect(tree_, &QTreeWidget::itemActivated, this, [this](QTreeWidgetItem *item) {
+    tree_->itemActivated.connect([this](ui::TreeItem *item) {
         if (item != nullptr) {
-            emit findingActivated(item->data(0, indexRole).toInt());
+            findingActivated(item->data(indexRole).toInt());
         }
     });
-    connect(fixButton_, &QPushButton::clicked, this, [this] {
+    fixButton_->clicked.connect([this] {
         if (const auto *item = tree_->currentItem()) {
-            emit fixRequested(item->data(0, indexRole).toInt());
+            fixRequested(item->data(indexRole).toInt());
         }
     });
     setMinimumHeight(180);
@@ -223,13 +171,13 @@ void DiagnosticsPanel::setTab(DocumentTab *tab) {
         return;
     }
     if (tab_) {
-        disconnect(tab_, nullptr, this, nullptr);
+        following_.clear();
     }
     tab_ = tab;
     if (tab_) {
         // The audit is a single fast pass, so it simply reruns after edits.
-        connect(tab_, &DocumentTab::documentChanged, this, [this] { validate(); });
-        connect(tab_, &DocumentTab::profileChanged, this, [this] { validate(); });
+        following_.push_back(tab_->documentChanged.listen([this] { validate(); }));
+        following_.push_back(tab_->profileChanged.listen([this] { validate(); }));
     }
     validate();
 }
@@ -239,7 +187,7 @@ void DiagnosticsPanel::validate() {
     rebuildList();
 }
 
-QString DiagnosticsPanel::summaryText() const {
+std::string DiagnosticsPanel::summaryText() const {
     return summary_->text();
 }
 
@@ -248,37 +196,6 @@ void DiagnosticsPanel::setShown(Severity severity, bool shown) {
      : severity == Severity::warning ? showWarnings_
                                      : showNotes_)
         ->setChecked(shown);
-}
-
-bool DiagnosticsPanel::eventFilter(QObject *watched, QEvent *event) {
-    if (watched == tree_->viewport() && event->type() == QEvent::Resize) {
-        scheduleFit();
-    }
-    return QWidget::eventFilter(watched, event);
-}
-
-void DiagnosticsPanel::scheduleFit() {
-    // Not from inside the header's or the view's own layout pass.
-    if (fitPending_) {
-        return;
-    }
-    fitPending_ = true;
-    QTimer::singleShot(0, this, [this] {
-        fitPending_ = false;
-        fitFindingColumn();
-    });
-}
-
-void DiagnosticsPanel::fitFindingColumn() {
-    auto *header = tree_->header();
-    const int others = header->sectionSize(0) + header->sectionSize(1) + header->sectionSize(3);
-    // Never narrower than a few words: a very narrow dock scrolls sideways
-    // rather than making one word a line.
-    const int width = std::max(160, tree_->viewport()->width() - others);
-    if (header->sectionSize(2) != width) {
-        header->resizeSection(2, width);
-    }
-    tree_->doItemsLayout(); // row heights follow the width
 }
 
 void DiagnosticsPanel::rebuildList() {
@@ -293,11 +210,11 @@ void DiagnosticsPanel::rebuildList() {
                        .arg(report_.count(Severity::error))
                        .arg(report_.count(Severity::warning))
                        .arg(report_.count(Severity::note));
-    summary += QLatin1Char(' ') +
+    summary += ' ' +
                (tab_->profile() == GameProfile::unknown
                     ? tr("No game profile is chosen, so game-specific rules were skipped.")
                     : tr("Judged for %1.").arg(profileDisplayName(tab_->profile())));
-    summary += QLatin1Char(' ') +
+    summary += ' ' +
                tr("World Doctor checks structure and verified limits; it does not judge whether "
                   "a world can be completed.");
     summary_->setText(summary);
@@ -309,15 +226,14 @@ void DiagnosticsPanel::rebuildList() {
         if (!shown) {
             continue;
         }
-        auto *item = new QTreeWidgetItem(tree_);
-        item->setData(0, indexRole, static_cast<int>(index));
+        auto *item = tree_->addItem();
+        item->setData(indexRole, static_cast<int>(index));
         item->setText(0, severityText(finding.severity));
         item->setText(1, fromView(finding.ruleId));
         item->setText(2, findingText(finding));
-        item->setText(3, QString::number(finding.range.offset));
+        item->setText(3, std::to_string(finding.range.offset));
         item->setToolTip(2, findingText(finding));
     }
-    fitFindingColumn();
 }
 
 const Finding *DiagnosticsPanel::findingAtRow(int row) const {
@@ -325,7 +241,7 @@ const Finding *DiagnosticsPanel::findingAtRow(int row) const {
     if (item == nullptr) {
         return nullptr;
     }
-    const auto index = static_cast<std::size_t>(item->data(0, indexRole).toInt());
+    const auto index = static_cast<std::size_t>(item->data(indexRole).toInt());
     return index < report_.findings.size() ? &report_.findings[index] : nullptr;
 }
 
@@ -334,7 +250,7 @@ const Finding *DiagnosticsPanel::selectedFinding() const {
     if (item == nullptr) {
         return nullptr;
     }
-    const auto index = static_cast<std::size_t>(item->data(0, indexRole).toInt());
+    const auto index = static_cast<std::size_t>(item->data(indexRole).toInt());
     return index < report_.findings.size() ? &report_.findings[index] : nullptr;
 }
 

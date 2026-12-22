@@ -7,13 +7,12 @@
 
 #include "CNAUI/scene/canvas/GraphicsContext.hpp"
 #include "CNAUI/scene/control/ContextMenu.hpp"
-#include "CNAUI/scene/input/Clipboard.hpp"
-#include "CNAUI/scene/input/ClipboardContent.hpp"
 #include "CNAUI/scene/text/Text.hpp"
 
 #include "app/drawing.hpp"
 #include "base/process.hpp"
 #include "base/text.hpp"
+#include "ui/controls.hpp"
 #include "base/translation.hpp"
 #include "ui/theme.hpp"
 
@@ -210,9 +209,7 @@ DocumentView::DocumentView() {
         add("&Copy", anchor_ != end_, [this] { copy(); });
         if (const auto *run = runAt(event.getX(), event.getY()); run != nullptr && !run->link.empty()) {
             add("Copy &Link Location", true, [link = run->link] {
-                cnaui::scene::input::ClipboardContent content;
-                content.putString(link);
-                cnaui::scene::input::Clipboard::getSystemClipboard().setContent(content);
+                copyToClipboard(link);
             });
         }
         add("Select All", true, [this] { selectAll(); });
@@ -730,9 +727,7 @@ void DocumentView::selectWord(Spot spot) {
 
 void DocumentView::copy() const {
     if (const auto selected = selectedText(); !selected.empty()) {
-        cnaui::scene::input::ClipboardContent content;
-        content.putString(selected);
-        cnaui::scene::input::Clipboard::getSystemClipboard().setContent(content);
+        copyToClipboard(selected);
     }
 }
 

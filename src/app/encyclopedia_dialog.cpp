@@ -1,32 +1,36 @@
 // SPDX-License-Identifier: GPL-3.0-only
-#include "app/doctor_texts.hpp"
 #include "app/encyclopedia_dialog.hpp"
 
-#include <QComboBox>
-#include <QHBoxLayout>
 #include <algorithm>
 #include <map>
 #include <set>
 #include <tuple>
+
+#include "app/catalog_texts.hpp"
+#include "app/doctor_texts.hpp"
+#include "app/game_assets.hpp"
+#include "app/picture.hpp"
+#include "app/sprite_icons.hpp"
+#include "base/text.hpp"
+#include "base/translation.hpp"
+#include "ui/containers.hpp"
+#include "ui/controls.hpp"
+#include "ui/dialog.hpp"
+#include "ui/document_view.hpp"
+#include "ui/list_box.hpp"
 #include "world/adaptive.hpp"
 #include "world/animation.hpp"
 #include "world/object_animation_data.hpp"
 #include "world/object_catalog.hpp"
 #include "world/profile.hpp"
-#include <QLabel>
-#include <QLineEdit>
-#include <QListWidget>
-#include <QPushButton>
-#include <QScrollArea>
-#include <QVBoxLayout>
-
-#include "app/catalog_texts.hpp"
-#include "app/game_assets.hpp"
-#include "app/sprite_icons.hpp"
 
 namespace eggbert {
 
 namespace {
+
+Phrase tr(std::string_view text, int count = -1) {
+    return translate("eggbert::EncyclopediaDialog", text, count);
+}
 
 constexpr int thumbnailSize = 40;
 enum Category { catalog, foreground, backLayer, elements, player1, player2, player3, player4,
@@ -34,8 +38,16 @@ enum Category { catalog, foreground, backLayer, elements, player1, player2, play
 enum VariantAction { frameOnly, paintValue, placePicture, placeChannel };
 constexpr int sheetChannels[] = {1, 9, 10, 2, 11, 12, 13};
 
-QString text(const std::string &value) {
-    return QString::fromUtf8(value.data(), static_cast<qsizetype>(value.size()));
+// Without a meaning for Markdown.
+std::string plain(const std::string &value) {
+    std::string result;
+    for (const char each : value) {
+        if (std::string_view("\\`*_[]<>#|~").contains(each)) {
+            result += '\\';
+        }
+        result += each;
+    }
+    return result;
 }
 
 std::vector<std::int16_t> tileForms(GameProfile profile, const EncyclopediaEntry &entry) {
@@ -62,11 +74,11 @@ int tileChannel(SectionKind layer, int value) {
 
 } // namespace
 
-EncyclopediaDialog::EncyclopediaDialog(QWidget *parent) : QDialog(parent) {
+EncyclopediaDialog::EncyclopediaDialog(ui::Window *owner) : ui::Dialog(owner) {
     setWindowTitle(tr("Element Encyclopedia"));
-    setObjectName(QStringLiteral("encyclopediaDialog"));
-    auto *layout = new QVBoxLayout(this);
-    category_ = new QComboBox(this);
+    auto *column = layout();
+    column->setObjectName("encyclopediaDialog");
+    category_ = column->make<ui::ComboBox>();
     category_->setObjectName("encyclopediaCategory");
     category_->setAccessibleName(tr("Browse collection"));
     category_->addItems({tr("Named elements and brushes"), tr("All foreground tiles"),
@@ -74,75 +86,52 @@ EncyclopediaDialog::EncyclopediaDialog(QWidget *parent) : QDialog(parent) {
                          tr("Player 1 sprite sheet"), tr("Player 2 sprite sheet"),
                          tr("Player 3 sprite sheet"), tr("Player 4 sprite sheet"),
                          tr("Objects created during play"), tr("World backdrops")});
-    layout->addWidget(category_);
-    search_ = new QLineEdit(this);
-    search_->setObjectName(QStringLiteral("encyclopediaSearch"));
+    search_ = column->make<ui::LineEdit>();
+    search_->setObjectName("encyclopediaSearch");
     search_->setPlaceholderText(tr("Search by name, group or number"));
-    search_->setClearButtonEnabled(true);
     search_->setAccessibleName(tr("Search the encyclopedia"));
-    layout->addWidget(search_);
-    count_ = new QLabel(this);
-    layout->addWidget(count_);
+    count_ = column->make<ui::Label>();
 
-    auto *columns = new QHBoxLayout;
-    list_ = new QListWidget(this);
-    list_->setObjectName(QStringLiteral("encyclopediaList"));
-    list_->setIconSize(QSize(thumbnailSize, thumbnailSize));
-    list_->setUniformItemSizes(true);
+    auto *columns = column->makeStretched<ui::Row>();
+    list_ = columns->makeStretched<ui::ListBox>();
+    list_->setObjectName("encyclopediaList");
+    list_->setIconSize(thumbnailSize, thumbnailSize);
     list_->setAccessibleName(tr("Elements"));
-    columns->addWidget(list_, 1);
 
-    auto *side = new QVBoxLayout;
-    details_ = new QLabel(this);
-    details_->setObjectName(QStringLiteral("encyclopediaDetails"));
-    details_->setWordWrap(true);
-    details_->setTextFormat(Qt::RichText);
-    details_->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
-    details_->setAlignment(Qt::AlignTop | Qt::AlignLeft);
-    auto *scroll = new QScrollArea(this);
-    scroll->setWidgetResizable(true);
-    scroll->setWidget(details_);
-    scroll->setFrameShape(QFrame::NoFrame);
-    side->addWidget(scroll, 1);
-    backdrop_ = new QLabel(this);
-    backdrop_->setAlignment(Qt::AlignCenter);
-    side->addWidget(backdrop_, 2);
-    variants_ = new QListWidget(this);
+    auto *side = columns->makeStretched<ui::Column>();
+    details_ = side->makeStretched<ui::DocumentView>();
+    details_->setObjectName("encyclopediaDetails");
+    backdrop_ = side->make<ui::Label>();
+    backdrop_->setAlignment(cnaui::geometry::Pos::CENTER);
+    variants_ = side->makeStretched<ui::ListBox>();
     variants_->setObjectName("encyclopediaVariants");
     variants_->setAccessibleName(tr("Pictures and variants"));
-    variants_->setViewMode(QListView::IconMode);
-    variants_->setResizeMode(QListView::Adjust);
-    variants_->setMovement(QListView::Static);
-    variants_->setIconSize(QSize(52, 52));
-    variants_->setGridSize(QSize(84, 82));
-    side->addWidget(variants_, 2);
-    select_ = new QPushButton(tr("Select in Editor"), this);
-    select_->setObjectName(QStringLiteral("encyclopediaSelect"));
+    variants_->setIconSize(52, 52);
+    variants_->setGrid(84, 82);
+    select_ = side->make<ui::Button>(tr("Select in Editor"));
+    select_->setObjectName("encyclopediaSelect");
     select_->setToolTip(tr("Chooses this element as the Palette does: the tile for the Pencil, "
                            "the object for Place, the family for the Adaptive brush."));
-    side->addWidget(select_);
-    columns->addLayout(side, 1);
-    layout->addLayout(columns, 1);
 
-    connect(category_, &QComboBox::currentIndexChanged, this, [this] { rebuildEntries(); });
-    connect(variants_, &QListWidget::currentItemChanged, this, [this](QListWidgetItem *item) {
-        if (item) {
-            select_->setEnabled(item->data(Qt::UserRole).toInt() != frameOnly);
+    category_->currentIndexChanged.connect([this] { rebuildEntries(); });
+    variants_->currentRowChanged.connect([this] {
+        if (const auto *item = variants_->currentItem()) {
+            select_->setEnabled(item->data(0).toInt() != frameOnly);
         }
     });
-    connect(variants_, &QListWidget::itemActivated, this, [this] { chooseCurrent(); });
-    connect(search_, &QLineEdit::textChanged, this, [this] { refill(); });
-    connect(list_, &QListWidget::currentRowChanged, this, [this] { showCurrent(); });
-    connect(list_, &QListWidget::itemClicked, this, [this] {
+    variants_->itemActivated.connect([this] { chooseCurrent(); });
+    search_->textChanged.connect([this] { refill(); });
+    list_->currentRowChanged.connect([this] { showCurrent(); });
+    list_->itemClicked.connect([this] {
         if (variants_->currentRow() >= 0) {
             showCurrent();
         }
     });
-    connect(list_, &QListWidget::itemActivated, this, [this] {
+    list_->itemActivated.connect([this] {
         variants_->setCurrentRow(-1);
         chooseCurrent();
     });
-    connect(select_, &QPushButton::clicked, this, [this] { chooseCurrent(); });
+    select_->clicked.connect([this] { chooseCurrent(); });
     resize(930, 640);
     refill();
 }
@@ -168,14 +157,14 @@ void EncyclopediaDialog::rebuildEntries() {
             e.kind = EntryKind::object;
             e.title = type.name;
             e.type = type.type;
-            e.group = category_->currentText().toStdString();
+            e.group = category_->currentText();
             e.provenance = type.sourceName;
-            e.facts = tr("Runtime object type %1.").arg(type.type).toStdString();
+            e.facts = tr("Runtime object type %1.").arg(type.type);
             e.icon = -1;
             if (profile_ == GameProfile::mobileEggbert && e.type == 58) {
                 e.channel = 2;
                 e.icon = 0;
-                e.facts += " " + tr("The trail copies Blupi's current pose.").toStdString();
+                e.facts += " " + tr("The trail copies Blupi's current pose.");
             }
             for (const auto &rule : objectIconRules(profile_)) {
                 if (rule.type == type.type && rule.channel >= 0 && !rule.frames.empty()) {
@@ -196,8 +185,8 @@ void EncyclopediaDialog::rebuildEntries() {
         const int count = backdrop ? info->region.maximum + 1
             : actual ? static_cast<int>(actual) : GameAssets::expectedSpriteCount(profile_, *sheet);
         const auto group = category_->currentText();
-        std::map<std::pair<int, int>, QStringList> names;
-        auto namePicture = [&](int sheetChannel, int picture, const QString &title) {
+        std::map<std::pair<int, int>, StringList> names;
+        auto namePicture = [&](int sheetChannel, int picture, const std::string &title) {
             auto &labels = names[{sheetChannel, picture}];
             if (!labels.contains(title)) {
                 labels << title;
@@ -235,11 +224,11 @@ void EncyclopediaDialog::rebuildEntries() {
             e.values.push_back(static_cast<std::int16_t>(id));
             e.channel = static_cast<std::int16_t>(id == 203 && category == backLayer ? 1 : channel);
             e.icon = static_cast<std::int16_t>(id);
-            e.group = group.toStdString();
+            e.group = group;
             const auto label = names.find({e.channel, id});
-            e.title = QStringLiteral("%1 #%2").arg(label == names.end() ? group : label->second.join(", ")).arg(id).toStdString();
-            e.facts = backdrop ? tr("Backdrop %1").arg(id).toStdString()
-                               : tr("Sprite channel %1, picture %2.").arg(e.channel).arg(id).toStdString();
+            e.title = Phrase("%1 #%2").arg(label == names.end() ? group : label->second.join(", ")).arg(id);
+            e.facts = backdrop ? tr("Backdrop %1").arg(id)
+                               : tr("Sprite channel %1, picture %2.").arg(e.channel).arg(id);
             e.provenance = backdrop ? info->region.provenance :
                 tiles ? (category == foreground ? info->foregroundAtlas.provenance : info->bigDecorAtlas.provenance)
                       : std::string_view("GameAssets: sprite sheet");
@@ -260,7 +249,7 @@ const EncyclopediaEntry *EncyclopediaDialog::currentEntry() const {
     if (item == nullptr) {
         return nullptr;
     }
-    const auto index = static_cast<std::size_t>(item->data(Qt::UserRole).toULongLong());
+    const auto index = static_cast<std::size_t>(item->data(0).toNumber());
     return index < entries_.size() ? &entries_[index] : nullptr;
 }
 
@@ -269,19 +258,19 @@ void EncyclopediaDialog::refill() {
     const auto previousIndex =
         previous == nullptr ? entries_.size() : static_cast<std::size_t>(previous - entries_.data());
     list_->clear();
-    const auto query = search_->text().simplified();
-    const auto words = query.split(' ', Qt::SkipEmptyParts);
-    auto matches = searchEncyclopedia(entries_, query.toStdString());
+    const auto query = text::simplified(search_->text());
+    const auto words = text::split(query, ' ', true);
+    auto matches = searchEncyclopedia(entries_, query);
     // The core catalog is in English. Also match the names displayed in the current language.
     if (!words.empty()) {
         for (std::size_t i = 0; i < entries_.size(); ++i) {
             const auto &e = entries_[i];
-            const QString local = catalogText(e.title) + " " + catalogText(e.group);
-            if (std::ranges::all_of(words, [&](const QString &word) {
-                    bool numeric = false;
-                    const int n = word.toInt(&numeric);
-                    return numeric ? (e.kind == EntryKind::object ? e.type == n :
-                        std::ranges::find(e.values, n) != e.values.end()) : local.contains(word, Qt::CaseInsensitive);
+            const std::string local = catalogText(e.title) + " " + catalogText(e.group);
+            if (std::ranges::all_of(words, [&](const std::string &word) {
+                    const auto number = text::toInt(word);
+                    const int n = number.value_or(0);
+                    return number ? (e.kind == EntryKind::object ? e.type == n :
+                        std::ranges::find(e.values, n) != e.values.end()) : text::containsIgnoringCase(local, word);
                 })) {
                 matches.push_back(i);
             }
@@ -291,12 +280,10 @@ void EncyclopediaDialog::refill() {
     }
     for (const auto index : matches) {
         const auto &entry = entries_[index];
-        QPixmap icon;
+        Picture icon;
         if (category_->currentIndex() == backdrops) {
-            const auto image = artwork_ ? artwork_->readBackdrop(entry.icon) : QImage{};
-            if (!image.isNull()) {
-                icon = QPixmap::fromImage(image.scaled(thumbnailSize, thumbnailSize, Qt::KeepAspectRatio));
-            }
+            icon = scaled(artwork_ ? artwork_->readBackdrop(entry.icon) : Picture(), thumbnailSize,
+                          thumbnailSize);
         } else if (entry.kind == EntryKind::picture) {
             icon = spriteThumbnail(entry.channel, entry.icon, artwork_.get(), thumbnailSize);
         } else {
@@ -305,8 +292,8 @@ void EncyclopediaDialog::refill() {
                                   thumbnailSize)
                 : tileThumbnail(entry.layer, entry.values.front(), artwork_.get(), thumbnailSize);
         }
-        auto *item = new QListWidgetItem(QIcon(icon), catalogText(entry.title), list_);
-        item->setData(Qt::UserRole, static_cast<qulonglong>(index));
+        auto *item = list_->addItem(icon, catalogText(entry.title));
+        item->setData(0, static_cast<std::uint64_t>(index));
         item->setToolTip(catalogText(entry.group));
         if (index == previousIndex) {
             list_->setCurrentItem(item);
@@ -330,26 +317,24 @@ void EncyclopediaDialog::showCurrent() {
     backdrop_->hide();
     if (entry && category_->currentIndex() == backdrops && artwork_) {
         const auto picture = artwork_->backdrop(entry->icon);
-        if (picture && !picture->isNull()) {
-            backdrop_->setPixmap(QPixmap::fromImage(picture->scaled(340, 240, Qt::KeepAspectRatio, Qt::SmoothTransformation)));
+        if (picture && !picture->empty()) {
+            backdrop_->setPicture(scaled(*picture, 340, 240));
             backdrop_->show();
         }
     }
     select_->setEnabled(entry && entry->kind != EntryKind::picture &&
                         (entry->kind != EntryKind::object || !entry->id.empty()));
     if (entry == nullptr) {
-        details_->setText(QString());
+        details_->setPlainText({});
         return;
     }
     const auto kind = entry->kind == EntryKind::tile     ? tr("Tile")
                       : entry->kind == EntryKind::object ? tr("Object")
                                                          : entry->kind == EntryKind::border ? tr("Border family") : tr("Picture");
-    details_->setText(
-        QStringLiteral("<h3>%1</h3><p><b>%2</b> &middot; %3</p><p>%4</p><p><b>%5</b><br>%6</p>")
-            .arg(catalogText(entry->title).toHtmlEscaped(), kind,
-                 catalogText(entry->group).toHtmlEscaped(),
-                 encyclopediaFactsText(*entry).toHtmlEscaped(), tr("Evidence"),
-                 text(entry->provenance).toHtmlEscaped()));
+    details_->setMarkdown("### " + plain(catalogText(entry->title)) + "\n\n**" + kind + "** · " +
+                          plain(catalogText(entry->group)) + "\n\n" +
+                          plain(encyclopediaFactsText(*entry)) + "\n\n**" + tr("Evidence") +
+                          "**\n\n" + plain(std::string(entry->provenance)));
     showVariants(*entry);
 }
 
@@ -362,9 +347,9 @@ void EncyclopediaDialog::showVariants(const EncyclopediaEntry &entry) {
         const auto label = action == placeChannel ? tr("Player %1").arg(channel - 9)
                          : action == frameOnly ? tr("Frame %1").arg(id) : tr("Tile %1").arg(id);
         const auto image = spriteThumbnail(channel, id, artwork_.get(), 52);
-        auto *item = new QListWidgetItem(QIcon(image), label, variants_);
-        item->setData(Qt::UserRole, static_cast<int>(action));
-        item->setData(Qt::UserRole + 1, action == placeChannel ? channel : id);
+        auto *item = variants_->addItem(image, label);
+        item->setData(0, static_cast<int>(action));
+        item->setData(1, action == placeChannel ? channel : id);
         item->setToolTip(tr("Sprite channel %1, picture %2.").arg(channel).arg(id));
     };
     if (entry.kind == EntryKind::tile || entry.kind == EntryKind::border) {
@@ -413,11 +398,11 @@ void EncyclopediaDialog::chooseCurrent() {
         return;
     }
     if (auto *item = variants_->currentItem()) {
-        const int id = item->data(Qt::UserRole + 1).toInt();
-        switch (item->data(Qt::UserRole).toInt()) {
-        case paintValue: emit tileChosen(static_cast<int>(entry->layer), id); break;
-        case placePicture: emit presetPictureChosen(text(entry->id), id); break;
-        case placeChannel: emit presetChannelChosen(text(entry->id), id); break;
+        const int id = item->data(1).toInt();
+        switch (item->data(0).toInt()) {
+        case paintValue: tileChosen(static_cast<int>(entry->layer), id); break;
+        case placePicture: presetPictureChosen(entry->id, id); break;
+        case placeChannel: presetChannelChosen(entry->id, id); break;
         }
         return;
     }
@@ -426,18 +411,18 @@ void EncyclopediaDialog::chooseCurrent() {
         break;
     case EntryKind::tile:
         if (!entry->brushes.empty()) {
-            emit brushChosen(text(entry->brushes.front()));
+            brushChosen(entry->brushes.front());
         } else {
-            emit tileChosen(static_cast<int>(entry->layer), entry->values.front());
+            tileChosen(static_cast<int>(entry->layer), entry->values.front());
         }
         break;
     case EntryKind::object:
         if (!entry->id.empty()) {
-            emit presetChosen(text(entry->id));
+            presetChosen(entry->id);
         }
         break;
     case EntryKind::border:
-        emit brushChosen(text(entry->id));
+        brushChosen(entry->id);
         break;
     }
 }

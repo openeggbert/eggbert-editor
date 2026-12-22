@@ -41,6 +41,7 @@ public:
     [[nodiscard]] bool isValid() const { return valid_; }
     [[nodiscard]] int toInt() const { return static_cast<int>(number_); }
     [[nodiscard]] long long toNumber() const { return number_; }
+    [[nodiscard]] bool toBool() const { return number_ != 0; }
     [[nodiscard]] const std::string &toText() const { return text_; }
     friend bool operator==(const Data &, const Data &) = default;
 
@@ -175,6 +176,8 @@ public:
     void setRange(int minimum, int maximum);
     [[nodiscard]] int minimum() const { return numbers_->getMin(); }
     [[nodiscard]] int maximum() const { return numbers_->getMax(); }
+    // Whether a number is taken over while it is typed, not only at its end.
+    void setKeyboardTracking(bool tracking) { tracking_ = tracking; }
     void setSingleStep(int step) { numbers_->setAmountToStepBy(step); }
     [[nodiscard]] int singleStep() const { return numbers_->getAmountToStepBy(); }
     void setPrefix(const std::string &prefix);
@@ -200,7 +203,7 @@ private:
 
     std::shared_ptr<cnaui::scene::control::IntegerSpinnerValueFactory> numbers_;
     std::string prefix_, suffix_, special_;
-    bool typing_ = false;
+    bool typing_ = false, tracking_ = true;
 };
 
 // One of several, each with a picture and what it stands for.
@@ -269,6 +272,8 @@ public:
     void setFixedFont();
     Signal<> textChanged;
 };
+
+void copyToClipboard(const std::string &text);
 
 // The font of a fixed width used for bytes and code.
 [[nodiscard]] cnaui::scene::text::Font fixedFont(double size = 13);

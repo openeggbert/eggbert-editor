@@ -1,151 +1,170 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "tool_icons.hpp"
 
-#include <QPainter>
-#include <QPainterPath>
-#include <QPixmap>
+#include <tuple>
+
+#include "CNAUI/scene/canvas/GraphicsContext.hpp"
+
+#include "app/picture.hpp"
 
 namespace eggbert {
 
 namespace {
 
-// Everything is drawn on a 32 x 32 grid and scaled for larger pixmaps.
-void draw(QPainter &p, Tool tool, const QColor &ink) {
-    const QColor accent(70, 150, 220);
-    p.setRenderHint(QPainter::Antialiasing, true);
-    QPen pen(ink, 2.2, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
-    p.setPen(pen);
-    p.setBrush(Qt::NoBrush);
+using cnaui::scene::canvas::GraphicsContext;
+using cnaui::scene::paint::Color;
+
+struct Spot {
+    double x, y;
+};
+
+// A pen and a brush over the canvas; shapes are filled first and then
+// outlined.
+class Pencil {
+public:
+    Pencil(GraphicsContext &graphics, const Colour &ink) : graphics_(graphics) {
+        graphics_.setLineCap(cnaui::scene::shape::StrokeLineCap::ROUND);
+        graphics_.setLineJoin(cnaui::scene::shape::StrokeLineJoin::ROUND);
+        pen(ink, 2.2);
+    }
+    void pen(const Colour &ink, double width, bool dashed = false) {
+        graphics_.setStroke(Color(ink));
+        graphics_.setLineWidth(width);
+        if (dashed) {
+            graphics_.setLineDashes(3 * width, 2.5 * width);
+        } else {
+            graphics_.setLineDashes(std::vector<double>());
+        }
+    }
+    void brush(const Colour &colour) {
+        filled_ = true;
+        graphics_.setFill(Color(colour));
+    }
+    void line(Spot from, Spot to) { graphics_.strokeLine(from.x, from.y, to.x, to.y); }
+    void shape(std::initializer_list<Spot> corners) {
+        std::vector<double> x, y;
+        for (const auto &corner : corners) {
+            x.push_back(corner.x);
+            y.push_back(corner.y);
+        }
+        if (filled_) {
+            graphics_.fillPolygon(x, y);
+        }
+        graphics_.strokePolygon(x, y);
+    }
+    void box(double x, double y, double width, double height, double round = 0) {
+        if (filled_) {
+            graphics_.fillRoundRect(x, y, width, height, round, round);
+        }
+        graphics_.strokeRoundRect(x, y, width, height, round, round);
+    }
+    void disc(Spot middle, double across, double down) {
+        if (filled_) {
+            graphics_.fillOval(middle.x - across, middle.y - down, 2 * across, 2 * down);
+        }
+        graphics_.strokeOval(middle.x - across, middle.y - down, 2 * across, 2 * down);
+    }
+
+private:
+    GraphicsContext &graphics_;
+    bool filled_ = false;
+};
+
+// Everything is drawn on a 32 x 32 grid and scaled for larger pictures.
+void draw(Pencil &p, Tool tool, const Colour &ink) {
+    const Colour accent{70, 150, 220};
     switch (tool) {
     case Tool::browse: { // four arrows: move the view
-        p.drawLine(QPointF(16, 5), QPointF(16, 27));
-        p.drawLine(QPointF(5, 16), QPointF(27, 16));
+        p.line(Spot{16, 5}, Spot{16, 27});
+        p.line(Spot{5, 16}, Spot{27, 16});
         for (const auto &[tip, a, b] :
-             {std::tuple{QPointF(16, 4), QPointF(12, 9), QPointF(20, 9)},
-              std::tuple{QPointF(16, 28), QPointF(12, 23), QPointF(20, 23)},
-              std::tuple{QPointF(4, 16), QPointF(9, 12), QPointF(9, 20)},
-              std::tuple{QPointF(28, 16), QPointF(23, 12), QPointF(23, 20)}}) {
-            p.drawLine(tip, a);
-            p.drawLine(tip, b);
+             {std::tuple{Spot{16, 4}, Spot{12, 9}, Spot{20, 9}},
+              std::tuple{Spot{16, 28}, Spot{12, 23}, Spot{20, 23}},
+              std::tuple{Spot{4, 16}, Spot{9, 12}, Spot{9, 20}},
+              std::tuple{Spot{28, 16}, Spot{23, 12}, Spot{23, 20}}}) {
+            p.line(tip, a);
+            p.line(tip, b);
         }
         break;
     }
     case Tool::select:
-        p.setPen(QPen(ink, 2, Qt::DashLine));
-        p.drawRect(QRectF(6, 7, 20, 18));
+        p.pen(ink, 2, true);
+        p.box(6, 7, 20, 18);
         break;
     case Tool::pencil: {
-        QPainterPath body;
-        body.moveTo(7, 25);
-        body.lineTo(9, 19);
-        body.lineTo(22, 6);
-        body.lineTo(26, 10);
-        body.lineTo(13, 23);
-        body.closeSubpath();
-        p.setBrush(accent);
-        p.drawPath(body);
-        p.drawLine(QPointF(9, 19), QPointF(13, 23));
+        p.brush(accent);
+        p.shape({{7, 25}, {9, 19}, {22, 6}, {26, 10}, {13, 23}});
+        p.line(Spot{9, 19}, Spot{13, 23});
         break;
     }
     case Tool::eraser: {
-        QPainterPath block;
-        block.moveTo(6, 20);
-        block.lineTo(16, 8);
-        block.lineTo(26, 14);
-        block.lineTo(16, 26);
-        block.lineTo(10, 26);
-        block.closeSubpath();
-        p.setBrush(QColor(235, 130, 150));
-        p.drawPath(block);
-        p.drawLine(QPointF(11, 14), QPointF(21, 20));
+        p.brush({235, 130, 150});
+        p.shape({{6, 20}, {16, 8}, {26, 14}, {16, 26}, {10, 26}});
+        p.line(Spot{11, 14}, Spot{21, 20});
         break;
     }
     case Tool::eyedropper:
-        p.drawLine(QPointF(8, 24), QPointF(19, 13));
-        p.setBrush(accent);
-        p.drawEllipse(QPointF(22, 10), 4.5, 4.5);
-        p.drawLine(QPointF(6, 26), QPointF(8, 24));
+        p.line(Spot{8, 24}, Spot{19, 13});
+        p.brush(accent);
+        p.disc(Spot{22, 10}, 4.5, 4.5);
+        p.line(Spot{6, 26}, Spot{8, 24});
         break;
     case Tool::line:
-        p.drawLine(QPointF(7, 25), QPointF(25, 7));
-        p.setBrush(accent);
-        p.drawEllipse(QPointF(7, 25), 2.5, 2.5);
-        p.drawEllipse(QPointF(25, 7), 2.5, 2.5);
+        p.line(Spot{7, 25}, Spot{25, 7});
+        p.brush(accent);
+        p.disc(Spot{7, 25}, 2.5, 2.5);
+        p.disc(Spot{25, 7}, 2.5, 2.5);
         break;
     case Tool::rectangle:
-        p.setBrush(accent);
-        p.drawRect(QRectF(6, 9, 20, 14));
+        p.brush(accent);
+        p.box(6, 9, 20, 14);
         break;
     case Tool::fill: { // a tipped bucket with a drop
-        QPainterPath bucket;
-        bucket.moveTo(8, 14);
-        bucket.lineTo(18, 6);
-        bucket.lineTo(25, 15);
-        bucket.lineTo(15, 23);
-        bucket.closeSubpath();
-        p.setBrush(accent);
-        p.drawPath(bucket);
-        p.setBrush(ink);
-        p.drawEllipse(QPointF(25, 23), 2.2, 3.2);
+        p.brush(accent);
+        p.shape({{8, 14}, {18, 6}, {25, 15}, {15, 23}});
+        p.brush(ink);
+        p.disc(Spot{25, 23}, 2.2, 3.2);
         break;
     }
     case Tool::adaptive: { // a block whose border follows its neighbours
-        p.setBrush(accent);
-        p.drawRoundedRect(QRectF(6, 6, 20, 20), 6, 6);
-        p.setPen(QPen(ink, 1.4));
-        p.drawLine(QPointF(16, 6), QPointF(16, 26));
-        p.drawLine(QPointF(6, 16), QPointF(26, 16));
+        p.brush(accent);
+        p.box(6, 6, 20, 20, 12);
+        p.pen(ink, 1.4);
+        p.line(Spot{16, 6}, Spot{16, 26});
+        p.line(Spot{6, 16}, Spot{26, 16});
         break;
     }
     case Tool::start: { // a flag
-        p.drawLine(QPointF(9, 5), QPointF(9, 27));
-        QPainterPath flag;
-        flag.moveTo(9, 6);
-        flag.lineTo(25, 10);
-        flag.lineTo(9, 16);
-        flag.closeSubpath();
-        p.setBrush(accent);
-        p.drawPath(flag);
+        p.line(Spot{9, 5}, Spot{9, 27});
+        p.brush(accent);
+        p.shape({{9, 6}, {25, 10}, {9, 16}});
         break;
     }
     case Tool::object: { // an arrow pointer
-        QPainterPath arrow;
-        arrow.moveTo(8, 5);
-        arrow.lineTo(8, 24);
-        arrow.lineTo(13, 19);
-        arrow.lineTo(17, 27);
-        arrow.lineTo(20, 25);
-        arrow.lineTo(16, 18);
-        arrow.lineTo(23, 18);
-        arrow.closeSubpath();
-        p.setBrush(accent);
-        p.drawPath(arrow);
+        p.brush(accent);
+        p.shape({{8, 5}, {8, 24}, {13, 19}, {17, 27}, {20, 25}, {16, 18}, {23, 18}});
         break;
     }
     case Tool::placeObject: // a box with a plus
-        p.setBrush(accent);
-        p.drawRect(QRectF(6, 10, 16, 16));
-        p.setPen(QPen(ink, 2.6, Qt::SolidLine, Qt::RoundCap));
-        p.drawLine(QPointF(24, 4), QPointF(24, 12));
-        p.drawLine(QPointF(20, 8), QPointF(28, 8));
+        p.brush(accent);
+        p.box(6, 10, 16, 16);
+        p.pen(ink, 2.6);
+        p.line(Spot{24, 4}, Spot{24, 12});
+        p.line(Spot{20, 8}, Spot{28, 8});
         break;
     }
 }
 
 } // namespace
 
-QIcon toolIcon(Tool tool, const QColor &ink) {
-    QIcon icon;
-    for (const int size : {24, 32, 48, 64}) {
-        QPixmap pixmap(size, size);
-        pixmap.fill(Qt::transparent);
-        QPainter painter(&pixmap);
-        painter.scale(size / 32.0, size / 32.0);
-        draw(painter, tool, ink);
-        painter.end();
-        icon.addPixmap(pixmap);
-    }
-    return icon;
+Picture toolIcon(Tool tool, const Colour &ink) {
+    // Twice the size it is shown at, for screens with small pixels.
+    constexpr int size = 56;
+    return Picture::drawn(size, size, [&](GraphicsContext &graphics, const Area &) {
+        graphics.scale(size / 32.0, size / 32.0);
+        Pencil pencil(graphics, ink);
+        draw(pencil, tool, ink);
+    });
 }
 
 } // namespace eggbert

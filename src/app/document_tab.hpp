@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 
-#include <QWidget>
 
 #include <functional>
 #include <memory>
@@ -9,16 +8,17 @@
 
 #include "app/document_file.hpp"
 #include "app/world_canvas.hpp"
+#include "base/signal.hpp"
+#include "ui/action.hpp"
+#include "ui/containers.hpp"
+#include "ui/controls.hpp"
 #include "world/adaptive.hpp"
 #include "world/custom_border.hpp"
-#include "world/stamp.hpp"
 #include "world/doctor.hpp"
 #include "world/metadata.hpp"
 #include "world/object_ops.hpp"
+#include "world/stamp.hpp"
 #include "world/tile_tools.hpp"
-
-class QKeyEvent;
-class QLabel;
 
 namespace eggbert {
 
@@ -42,7 +42,7 @@ enum class Tool {
 
 // What a broad edit would do, shown before it is applied.
 struct BroadEditPreview {
-    QString label;
+    std::string label;
     std::size_t cellsChanged = 0;
     std::size_t bytesChanged = 0;
     std::size_t byteRanges = 0;
@@ -64,14 +64,12 @@ struct TileClipboard {
 // One open world: its file, the user-chosen game profile (never stored in
 // the file), tool state, selection and canvas. All edits go through
 // applyTransaction().
-class DocumentTab final : public QWidget {
-    Q_OBJECT
-
+class DocumentTab final : public ui::Column {
 public:
     // Edits changing more cells than this ask for confirmation first.
     static constexpr std::size_t broadEditCells = 64;
 
-    explicit DocumentTab(std::unique_ptr<DocumentFile> file, QWidget *parent = nullptr);
+    explicit DocumentTab(std::unique_ptr<DocumentFile> file);
 
     [[nodiscard]] DocumentFile &file() { return *file_; }
     [[nodiscard]] const DocumentFile &file() const { return *file_; }
@@ -80,7 +78,7 @@ public:
     [[nodiscard]] WorldCanvas *canvas() const { return canvas_; }
 
     // File name with a trailing asterisk while there are unsaved changes.
-    [[nodiscard]] QString title() const;
+    [[nodiscard]] std::string title() const;
 
     [[nodiscard]] GameProfile profile() const { return profile_; }
     void setProfile(GameProfile profile);
@@ -114,7 +112,7 @@ public:
     // Makes the current bytes equal to `wanted` (same length) as one undo
     // step; the document's own validation applies, so protected ranges and
     // read-only documents refuse. False when nothing differs or it fails.
-    bool replaceBytes(std::span<const std::byte> wanted, const QString &label);
+    bool replaceBytes(std::span<const std::byte> wanted, const std::string &label);
     bool undo();
     bool redo();
     // Call after the file was saved or otherwise changed outside apply().
@@ -126,7 +124,7 @@ public:
     // step (pencil/eraser strokes merge by key) and edits only the active
     // layer, inside the selection when there is one.
     bool pencilAt(CellPos cell, std::uint64_t mergeKey);
-    bool paintStroke(std::span<const CellPos> cells, std::int16_t value, const QString &label,
+    bool paintStroke(std::span<const CellPos> cells, std::int16_t value, const std::string &label,
                      std::uint64_t mergeKey);
     bool pickAt(CellPos cell);
     bool drawLine(CellPos from, CellPos to);
@@ -147,13 +145,13 @@ public:
     // one of the two special brushes below. One stroke is one undo step.
     static constexpr const char *adaptiveTileBrush = "@tile";   // the raw tile ID
     static constexpr const char *adaptiveEraseBrush = "@erase"; // -1
-    [[nodiscard]] QString adaptiveBrush() const { return adaptiveBrush_; }
+    [[nodiscard]] std::string adaptiveBrush() const { return adaptiveBrush_; }
     // User-written border rules (experimental editing); brush ids
     // "custom:<index>" refer to them.
     static constexpr const char *customBrushPrefix = "custom:";
     void setCustomBorderRules(std::shared_ptr<const std::vector<CustomBorderRule>> rules);
     [[nodiscard]] const CustomBorderRule *customBorderRule() const;
-    void setAdaptiveBrush(const QString &id);
+    void setAdaptiveBrush(const std::string &id);
     // Value the current brush writes; nullopt when the brush is a family
     // the chosen profile does not have.
     [[nodiscard]] std::optional<std::int16_t> adaptiveValue() const;
@@ -170,7 +168,7 @@ public:
     // Preset used by the place tool; nullptr until one is chosen or when the
     // profile has no such preset.
     [[nodiscard]] const ObjectPreset *placePreset() const;
-    void setPlacePreset(const QString &id, std::optional<std::int16_t> picture = {},
+    void setPlacePreset(const std::string &id, std::optional<std::int16_t> picture = {},
                         std::optional<std::int16_t> channel = {});
     [[nodiscard]] auto placePicture() const { return placePicture_; }
     [[nodiscard]] auto placeChannel() const { return placeChannel_; }
@@ -192,7 +190,7 @@ public:
     bool setObjectPosition(std::size_t slot, ObjectField field, Point value);
     [[nodiscard]] static bool isEditableObjectField(ObjectField field);
     // Display name of a stored type under the tab's profile.
-    [[nodiscard]] QString objectTypeText(std::int16_t type) const;
+    [[nodiscard]] std::string objectTypeText(std::int16_t type) const;
 
     // Selection.
     [[nodiscard]] const CellMask &selection() const { return selection_; }
@@ -220,9 +218,9 @@ public:
     // Replaces every `from` in `layer` as one undo step, whatever the
     // selection and without the broad-edit question (the caller asked).
     bool replaceEverywhere(SectionKind layer, std::int16_t from, std::int16_t to,
-                           const QString &label);
+                           const std::string &label);
     // The selection's bounding box as a stamp; nullopt without a selection.
-    [[nodiscard]] std::optional<Stamp> stampFromSelection(const QString &name,
+    [[nodiscard]] std::optional<Stamp> stampFromSelection(const std::string &name,
                                                           bool withObjects) const;
     // Places a stamp with its top-left at a cell as one undo step.
     bool placeStampAt(const Stamp &stamp, CellPos at);
@@ -249,23 +247,23 @@ public:
     void toggleBookmark(std::size_t offset);
 
     // Human-readable description of what is stored at a cell.
-    [[nodiscard]] QString describeCell(CellPos cell) const;
+    [[nodiscard]] std::string describeCell(CellPos cell) const;
 
-signals:
+public:
     // The tab now holds a different WorldDocument object (Revert or reload):
     // anything keeping a pointer to the old one must drop it. Emitted before
     // documentChanged.
-    void documentReplaced();
+    Signal<> documentReplaced;
     // Bytes, history or modified state changed.
-    void documentChanged();
-    void profileChanged();
-    void toolStateChanged();
-    void selectionChanged();
-    void objectSelectionChanged();
-    void statusMessage(const QString &message);
+    Signal<> documentChanged;
+    Signal<> profileChanged;
+    Signal<> toolStateChanged;
+    Signal<> selectionChanged;
+    Signal<> objectSelectionChanged;
+    Signal<const std::string &> statusMessage;
 
-protected:
-    void keyPressEvent(QKeyEvent *event) override;
+    // Puts the keyboard to the map.
+    void setFocus() { canvas_->requestFocus(); }
 
 private:
     bool applyWithPolicy(Transaction transaction, EditPolicy policy);
@@ -274,7 +272,7 @@ private:
     bool canEditActiveLayer();
     [[nodiscard]] const CellMask *limit() const;
     // Applies the builder's pending changes, asking first when broad.
-    bool commit(EditBuilder &builder, std::size_t cellsChanged, const QString &label,
+    bool commit(EditBuilder &builder, std::size_t cellsChanged, const std::string &label,
                 std::uint64_t mergeKey = 0, bool confirmOverwrite = false);
     void onToolPressed(CellPos cell);
     void showStampGhost(CellPos at);
@@ -282,7 +280,7 @@ private:
     void onToolDragged(CellPos cell);
     void onToolReleased();
     bool requireWritable();
-    bool applyObjectEdit(EditBuilder &builder, const QString &label);
+    bool applyObjectEdit(EditBuilder &builder, const std::string &label);
     void reportObjectError(ObjectOpError error);
 
     std::unique_ptr<DocumentFile> file_;
@@ -303,7 +301,7 @@ private:
     };
     SectionDestination sectionDestination(CellPos from, CellPos to) const;
     void cancelSectionDrag();
-    void inspectAt(QPoint pixel);
+    void inspectAt(Pixel pixel);
     bool movingSection_ = false;
     CellMask selection_;
     std::uint64_t gestureKey_ = 0;
@@ -312,11 +310,11 @@ private:
     std::optional<CellPos> gestureLast_;
     std::optional<std::size_t> selectedSlot_;
     std::optional<CellPos> inspectedObjectCell_;
-    QString placePresetId_;
+    std::string placePresetId_;
     std::optional<std::int16_t> placePicture_;
     std::optional<std::int16_t> placeChannel_;
     std::vector<std::size_t> bookmarks_;
-    QString adaptiveBrush_ = QString::fromLatin1(adaptiveTileBrush);
+    std::string adaptiveBrush_ = adaptiveTileBrush;
     std::shared_ptr<const std::vector<CustomBorderRule>> customRules_;
     std::unique_ptr<VariantSource> variants_;
     enum class Grab { none, body, end };
@@ -325,12 +323,13 @@ private:
     // Where the armed stamp's outline is shown: the cell the pointer or the
     // keyboard cursor moved to last.
     CellPos stampGhostAt_{0, 0};
-    QLabel *banner_ = nullptr;
+    std::unique_ptr<ui::PopupMenu> menu_;
+    ui::Label *banner_ = nullptr;
     WorldCanvas *canvas_ = nullptr;
 };
 
-[[nodiscard]] QString editErrorText(const EditFailure &failure);
-[[nodiscard]] QString profileDisplayName(GameProfile profile);
-[[nodiscard]] QString layerDisplayName(SectionKind layer);
+[[nodiscard]] std::string editErrorText(const EditFailure &failure);
+[[nodiscard]] std::string profileDisplayName(GameProfile profile);
+[[nodiscard]] std::string layerDisplayName(SectionKind layer);
 
 } // namespace eggbert

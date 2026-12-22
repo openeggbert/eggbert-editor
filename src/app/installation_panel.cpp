@@ -1,30 +1,23 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "app/installation_panel.hpp"
 
-#include <QAbstractItemView>
-#include <QDateTime>
-#include <QLineEdit>
-#include <QComboBox>
-#include "app/document_tab.hpp"
-#include <QDir>
-#include <QFile>
-#include <QFileInfo>
-#include <QHBoxLayout>
-#include <QLabel>
-#include <QListWidget>
-#include <QPainter>
-#include <QPushButton>
-#include <QStringList>
-#include <QTimer>
-#include <QVBoxLayout>
-
 #include <algorithm>
 
 #include "app/catalog_texts.hpp"
 #include "app/demo_viewer.hpp"
+#include "app/document_tab.hpp"
+#include "app/drawing.hpp"
 #include "app/game_assets.hpp"
 #include "app/metadata_dialog.hpp"
+#include "app/picture.hpp"
 #include "app/png_export.hpp"
+#include "app/timer.hpp"
+#include "base/files.hpp"
+#include "base/text.hpp"
+#include "base/translation.hpp"
+#include "ui/containers.hpp"
+#include "ui/controls.hpp"
+#include "ui/list_box.hpp"
 #include "world/demo_recording.hpp"
 #include "world/text_world_image.hpp"
 #include "world/world_probe.hpp"
@@ -35,41 +28,40 @@ namespace eggbert {
 
 namespace {
 
+Phrase tr(std::string_view text, int count = -1) {
+    return translate("eggbert::InstallationPanel", text, count);
+}
+
 constexpr int thumbnailSize = 64;
-constexpr qint64 largestWorldRead = 1024 * 1024;
+constexpr std::int64_t largestWorldRead = 1024 * 1024;
 
 // A picture centred in a square, so the names line up whatever its shape.
-QPixmap squareIcon(const QImage &picture) {
-    QPixmap icon(thumbnailSize, thumbnailSize);
-    icon.fill(Qt::transparent);
-    if (!picture.isNull()) {
-        const auto scaled = picture.scaled(thumbnailSize, thumbnailSize, Qt::KeepAspectRatio,
-                                           Qt::SmoothTransformation);
-        QPainter painter(&icon);
-        painter.drawImage((thumbnailSize - scaled.width()) / 2,
-                          (thumbnailSize - scaled.height()) / 2, scaled);
-    }
-    return icon;
+Picture squareIcon(const Picture &picture) {
+    return Picture::drawn(thumbnailSize, thumbnailSize, [&](auto &graphics, const Area &) {
+        const auto small = scaled(picture, thumbnailSize, thumbnailSize);
+        if (!small.empty()) {
+            Drawing(graphics).picture(small, small.bounds(),
+                                      Box{(thumbnailSize - small.width()) / 2,
+                                          (thumbnailSize - small.height()) / 2, small.width(),
+                                          small.height()},
+                                      false);
+        }
+    });
 }
 
 } // namespace
 
-InstallationPanel::InstallationPanel(QWidget *parent) : QWidget(parent) {
-    auto *layout = new QVBoxLayout(this);
-    layout->setContentsMargins(4, 4, 4, 4);
-    summary_ = new QLabel(this);
-    summary_->setObjectName(QStringLiteral("installationSummary"));
+InstallationPanel::InstallationPanel() {
+    setContentsMargins(4, 4, 4, 4);
+    summary_ = make<ui::Label>();
+    summary_->setObjectName("installationSummary");
     summary_->setWordWrap(true);
-    layout->addWidget(summary_);
-    choose_ = new QPushButton(tr("Choose Game Directory..."), this);
-    choose_->setObjectName(QStringLiteral("installationChoose"));
-    layout->addWidget(choose_);
-    search_ = new QLineEdit(this);
+    choose_ = make<ui::Button>(tr("Choose Game Directory..."));
+    choose_->setObjectName("installationChoose");
+    search_ = make<ui::LineEdit>();
     search_->setObjectName("installationSearch");
     search_->setPlaceholderText(tr("Search file, title or number"));
-    search_->setClearButtonEnabled(true);
-    layout->addWidget(search_);
-    roles_ = new QComboBox(this);
+    roles_ = make<ui::ComboBox>();
     roles_->setObjectName("installationRole");
     roles_->setAccessibleName(tr("World role"));
     roles_->addItem(tr("All roles"), -1);
@@ -78,92 +70,74 @@ InstallationPanel::InstallationPanel(QWidget *parent) : QWidget(parent) {
                             WorldRole::multiplayer, WorldRole::demo, WorldRole::other}) {
         roles_->addItem(role == WorldRole::other ? tr("Other worlds") : catalogText(worldRoleName(role)), static_cast<int>(role));
     }
-    layout->addWidget(roles_);
-    list_ = new QListWidget(this);
-    list_->setObjectName(QStringLiteral("installationList"));
-    list_->setIconSize(QSize(thumbnailSize, thumbnailSize));
-    list_->setUniformItemSizes(true);
-    list_->setSelectionMode(QAbstractItemView::ExtendedSelection);
+    list_ = makeStretched<ui::ListBox>();
+    list_->setObjectName("installationList");
+    list_->setIconSize(thumbnailSize, thumbnailSize);
+    list_->setMultiSelection(true);
     list_->setAccessibleName(tr("Worlds of the installation"));
-    layout->addWidget(list_, 1);
-    openSelected_ = new QPushButton(tr("Open Selected Worlds"), this);
-    openSelected_->setObjectName(QStringLiteral("installationOpenSelected"));
+    auto *openButtons = make<ui::Row>();
+    openSelected_ = openButtons->make<ui::Button>(tr("Open Selected Worlds"));
+    openSelected_->setObjectName("installationOpenSelected");
     openSelected_->setEnabled(false);
-    openAll_ = new QPushButton(tr("Open All Worlds"), this);
+    openAll_ = openButtons->make<ui::Button>(tr("Open All Worlds"));
     openAll_->setObjectName("installationOpenAll");
     openAll_->setEnabled(false);
-    auto *openButtons = new QHBoxLayout;
-    openButtons->addWidget(openSelected_);
-    openButtons->addWidget(openAll_);
-    layout->addLayout(openButtons);
-    connect(search_, &QLineEdit::textChanged, this, &InstallationPanel::filterWorlds);
-    connect(roles_, &QComboBox::currentIndexChanged, this, &InstallationPanel::filterWorlds);
-    connect(openAll_, &QPushButton::clicked, this, [this] { openVisible(false); });
-    recordingsTitle_ = new QLabel(tr("Demo recordings (double-click to see the keys held):"), this);
+    search_->textChanged.connect([this] { filterWorlds(); });
+    roles_->currentIndexChanged.connect([this] { filterWorlds(); });
+    openAll_->clicked.connect([this] { openVisible(false); });
+    recordingsTitle_ = make<ui::Label>(tr("Demo recordings (double-click to see the keys held):"));
     recordingsTitle_->setWordWrap(true);
-    layout->addWidget(recordingsTitle_);
-    recordings_ = new QListWidget(this);
-    recordings_->setObjectName(QStringLiteral("installationRecordings"));
+    recordings_ = make<ui::ListBox>();
+    recordings_->setObjectName("installationRecordings");
     recordings_->setAccessibleName(tr("Demo recordings of the installation"));
     recordings_->setMaximumHeight(110);
-    recordingsTitle_->setBuddy(recordings_);
-    layout->addWidget(recordings_);
-    convert_ = new QPushButton(tr("Convert for This Installation..."), this);
+    convert_ = make<ui::Button>(tr("Convert for This Installation..."));
     convert_->setObjectName("installationConvert");
-    layout->addWidget(convert_);
-    connect(convert_, &QPushButton::clicked, this, &InstallationPanel::convertRequested);
-    auto *buttons = new QHBoxLayout;
-    deploy_ = new QPushButton(tr("Deploy Current World..."), this);
-    deploy_->setObjectName(QStringLiteral("installationDeploy"));
+    convert_->clicked.connect([this] { convertRequested(); });
+    auto *buttons = make<ui::Row>();
+    deploy_ = buttons->make<ui::Button>(tr("Deploy Current World..."));
+    deploy_->setObjectName("installationDeploy");
     deploy_->setToolTip(tr("Puts the world of the current tab into this installation. The file "
                            "it replaces is kept and can be put back."));
-    rollBack_ = new QPushButton(tr("Roll Back Last Deploy"), this);
-    rollBack_->setObjectName(QStringLiteral("installationRollBack"));
-    playtest_ = new QPushButton(tr("Playtest"), this);
-    playtest_->setObjectName(QStringLiteral("installationPlaytest"));
+    rollBack_ = buttons->make<ui::Button>(tr("Roll Back Last Deploy"));
+    rollBack_->setObjectName("installationRollBack");
+    playtest_ = buttons->make<ui::Button>(tr("Playtest"));
+    playtest_->setObjectName("installationPlaytest");
     playtest_->setToolTip(tr("Starts the command you configured for this game, in the game "
                              "directory."));
-    buttons->addWidget(deploy_);
-    buttons->addWidget(rollBack_);
-    buttons->addWidget(playtest_);
-    layout->addLayout(buttons);
 
-    connect(choose_, &QPushButton::clicked, this, [this] { emit chooseDirectoryRequested(); });
-    connect(list_, &QListWidget::itemSelectionChanged, this,
-            [this] { openSelected_->setEnabled(!list_->selectedItems().isEmpty()); });
-    connect(openSelected_, &QPushButton::clicked, this, [this] { openVisible(true); });
-    connect(deploy_, &QPushButton::clicked, this, [this] { emit deployRequested(); });
-    connect(rollBack_, &QPushButton::clicked, this, [this] { emit rollBackRequested(); });
-    connect(playtest_, &QPushButton::clicked, this, [this] { emit playtestRequested(); });
-    connect(list_, &QListWidget::itemActivated, this, [this](QListWidgetItem *item) {
-        emit openRequested(item->data(Qt::UserRole).toString());
+    choose_->clicked.connect([this] { chooseDirectoryRequested(); });
+    list_->itemSelectionChanged.connect([this] { openSelected_->setEnabled(!list_->selectedItems().empty()); });
+    openSelected_->clicked.connect([this] { openVisible(true); });
+    deploy_->clicked.connect([this] { deployRequested(); });
+    rollBack_->clicked.connect([this] { rollBackRequested(); });
+    playtest_->clicked.connect([this] { playtestRequested(); });
+    list_->itemActivated.connect([this](ui::ListItem *item) {
+        openRequested(item->data(0).toText());
     });
-    connect(recordings_, &QListWidget::itemActivated, this, [this](QListWidgetItem *item) {
-        emit openRequested(item->data(Qt::UserRole).toString());
+    recordings_->itemActivated.connect([this](ui::ListItem *item) {
+        openRequested(item->data(0).toText());
     });
-    thumbnailTimer_ = new QTimer(this);
-    thumbnailTimer_->setSingleShot(true);
-    thumbnailTimer_->setInterval(0);
-    connect(thumbnailTimer_, &QTimer::timeout, this, [this] { drawNextThumbnail(); });
-    setActions(false, false, QString());
+    thumbnailTimer_ = std::make_unique<Timer>(1, false, [this] { drawNextThumbnail(); });
+    setActions(false, false, std::string());
     refresh();
 }
 
 void InstallationPanel::openVisible(bool selectedOnly) {
-    QStringList paths;
+    StringList paths;
     for (int row = 0; row < list_->count(); ++row) {
         const auto *item = list_->item(row);
         if (!item->isHidden() && (!selectedOnly || item->isSelected())) {
-            paths << item->data(Qt::UserRole).toString();
+            paths << item->data(0).toText();
         }
     }
     for (const auto &path : paths) {
-        emit openRequested(path);
+        openRequested(path);
     }
 }
 
 void InstallationPanel::filterWorlds() {
-    const auto query = search_->text().trimmed();
+    const auto query = text::trimmed(search_->text());
     const int role = roles_->currentData().toInt();
     int visible = 0;
     for (int row = 0; row < list_->count(); ++row) {
@@ -171,7 +145,7 @@ void InstallationPanel::filterWorlds() {
         const auto &name = entries_[static_cast<std::size_t>(row)].name;
         const int entryRole = name.kind == DataFileKind::userWorld
             ? -2 : static_cast<int>(officialWorldRole(profile_, name.number));
-        const bool show = (role == -1 || role == entryRole) && item->text().contains(query, Qt::CaseInsensitive);
+        const bool show = (role == -1 || role == entryRole) && text::containsIgnoringCase(item->text(), query);
         item->setHidden(!show);
         if (!show) {
             item->setSelected(false);
@@ -179,64 +153,62 @@ void InstallationPanel::filterWorlds() {
             ++visible;
         }
     }
-    openAll_->setText(role == -1 && query.isEmpty() ? tr("Open All Worlds") : tr("Open All Shown"));
+    openAll_->setText(role == -1 && query.empty() ? tr("Open All Worlds") : tr("Open All Shown"));
     openAll_->setEnabled(visible > 0);
 }
 
-QString InstallationPanel::findDataDirectory(const QString &gameDirectory) {
-    if (gameDirectory.isEmpty()) {
+std::string InstallationPanel::findDataDirectory(const std::string &gameDirectory) {
+    if (gameDirectory.empty()) {
         return {};
     }
-    const QDir directory(gameDirectory);
-    for (const auto &entry : directory.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
-        if (entry.compare(QLatin1String("data"), Qt::CaseInsensitive) == 0) {
-            return directory.filePath(entry);
+    for (const auto &entry : files::list(gameDirectory, files::Kind::directories)) {
+        if (text::equalsIgnoringCase(entry, "data")) {
+            return files::join(gameDirectory, entry);
         }
     }
     return {};
 }
 
-QString InstallationPanel::findPortWorldsDirectory(const QString &contentDirectory) {
-    if (contentDirectory.isEmpty()) {
+std::string InstallationPanel::findPortWorldsDirectory(const std::string &contentDirectory) {
+    if (contentDirectory.empty()) {
         return {};
     }
-    for (const auto &candidate : {QDir(contentDirectory).filePath(QStringLiteral("../worlds")),
-                                  QDir(contentDirectory).filePath(QStringLiteral("worlds"))}) {
-        if (QFileInfo(candidate).isDir()) {
-            return QDir::cleanPath(candidate);
+    for (const auto &candidate : {files::join(contentDirectory, "../worlds"),
+                                  files::join(contentDirectory, "worlds")}) {
+        if (files::isDirectory(candidate)) {
+            return files::absolute(candidate);
         }
     }
     return {};
 }
 
-void InstallationPanel::setInstallation(const QString &gameDirectory, GameProfile profile) {
+void InstallationPanel::setInstallation(const std::string &gameDirectory, GameProfile profile) {
     gameDirectory_ = gameDirectory;
     profile_ = profile;
     refresh();
 }
 
-void InstallationPanel::setActions(bool canDeploy, bool canRollBack, const QString &rollBackHint, bool offerConversion) {
-    convert_->setVisible(offerConversion && !dataDirectory_.isEmpty());
-    deploy_->setEnabled(canDeploy && !dataDirectory_.isEmpty());
+void InstallationPanel::setActions(bool canDeploy, bool canRollBack, const std::string &rollBackHint, bool offerConversion) {
+    convert_->setVisible(offerConversion && !dataDirectory_.empty());
+    deploy_->setEnabled(canDeploy && !dataDirectory_.empty());
     rollBack_->setEnabled(canRollBack);
     rollBack_->setToolTip(rollBackHint);
-    playtest_->setEnabled(!gameDirectory_.isEmpty());
+    playtest_->setEnabled(!gameDirectory_.empty());
 }
 
-InstallationPanel::Loaded InstallationPanel::loadWorld(const QString &path,
+InstallationPanel::Loaded InstallationPanel::loadWorld(const std::string &path,
                                                        const GameAssets *artwork) const {
     Loaded loaded;
     const bool port = profile_ == GameProfile::mobileEggbert;
-    QFile file(path);
-    if (file.size() > largestWorldRead || !file.open(QIODevice::ReadOnly)) {
+    const auto read = files::read(path, largestWorldRead);
+    if (!read) {
         return loaded;
     }
-    const auto bytes = file.readAll();
-    std::span<const std::byte> span(reinterpret_cast<const std::byte *>(bytes.constData()),
-                                    static_cast<std::size_t>(bytes.size()));
+    const auto &bytes = *read;
+    auto span = bytesOf(bytes);
     // A text world is drawn from its image, as its tab draws it.
     std::vector<std::byte> image;
-    if (const std::string_view text(bytes.constData(), static_cast<std::size_t>(bytes.size()));
+    if (const std::string_view text(bytes);
         port && looksLikeTextWorld(text)) {
         if (auto made = makeTextWorldImage(TextWorld::parse(text))) {
             image = std::move(made->bytes);
@@ -276,12 +248,9 @@ InstallationPanel::Loaded InstallationPanel::loadWorld(const QString &path,
     return loaded;
 }
 
-QString InstallationPanel::thumbnailKey(const QString &path) const {
-    const QFileInfo info(path);
-    return QStringLiteral("%1|%2|%3")
-        .arg(info.absoluteFilePath())
-        .arg(info.lastModified().toMSecsSinceEpoch())
-        .arg(info.size());
+std::string InstallationPanel::thumbnailKey(const std::string &path) const {
+    return files::absolute(path) + "|" + std::to_string(files::modified(path)) + "|" +
+           std::to_string(files::size(path));
 }
 
 void InstallationPanel::setArtwork(std::shared_ptr<const GameAssets> artwork) {
@@ -304,12 +273,12 @@ void InstallationPanel::drawNextThumbnail() {
     const auto row = pending_.front();
     pending_.pop_front();
     if (auto *item = list_->item(row); item != nullptr) {
-        const auto path = item->data(Qt::UserRole).toString();
+        const auto path = item->data(0).toText();
         const auto loaded = loadWorld(path, artwork_.get());
-        if (!loaded.picture.isNull()) {
+        if (!loaded.picture.empty()) {
             const auto icon = squareIcon(loaded.picture);
-            thumbnails_.insert(thumbnailKey(path), icon);
-            item->setIcon(QIcon(icon));
+            thumbnails_[thumbnailKey(path)] = icon;
+            item->setPicture(icon);
         }
     }
     if (!pending_.empty()) {
@@ -338,30 +307,30 @@ void InstallationPanel::refresh() {
     dataDirectory_ = port ? findPortWorldsDirectory(gameDirectory_)
                           : findDataDirectory(gameDirectory_);
     filterWorlds();
-    if (dataDirectory_.isEmpty()) {
-        summary_->setText(gameDirectory_.isEmpty()
+    if (dataDirectory_.empty()) {
+        summary_->setText(gameDirectory_.empty()
                               ? tr("Choose the directory of the game you have (View > Game "
                                    "Artwork Directory) to see its worlds here.")
                               : port ? tr("%1 has no worlds folder next to it.").arg(gameDirectory_)
                                      : tr("%1 has no DATA folder.").arg(gameDirectory_));
-        playtest_->setEnabled(!gameDirectory_.isEmpty());
+        playtest_->setEnabled(!gameDirectory_.empty());
         deploy_->setEnabled(false);
         return;
     }
     int saves = 0;
     int players = 0;
     int recordings = 0;
-    const QDir data(dataDirectory_);
-    for (const auto &fileName : data.entryList(QDir::Files, QDir::Name | QDir::IgnoreCase)) {
+    for (const auto &fileName : files::list(dataDirectory_, files::Kind::files)) {
+        const auto path = files::join(dataDirectory_, fileName);
         if (port) {
             // Mobile Eggbert keeps worlds only: world%.3d.txt.
-            if (const auto number = portWorldNumber(fileName.toStdString())) {
-                entries_.push_back({data.filePath(fileName),
-                                    {DataFileKind::officialWorld, 0, *number}, false, QString()});
+            if (const auto number = portWorldNumber(fileName)) {
+                entries_.push_back({path,
+                                    {DataFileKind::officialWorld, 0, *number}, false, std::string()});
             }
             continue;
         }
-        const auto name = classifyDataFileName(fileName.toStdString());
+        const auto name = classifyDataFileName(fileName);
         switch (name.kind) {
         case DataFileKind::savedGame:
             ++saves;
@@ -372,28 +341,23 @@ void InstallationPanel::refresh() {
         case DataFileKind::demoRecording: {
             ++recordings;
             // What the file holds, when it is a recording the games wrote.
-            QString detail = tr("not a recording the games would write");
-            QFile file(data.filePath(fileName));
-            if (file.size() <= largestWorldRead && file.open(QIODevice::ReadOnly)) {
-                const auto bytes = file.readAll();
-                if (const auto recording = DemoRecording::parse(
-                        {reinterpret_cast<const std::byte *>(bytes.constData()),
-                         static_cast<std::size_t>(bytes.size())})) {
+            std::string detail = tr("not a recording the games would write");
+            if (const auto bytes = files::read(path, largestWorldRead)) {
+                if (const auto recording = DemoRecording::parse(bytesOf(*bytes))) {
                     detail = tr("%1 step(s), %2")
                                  .arg(recording->lastTime())
                                  .arg(demoDuration(recording->lastTime()));
                 }
             }
-            auto *item = new QListWidgetItem(
-                tr("%1 - replayed on world %2 - %3").arg(fileName).arg(name.number).arg(detail),
-                recordings_);
-            item->setData(Qt::UserRole, data.filePath(fileName));
-            item->setToolTip(data.filePath(fileName));
+            auto *item = recordings_->addItem(
+                tr("%1 - replayed on world %2 - %3").arg(fileName).arg(name.number).arg(detail));
+            item->setData(0, path);
+            item->setToolTip(path);
             break;
         }
         case DataFileKind::officialWorld:
         case DataFileKind::userWorld:
-            entries_.push_back({data.filePath(fileName), name, false, QString()});
+            entries_.push_back({path, name, false, std::string()});
             break;
         default:
             break;
@@ -414,38 +378,38 @@ void InstallationPanel::refresh() {
         const auto loaded = loadWorld(entry.path, nullptr);
         entry.complete = loaded.complete;
         entry.title = loaded.title;
-        QString label = QFileInfo(entry.path).fileName();
+        std::string label = files::name(entry.path);
         if (entry.name.kind == DataFileKind::officialWorld) {
             const auto role = worldRoleName(officialWorldRole(profile_, entry.name.number));
             if (!role.empty()) {
-                label += QStringLiteral(" - ") + catalogText(role);
+                label += std::string(" - ") + catalogText(role);
             }
         } else if (entry.name.number == scratchWorldNumber) {
-            label += QStringLiteral(" - ") + tr("the game's play-test copy");
+            label += std::string(" - ") + tr("the game's play-test copy");
         } else {
-            label += QStringLiteral(" - ") + tr("player %1, world %2")
+            label += std::string(" - ") + tr("player %1, world %2")
                                                   .arg(entry.name.gamer)
                                                   .arg(entry.name.number);
         }
-        if (!entry.title.isEmpty()) {
-            label += QStringLiteral("\n") + entry.title;
+        if (!entry.title.empty()) {
+            label += std::string("\n") + entry.title;
         }
         if (!entry.complete) {
-            label += QStringLiteral("\n") + tr("(not a complete world)");
+            label += std::string("\n") + tr("(not a complete world)");
         }
         // The schematic picture now; the one with artwork from an earlier
         // pass when the file has not changed, otherwise later.
         auto icon = squareIcon(loaded.picture);
         if (artwork_ != nullptr && entry.complete) {
-            if (const auto drawn = thumbnails_.constFind(thumbnailKey(entry.path));
-                drawn != thumbnails_.constEnd()) {
-                icon = *drawn;
+            if (const auto drawn = thumbnails_.find(thumbnailKey(entry.path));
+                drawn != thumbnails_.end()) {
+                icon = drawn->second;
             } else {
                 pending_.push_back(list_->count());
             }
         }
-        auto *item = new QListWidgetItem(QIcon(icon), label, list_);
-        item->setData(Qt::UserRole, entry.path);
+        auto *item = list_->addItem(icon, label);
+        item->setData(0, entry.path);
         item->setToolTip(entry.path);
     }
     if (!pending_.empty()) {
@@ -454,8 +418,7 @@ void InstallationPanel::refresh() {
     recordingsTitle_->setVisible(recordings != 0);
     recordings_->setVisible(recordings != 0);
     summary_->setText(
-        port ? tr("%1\n%n world(s) of Mobile Eggbert. Double-click a world to open it.", nullptr,
-                  official)
+        port ? tr("%1\n%n world(s) of Mobile Eggbert. Double-click a world to open it.", official)
                    .arg(dataDirectory_)
              : tr("%1\n%2 official world(s), %3 user world(s), %4 saved game(s), %5 "
                   "player file(s), %6 recording(s). Double-click a world to open it.")
@@ -465,7 +428,7 @@ void InstallationPanel::refresh() {
                    .arg(saves)
                    .arg(players)
                    .arg(recordings));
-    summary_->setText(profileDisplayName(profile_) + QLatin1Char('\n') + summary_->text());
+    summary_->setText(profileDisplayName(profile_) + '\n' + summary_->text());
     filterWorlds();
     playtest_->setEnabled(true);
 }

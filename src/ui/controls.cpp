@@ -101,6 +101,12 @@ double textWidth(const std::string &text, bool bold) {
     return measured.getLayoutBounds().getWidth();
 }
 
+void copyToClipboard(const std::string &text) {
+    cnaui::scene::input::ClipboardContent content;
+    content.putString(text);
+    cnaui::scene::input::Clipboard::getSystemClipboard().setContent(content);
+}
+
 Font fixedFont(double size) {
     return Font::font("Monospaced", size);
 }
@@ -377,7 +383,7 @@ SpinBox::SpinBox()
     }));
     // A number is taken over while it is typed.
     getEditor()->textProperty().subscribe([this](const std::string &, const std::string &now) {
-        if (typing_) {
+        if (typing_ || !tracking_) {
             return;
         }
         if (const auto number = parsed(now); number && *number != value()) {
