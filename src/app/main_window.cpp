@@ -9,6 +9,7 @@
 #include "CNAUI/scene/control/Separator.hpp"
 #include "CNAUI/scene/input/ContextMenuEvent.hpp"
 #include "CNAUI/scene/input/DragEvent.hpp"
+#include "CNAUI/stage/Screen.hpp"
 
 #include "app/appearance.hpp"
 #include "app/catalog_texts.hpp"
@@ -96,6 +97,13 @@ MainWindow::MainWindow(ui::Stage &stage) : stage_(&stage), root_(std::make_share
     if (const auto size = text::split(settings::text("window/size"), 'x'); size.size() == 2) {
         width = std::clamp(text::toInt(size[0]).value_or(1100), 400, 16000);
         height = std::clamp(text::toInt(size[1]).value_or(760), 300, 16000);
+    }
+    // Not larger than what the desktop leaves free, with room for the frame:
+    // the title bar has to be within reach.
+    const auto free = cnaui::stage::Screen::getPrimary().getVisualBounds();
+    if (free.getWidth() >= 800 && free.getHeight() >= 600) { // else it is not a screen
+        width = std::min(width, free.getWidth() - 16);
+        height = std::min(height, free.getHeight() - 48);
     }
     const auto scene = std::make_shared<cnaui::scene::Scene>(root_, width, height);
     dress(scene);
