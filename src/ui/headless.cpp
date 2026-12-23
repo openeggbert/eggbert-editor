@@ -87,9 +87,13 @@ void Headless::click(Point at, Button button, const Modifiers &modifiers) {
 }
 
 void Headless::doubleClick(Point at) {
-    click(at);
-    press(at);
-    release(at);
+    // A press counts at the time of the frame before it, so the pause that
+    // separates this from an earlier click has to be over by the first one.
+    frame(std::chrono::seconds(1));
+    for (int each = 0; each < 2; ++each) {
+        press(at);
+        release(at);
+    }
 }
 
 void Headless::drag(Point from, Point to, Button button, const Modifiers &modifiers) {

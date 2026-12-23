@@ -276,6 +276,9 @@ void FileDialog::go(const std::string &directory) {
     }
     directory_ = directory;
     path_->setText(files::display(directory));
+    if (mode_ != Mode::save) {
+        name_->setText({}); // it was in the folder before
+    }
     back_->setEnabled(!visited_.empty());
     up_->setEnabled(files::parent(directory) != directory);
     fill();
@@ -339,6 +342,19 @@ void FileDialog::take() {
         names << typed;
     }
     if (names.empty()) {
+        // A path that was typed at the top, but without Enter.
+        if (path_->text() != files::display(directory_)) {
+            const auto folder = resolvedPath(text::trimmed(path_->text()), directory_);
+            if (!files::isDirectory(folder)) {
+                warn(stage(), windowTitle(),
+                     tr("There is no folder %1.").arg(files::display(folder)));
+                return;
+            }
+            go(folder);
+            if (mode_ != Mode::folder) {
+                return;
+            }
+        }
         if (mode_ == Mode::folder) {
             finish({directory_});
         } else if (const auto *item = list_->currentItem();

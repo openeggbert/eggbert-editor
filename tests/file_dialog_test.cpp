@@ -169,6 +169,64 @@ int main() {
     });
     CHECK_EQ(ui::chooseFolder(&desk.stage(), "Folder", dir.path()), dir.filePath("made here"));
     CHECK(files::isDirectory(dir.filePath("made here")));
+
+    // Into a folder with a real double click, whose first click also selects
+    // it: the folder that is open now is the one chosen, not one of the same
+    // name inside it.
+    const auto openFolder = [&](const std::string &name) {
+        auto *list = active().find<ui::ListBox>("fileList");
+        desk.settle();
+        desk.doubleClick(desk.on(*list, middle(list->itemRect(entry(name)))));
+        CHECK_EQ(active().find<ui::LineEdit>("filePath")->text(),
+                 files::display(dir.filePath(name)));
+        CHECK_EQ(active().find<ui::LineEdit>("fileName")->text(), std::string());
+    };
+    desk.answer([&] {
+        openFolder("Žába");
+        press("Choose");
+    });
+    CHECK_EQ(ui::chooseFolder(&desk.stage(), "Folder", dir.path()), dir.filePath("Žába"));
+
+    // A name selected in one folder is not looked for in the next.
+    desk.answer([&] {
+        openFolder("Žába");
+        auto *list = active().find<ui::ListBox>("fileList");
+        desk.settle();
+        desk.mouseClick(list, middle(list->itemRect(entry("inner"))));
+        active().find<ui::Button>("fileUp")->click();
+        press("Choose");
+    });
+    CHECK_EQ(ui::chooseFolder(&desk.stage(), "Folder", dir.path()), dir.path());
+
+    // Selected with one click, it is chosen from outside.
+    desk.answer([&] {
+        auto *list = active().find<ui::ListBox>("fileList");
+        desk.settle();
+        desk.mouseClick(list, middle(list->itemRect(entry("Žába"))));
+        press("Choose");
+    });
+    CHECK_EQ(ui::chooseFolder(&desk.stage(), "Folder", dir.path()), dir.filePath("Žába"));
+
+    // A path typed at the top counts without Enter too; a wrong one is refused.
+    desk.answer([&] {
+        auto *path = active().find<ui::LineEdit>("filePath");
+        path->setText(dir.filePath("gone"));
+        desk.answer([&] { press("OK"); });
+        press("Choose");
+        path->setText(files::display(dir.filePath("Žába/inner")));
+        press("Choose");
+    });
+    CHECK_EQ(ui::chooseFolder(&desk.stage(), "Folder", dir.path()), dir.filePath("Žába/inner"));
+
+    // Saving keeps the name on the way through the folders.
+    desk.answer([&] {
+        auto *list = active().find<ui::ListBox>("fileList");
+        list->itemActivated(entry("Žába"));
+        CHECK_EQ(active().find<ui::LineEdit>("fileName")->text(), std::string("kept.blp"));
+        press("Save");
+    });
+    CHECK_EQ(ui::chooseSavePath(&desk.stage(), "Save", dir.filePath("kept.blp")),
+             dir.filePath("Žába/kept.blp"));
     CHECK_EQ(desk.unanswered(), std::size_t{0});
     return test::finish("file_dialog");
 }
