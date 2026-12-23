@@ -20,4 +20,8 @@ namespace eggbert {
 // What the program was started with, as UTF-8 and without its own name.
 [[nodiscard]] StringList argumentsOf(int argc, char **argv);
 
+// Tells why the program cannot go on: on the error output, and on Windows,
+// where nobody sees that, also in a message of the system. Needs no window.
+void showFatalError(const std::string &title, const std::string &message);
+
 } // namespace eggbert

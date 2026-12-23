@@ -13,6 +13,7 @@
 #endif
 
 #include <algorithm>
+#include <cstdio>
 
 #include "base/files.hpp"
 #include "base/text.hpp"
@@ -95,6 +96,21 @@ StringList argumentsOf(int argc, char **argv) {
     }
 #endif
     return result;
+}
+
+void showFatalError(const std::string &title, const std::string &message) {
+    std::fprintf(stderr, "%s: %s\n", title.c_str(), message.c_str());
+    std::fflush(stderr);
+#ifdef _WIN32
+    const auto wide = [](const std::string &text) {
+        const int size = MultiByteToWideChar(CP_UTF8, 0, text.c_str(), -1, nullptr, 0);
+        std::wstring result(static_cast<std::size_t>(std::max(size, 1)), L'\0');
+        MultiByteToWideChar(CP_UTF8, 0, text.c_str(), -1, result.data(), size);
+        return result; // with the zero at the end
+    };
+    MessageBoxW(nullptr, wide(message).c_str(), wide(title).c_str(),
+                MB_OK | MB_ICONERROR | MB_SETFOREGROUND);
+#endif
 }
 
 } // namespace eggbert

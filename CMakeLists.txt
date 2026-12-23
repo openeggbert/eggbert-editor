@@ -247,6 +247,10 @@ target_compile_definitions(eggbert_app PUBLIC EGGBERT_EDITOR_VERSION="${PROJECT_
 
 add_executable(eggbert-editor src/app/main.cpp)
 target_link_libraries(eggbert-editor PRIVATE eggbert_app)
+if(WIN32 AND EGGBERT_BUILD_CNAUI)
+    # CNA has two ways to draw here, see cmake/CnaUi.cmake.
+    target_compile_definitions(eggbert-editor PRIVATE EGGBERT_SECOND_RENDERER)
+endif()
 set_target_properties(eggbert-editor PROPERTIES
     WIN32_EXECUTABLE TRUE
     MACOSX_BUNDLE TRUE

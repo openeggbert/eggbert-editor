@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include <algorithm>
 #include <cstdio>
+#include <exception>
 #include <iostream>
 #include <memory>
 
@@ -15,6 +16,12 @@
 #include "base/system.hpp"
 #include "base/text.hpp"
 #include "base/translation.hpp"
+
+#ifdef EGGBERT_SECOND_RENDERER
+#include <array>
+
+#include "CNA/GraphicsRendererSelection.hpp"
+#endif
 
 namespace {
 
@@ -95,5 +102,21 @@ int main(int argc, char **argv) {
     if (eggbert::Catalog catalog; language != "en" && catalog.loadLanguage(language)) {
         eggbert::installCatalog(std::move(catalog));
     }
-    return cnaui::application::Application::launch<Editor>(argc, argv);
+    try {
+#ifdef EGGBERT_SECOND_RENDERER
+        // The first that this machine can use.
+        constexpr std::array renderers{CNA::GraphicsRendererType::OpenGL33,
+                                       CNA::GraphicsRendererType::SdlGpu};
+        CNA::GraphicsRendererSelection::SetFallbackChain(renderers);
+#endif
+        return cnaui::application::Application::launch<Editor>(argc, argv);
+    } catch (const std::exception &error) {
+        // Above all when nothing can draw the window.
+        eggbert::showFatalError(
+            "Eggbert Editor",
+            eggbert::translate("Start", "The editor could not be started. If its window did not "
+                                        "appear, a newer driver of the graphics card may help.") +
+                "\n\n" + error.what());
+        return 1;
+    }
 }

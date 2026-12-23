@@ -2,6 +2,16 @@
 
 ## Current verified state
 
+### After 0.3.1: Windows without Direct3D 12 (2026-12-23)
+
+Version 0.3.1 ends at once and without a word on a Windows 10 in VirtualBox, as the owner reported: `SDL_CreateGPUDevice failed: No supported SDL_GPU backend found!`. CNA draws with SDL's GPU interface on Windows by default, that needs Direct3D 12 or Vulkan, and the graphics driver of VirtualBox has neither. The hosted machine has Direct3D 12, so the CI could not see it.
+
+- The Windows build now has two of CNA's renderers (`cmake/CnaUi.cmake`): OpenGL 3.3 first, SDL's GPU interface when that is missing. `CNA_GRAPHICS_RENDERER=SDLGPU` or `=OPENGL33` in the environment chooses the first one to try.
+- When none works, the program says so in a message of the system (`showFatalError`) and exits with 1.
+- Not taken: Direct3D 9, because CNA asks for a texture format that the driver of VirtualBox lacks, and CNA's software renderer, whose windows did not appear there.
+- Evidence on Linux: `ctest` 83 of 83 pass (`sample_matrix` skipped without samples); the message was tried in Czech and English. Windows is built by the CI run of this change.
+- Not solved: Direct3D 12 without shader model 6 ends the program inside SDL (seen in Wine). It can only happen now where OpenGL 3.3 is missing or SDLGPU was asked for.
+
 ### Version 0.3.1: Windows and macOS again (2026-12-22)
 
 The editor on cna-ui is built for Windows and macOS too, in the hosted CI only: `EGGBERT_BUILD_CNAUI` compiles cna-ui and CNA along, because CNA is a shared library on Linux only. Do not use that option on the machine where cna-ui is developed.

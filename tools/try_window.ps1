@@ -59,6 +59,10 @@ $run = Start-Process -PassThru $program -ArgumentList $world `
 Start-Sleep 12
 $fine = Use-Editor $run "a"
 Get-Content "$Pictures/errors.txt", "$Pictures/output.txt" | Select-Object -Last 30
+# With such a message on the screen the program still runs.
+if (Select-String -Quiet -SimpleMatch "could not be started" "$Pictures/errors.txt") {
+  $fine = $false; Stop-Process $run
+}
 if ($fine) { Stop-Process $run; "The program was used and still ran."; exit 0 }
 "The program ended with $($run.ExitCode). Once more in the debugger."
 $env:PATH = "$(Split-Path $program);$env:PATH"

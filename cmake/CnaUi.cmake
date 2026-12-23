@@ -22,6 +22,15 @@ if(EGGBERT_BUILD_CNAUI)
     # static ones, and only its own build knows how they belong together.
     set(CNAUI_BUILD_TESTS OFF CACHE BOOL "Build the CNAUI tests")
     set(CNAUI_BUILD_EXAMPLES OFF CACHE BOOL "Build the CNAUI example applications")
+    if(WIN32)
+        # CNA alone would take SDL's GPU interface only, which needs Direct3D 12
+        # or Vulkan. Virtual machines and older graphics cards have neither, so
+        # OpenGL comes first and the other is there for when that is missing.
+        set(CNA_GRAPHICS_RENDERER OPENGL33 CACHE STRING "Default CNA renderer")
+        set(CNA_GRAPHICS_RENDERERS "OPENGL33;SDLGPU" CACHE STRING "Linked CNA renderers")
+        # Effects of XNA games; the editor has none, and they need more libraries.
+        set(CNA_EASYGL_COMPILED_EFFECTS OFF CACHE BOOL "Compiled XNA effects with OpenGL")
+    endif()
     add_subdirectory("${EGGBERT_CNAUI_ROOT}" cna-ui EXCLUDE_FROM_ALL SYSTEM)
     set(EGGBERT_CNA_RUNTIME "")
     set(EGGBERT_SDL_DIRECTORY "${CNA_SDL_PREBUILT_ROOT}/install/lib")

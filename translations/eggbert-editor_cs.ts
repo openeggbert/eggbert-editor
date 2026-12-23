@@ -2,6 +2,13 @@
 <!DOCTYPE TS>
 <TS version="2.1" language="cs_CZ" sourcelanguage="en">
  <context>
+  <name>Start</name>
+  <message>
+   <source>The editor could not be started. If its window did not appear, a newer driver of the graphics card may help.</source>
+   <translation>Editor se nepodařilo spustit. Pokud se neobjevilo jeho okno, může pomoci novější ovladač grafické karty.</translation>
+  </message>
+ </context>
+ <context>
   <name>PngExport</name>
   <message>
    <source>Not enough memory for the image.</source>
