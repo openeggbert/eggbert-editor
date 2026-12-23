@@ -9,7 +9,8 @@ Version 0.3.1 ends at once and without a word on a Windows 10 in VirtualBox, as 
 - The Windows build now has two of CNA's renderers (`cmake/CnaUi.cmake`): OpenGL 3.3 first, SDL's GPU interface when that is missing. `CNA_GRAPHICS_RENDERER=SDLGPU` or `=OPENGL33` in the environment chooses the first one to try.
 - When none works, the program says so in a message of the system (`showFatalError`) and exits with 1.
 - Not taken: Direct3D 9, because CNA asks for a texture format that the driver of VirtualBox lacks, and CNA's software renderer, whose windows did not appear there.
-- Evidence on Linux: `ctest` 83 of 83 pass (`sample_matrix` skipped without samples); the message was tried in Czech and English. Windows is built by the CI run of this change.
+- Evidence on Linux: `ctest` 83 of 83 pass (`sample_matrix` skipped without samples); the message was tried in Czech and English. The CI run 51305131129 of `3ad0444` passed on all systems; its Windows machine has no OpenGL 3.3, and the program went on to SDL's GPU interface by itself.
+- Evidence on Windows 10 (19045) in VirtualBox 7.2.8, where 0.3.1 ended at once, with the package of that run: it draws with OpenGL 3.3 (Mesa, SVGA3D); `tools/try_window.ps1` passes (window resized, menu, dialog); two cells drawn with the pencil and saved changed exactly their four bytes; the window closed with exit code 0. With SDLGPU asked for it goes on to OpenGL, and with neither available the message appears.
 - Not solved: Direct3D 12 without shader model 6 ends the program inside SDL (seen in Wine). It can only happen now where OpenGL 3.3 is missing or SDLGPU was asked for.
 
 ### Version 0.3.1: Windows and macOS again (2026-12-22)
