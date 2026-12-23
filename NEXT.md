@@ -2,6 +2,12 @@
 
 ## Current verified state
 
+### Version 0.3.3: choosing a folder (2026-12-23)
+
+- Reported by the owner on Linux and Windows: **Choose Game Directory** said that the folder does not exist, with its name twice at the end of the path. A double click selected the folder before it opened it, and the name stayed in the field below. `FileDialog::go` now empties that field, except when saving; a path typed at the top counts without Enter.
+- `Headless::doubleClick` did not make a double click, which is why no test had used it; `file_dialog_test` now does and fails with the old code.
+- The packages of 0.3.3 are those of the CI run of the tagged commit.
+
 ### Version 0.3.2: Windows without Direct3D 12 (2026-12-23)
 
 Version 0.3.1 ends at once and without a word on a Windows 10 in VirtualBox, as the owner reported: `SDL_CreateGPUDevice failed: No supported SDL_GPU backend found!`. CNA draws with SDL's GPU interface on Windows by default, that needs Direct3D 12 or Vulkan, and the graphics driver of VirtualBox has neither. The hosted machine has Direct3D 12, so the CI could not see it.

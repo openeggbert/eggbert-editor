@@ -50,7 +50,7 @@ The pictures show version 0.1.0; since then the interface has been moved from Qt
 - **Convert for Other Game** (and the `convert-game` command) writes a copy of a world for the other game and lists every stored value that game does not know or shows differently; unknown values are kept or removed by your choice, never silently.
 - **Convert Revision** (and the `convert` command) writes a copy of a world in revision 1.0, 1.1, 1.2 or 1.3 to a new file; anything the target cannot store is listed and dropped only on request.
 
-Download [Eggbert Editor 0.3.2](https://github.com/openeggbert/eggbert-editor/releases/tag/v0.3.2) for 64-bit Linux (glibc 2.38 or newer), 64-bit Windows 10 or 11, or macOS 14 or newer on Apple's own processors. The packages for Windows and macOS are not signed by a registered publisher, so the system asks before the first start: on Windows choose **More info → Run anyway**, on macOS allow the program in **System Settings → Privacy & Security**.
+Download [Eggbert Editor 0.3.3](https://github.com/openeggbert/eggbert-editor/releases/tag/v0.3.3) for 64-bit Linux (glibc 2.38 or newer), 64-bit Windows 10 or 11, or macOS 14 or newer on Apple's own processors. The packages for Windows and macOS are not signed by a registered publisher, so the system asks before the first start: on Windows choose **More info → Run anyway**, on macOS allow the program in **System Settings → Privacy & Security**.
 
 **Verification status.** The automated tests use only independent synthetic worlds and generated sprite sheets. In addition, on 2026-11-22 the editor was checked against original installations of Speedy Eggbert 1 and Speedy Eggbert 2 (kept outside the repository):
 
