@@ -9,7 +9,7 @@ The owner decided to return from cna-ui to Qt; the reasons and rules are in `pla
 - The tree is that of `2e94062`, the last commit with Qt. `src/world` was the same in the cna-ui version. `src/base`, `src/ui`, `cmake/`, `COPYING.EXCEPTION` and the scripts that fetched and built the libraries are gone.
 - Kept from the cna-ui time: the picture fix of `2475e75`. Pictures that reach into the next 512-pixel band of a PNG export lost their last rows there; `visibleCells` in `world_renderer.cpp` now also looks at the cells around the drawn part. The extended test `png_export` fails without it.
 - The CI is the one that passed on all systems for `2e94062`. New in it: the packaged program is started in a window on Windows and macOS, and pictures of the screen are kept (`tools/try_window.*`, from the cna-ui time, without the debugger).
-- The packages of 0.2.0 had two faults that are mended: the ZIP lacked the runtime libraries of Visual C++, and the program in the disk image asked for macOS 26 and its bundle was not signed. The CI looks for the libraries, the signature and macOS 14 as the least version.
+- The packages of 0.2.0 had faults that are mended: the ZIP lacked the runtime libraries of Visual C++; the program in the disk image asked for macOS 26, its bundle was not signed, and the image wanted the GPL to be agreed to before it opened. The CI looks for the libraries, the signature and macOS 14 as the least version.
 - The packages of 0.4.0 are those of a CI run of the tagged commit.
 
 Evidence:

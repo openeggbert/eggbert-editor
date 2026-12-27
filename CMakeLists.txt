@@ -238,6 +238,8 @@ if(WIN32 OR APPLE)
         set(CPACK_GENERATOR "ZIP")
     else()
         set(CPACK_GENERATOR "DragNDrop")
+        # The GPL asks nobody to agree before opening the disk image.
+        set(CPACK_DMG_SLA_USE_RESOURCE_FILE_LICENSE OFF)
     endif()
 else()
     set(CPACK_GENERATOR "TGZ;DEB")
