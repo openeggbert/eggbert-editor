@@ -83,7 +83,8 @@ jobs:
   # Windows and macOS: configure, build, test and package (a ZIP and a disk
   # image that carry Qt along). First green on hosted runners on 2026-11-23.
   # Since the owner's decision of 2026-11-23 the packages are kept with each
-  # run for 14 days as development builds.
+  # run for 14 days as development builds. Since the return to Qt the packaged
+  # program is also started in a window, and pictures of the screen are kept.
   windows:
     runs-on: windows-2022
     timeout-minutes: 40
@@ -120,6 +121,20 @@ jobs:
           path: build-windows/packages/*.zip
           if-no-files-found: error
           retention-days: 14
+
+      - name: Try the window
+        shell: pwsh
+        run: |
+          Expand-Archive (Get-ChildItem build-windows/packages/*.zip).FullName -DestinationPath try
+          tools/try_window.ps1 "$PWD/try" "$PWD/pictures"
+
+      - name: Keep the pictures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pictures-windows
+          path: pictures
+          retention-days: 7
 
   macos:
     runs-on: macos-latest
@@ -162,3 +177,19 @@ jobs:
           path: build-macos/packages/*.dmg
           if-no-files-found: error
           retention-days: 14
+
+      - name: Try the window
+        run: |
+          mkdir -p try
+          hdiutil attach build-macos/packages/*.dmg -nobrowse -mountpoint "$PWD/image"
+          cp -R image/. try/
+          hdiutil detach image
+          tools/try_window.sh try pictures
+
+      - name: Keep the pictures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pictures-macos
+          path: pictures
+          retention-days: 7

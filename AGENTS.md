@@ -23,7 +23,7 @@ Work in small vertical slices. Begin from `NEXT.md`, write asset-free tests for 
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build --parallel
+cmake --build build --parallel 3
 ctest --test-dir build --output-on-failure
 ```
 

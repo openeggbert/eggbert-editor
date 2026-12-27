@@ -259,6 +259,15 @@ After seeing the separate text-world window (slice M) the owner required that th
 
 Unchanged: no conversion, import, export or paste between text and `.blp` worlds in either direction, including through the clipboard, stamps and merges; the in-memory layout is never written to disk; time scaling and the type-54 override stay runtime interpretation and are not written back; `mobile-eggbert` is read-only evidence and nothing is copied from it. The Campaign Overview followed once the port's door rule was read and found to be the second game's, and campaign packs of text worlds (game key `mobile-eggbert`) after it; a pack never mixes text and `.blp` worlds.
 
+### cna-ui and back to Qt (owner's decisions, 2026-12-21 and 2026-12-27)
+
+Versions 0.3.0 to 0.3.3 drew their windows with cna-ui, a JavaFX-like library on top of CNA, instead of Qt. On 2026-12-27 the owner decided to return to Qt after both versions had been compared side by side: the functions were the same, but the cna-ui version had no movable tool bars, no plain letter keys within an open menu, nothing for screen readers and no file dialog of the system, needed more memory and time, and had half as much code again outside `src/world`.
+
+- The Qt version continues from `2e94062`, the last commit before the move. `src/world` was the same in both.
+- Nothing in the program, its tests, its packages or the CI uses cna-ui or CNA. `COPYING.EXCEPTION`, the additional permission to convey the editor with CNA, is gone with them: the source is GPL-3.0-only again. The released versions 0.3.0 to 0.3.3 keep the terms they were released under.
+- Settings, recent files, recovery copies, snapshots, stamps and deploy backups are the same files in both versions. Only the arrangement of the docks is stored separately by each.
+- Do not bring cna-ui back unless the owner asks for it. Its code is in the history up to the tag `v0.3.3`.
+
 ## Research references and licensing
 
 The cancelled GPL-3.0-only `/rv/data/archive/trash/2026/eggbert-generator.bundle` may be audited at pinned commit `069c409611eb779e9066e8d492faed4550dac9a8` for format observations and known failure modes. Do not transplant its code, tests or assets. Relevant material includes its SB1/SB2 BLP format notes, world reader tests, provenance, decisions and level-design audit.

@@ -50,7 +50,7 @@ Both example levels were made for these screenshots. The pictured game artwork i
 - **Convert for Other Game** (and the `convert-game` command) writes a copy of a world for the other game and lists every stored value that game does not know or shows differently; unknown values are kept or removed by your choice, never silently.
 - **Convert Revision** (and the `convert` command) writes a copy of a world in revision 1.0, 1.1, 1.2 or 1.3 to a new file; anything the target cannot store is listed and dropped only on request.
 
-Download [Eggbert Editor 0.2.0](https://github.com/openeggbert/eggbert-editor/releases/tag/v0.2.0) for Windows, Linux or macOS.
+Download [Eggbert Editor 0.3.3](https://github.com/openeggbert/eggbert-editor/releases/tag/v0.3.3) for 64-bit Linux (glibc 2.38 or newer), 64-bit Windows 10 or 11, or macOS 14 or newer on Apple's own processors. Versions 0.3.0 to 0.3.3 draw their windows with the library cna-ui; the source here uses Qt again and has not been released yet. The packages for Windows and macOS are not signed by a registered publisher, so the system asks before the first start: on Windows choose **More info → Run anyway**, on macOS allow the program in **System Settings → Privacy & Security**.
 
 **Verification status.** The automated tests use only independent synthetic worlds and generated sprite sheets. In addition, on 2026-11-22 the editor was checked against original installations of Speedy Eggbert 1 and Speedy Eggbert 2 (kept outside the repository):
 
@@ -72,12 +72,12 @@ Install a C++23-capable compiler, CMake 3.21 or newer and the Qt 6 base developm
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build --parallel
+cmake --build build --parallel 3
 ctest --test-dir build --output-on-failure
 ./build/eggbert-editor
 ```
 
-If CMake cannot find Qt, set `CMAKE_PREFIX_PATH` to your Qt kit directory when configuring. For a multi-configuration generator such as Visual Studio, build with `--config Release` and pass `-C Release` to CTest. On macOS, launch the generated application bundle. Linux is where the editor is developed and where the packages have been installed and tried by hand. Windows (MSVC, Qt 6.5) and macOS (Apple clang, Qt 6.10) are built, tested and packaged by the CI workflow on hosted runners — a ZIP and a disk image that carry Qt along (`cpack`); nobody has yet run those two packages by hand. On macOS use Qt 6.9.2 or newer: older releases link a framework current macOS SDKs no longer have. `CMakePresets.json` (CMake 3.25 or newer) has the presets `linux`, `linux-sanitizers`, `windows-msvc` and `macos`.
+If CMake cannot find Qt, set `CMAKE_PREFIX_PATH` to your Qt kit directory when configuring. For a multi-configuration generator such as Visual Studio, build with `--config Release` and pass `-C Release` to CTest. On macOS, launch the generated application bundle. Linux is where the editor is developed and where the packages have been installed and tried by hand. Windows (MSVC, Qt 6.5) and macOS (Apple clang, Qt 6.10) are built, tested and packaged by the CI workflow on hosted runners — a ZIP and a disk image that carry Qt along (`cpack`) — and the packaged program is started there in a window; nobody has yet worked with those two packages by hand. On macOS use Qt 6.9.2 or newer: older releases link a framework current macOS SDKs no longer have. `CMakePresets.json` (CMake 3.25 or newer) has the presets `linux`, `linux-sanitizers`, `windows-msvc` and `macos`.
 
 The interface is available in English and Czech (**Edit → Preferences → Language**); the Czech catalogue in `translations/` covers the interface's texts, the catalog names and the sentences the checking and converting code composes (World Doctor, conversions, campaign findings, the encyclopedia, text-world problems, packs and deploys), and the user guide exists in Czech (`docs/user-guide.cs.md`, shown by Help in a Czech interface). The Binary Inspector's structural names, citations, the diagnostics file and the command line stay English. Catalogues are read at run time, so building needs no Qt Linguist tools.
 
@@ -92,7 +92,7 @@ cmake --install build --prefix /usr/local     # program, desktop entry, icon, do
 cd build && cpack -G "TGZ;DEB"                # eggbert-editor-<version>-Linux.tar.gz and .deb
 ```
 
-The packages depend on the distribution's Qt 6 libraries and contain no Qt binaries, fonts or game data. `NOTICE.md` lists third-party components.
+These packages depend on the distribution's Qt 6 libraries and contain no Qt binaries, fonts or game data. `NOTICE.md` lists third-party components.
 
 ### Checking real world files
 

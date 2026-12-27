@@ -15,6 +15,6 @@ The editor executable contains no artwork, sound, world file, executable code or
 | Qt 6 (Core, Gui, Widgets) | application framework, dynamically linked | GNU LGPL version 3 (also available under GPL and commercial licenses), <https://www.qt.io/licensing> |
 | Qt 6 Test | automated tests only, not part of the installed program | GNU LGPL version 3 / GPL |
 
-Qt is used unmodified through the system's shared libraries; the packages produced by this project's build do not bundle Qt, its plugins or any fonts and depend on the distribution's Qt packages instead. If you redistribute a build that does bundle Qt, include Qt's license texts and attribution notices and keep the libraries replaceable as the LGPL requires.
+Qt is used unmodified through shared libraries. The packages for Linux do not bundle Qt, its plugins or any fonts and depend on the distribution's Qt packages instead. The packages for Windows and macOS carry Qt's shared libraries and plugins, which can be replaced; they are passed on under GPL version 3, whose text is in `COPYING`. Their source is at <https://download.qt.io/official_releases/qt/>, and the third-party code inside Qt is listed at <https://doc.qt.io/qt-6/licenses-used-in-qt.html>.
 
 The example screenshots and their artwork credits are documented above.
