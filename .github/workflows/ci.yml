@@ -54,6 +54,17 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+      # The libraries of Qt have other names there than here.
+      - name: Install the package on Ubuntu 24.04 and Debian 13
+        run: |
+          for system in ubuntu:24.04 debian:13; do
+            docker run --rm -v "$PWD/build-ci:/packages:ro" -e QT_QPA_PLATFORM=offscreen "$system" sh -ec '
+              apt-get update -q
+              apt-get install -y -q --no-install-recommends /packages/*.deb
+              eggbert-editor --version
+              eggbert-editor --smoke-test'
+          done
+
   sanitizers:
     runs-on: ubuntu-24.04
     timeout-minutes: 30

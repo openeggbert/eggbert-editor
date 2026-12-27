@@ -251,12 +251,28 @@ set(CPACK_DEBIAN_PACKAGE_HOMEPAGE "https://github.com/openeggbert/eggbert-editor
 set(CPACK_DEBIAN_FILE_NAME DEB-DEFAULT)
 # Listening to a game's music uses an installed MIDI player; none is required.
 set(CPACK_DEBIAN_PACKAGE_SUGGESTS "fluidsynth | timidity | wildmidi")
-find_program(EGGBERT_DPKG_SHLIBDEPS dpkg-shlibdeps)
-if(EGGBERT_DPKG_SHLIBDEPS)
-    set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
+# Not from dpkg-shlibdeps: it knows only the names of the distribution the
+# package is made on, and Ubuntu 24.04 has "t64" in names where Debian 13 has
+# not. What it is built with is always enough.
+set(eggbert_depends "")
+foreach(library IN ITEMS core gui widgets)
+    set(qt "(>= ${Qt6_VERSION_MAJOR}.${Qt6_VERSION_MINOR})")
+    list(APPEND eggbert_depends "libqt6${library}6t64 ${qt} | libqt6${library}6 ${qt}")
+endforeach()
+if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    string(REGEX MATCH "^[0-9]+" compiler "${CMAKE_CXX_COMPILER_VERSION}")
+    list(APPEND eggbert_depends "libstdc++6 (>= ${compiler})")
 else()
-    set(CPACK_DEBIAN_PACKAGE_DEPENDS "libqt6widgets6 (>= 6.2)")
+    list(APPEND eggbert_depends "libstdc++6")
 endif()
+execute_process(COMMAND getconf GNU_LIBC_VERSION OUTPUT_VARIABLE libc ERROR_QUIET)
+if(libc MATCHES "([0-9]+\\.[0-9]+)")
+    list(APPEND eggbert_depends "libc6 (>= ${CMAKE_MATCH_1})")
+else()
+    list(APPEND eggbert_depends "libc6")
+endif()
+list(APPEND eggbert_depends "libgcc-s1")
+list(JOIN eggbert_depends ", " CPACK_DEBIAN_PACKAGE_DEPENDS)
 include(CPack)
 
 include(CTest)
