@@ -122,11 +122,20 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      - name: Try the window
+      # This machine has the libraries of Visual C++, others may not.
+      - name: Look at what the program needs beside it
         shell: pwsh
         run: |
           Expand-Archive (Get-ChildItem build-windows/packages/*.zip).FullName -DestinationPath try
-          tools/try_window.ps1 "$PWD/try" "$PWD/pictures"
+          $bin = (Get-ChildItem -Recurse try -Filter eggbert-editor.exe).DirectoryName
+          Get-ChildItem $bin | Format-Table Name, Length
+          foreach ($name in "msvcp140", "msvcp140_1", "msvcp140_2", "vcruntime140", "vcruntime140_1") {
+            if (-not (Test-Path "$bin/$name.dll")) { Write-Error "$name.dll is missing"; exit 1 }
+          }
+
+      - name: Try the window
+        shell: pwsh
+        run: tools/try_window.ps1 "$PWD/try" "$PWD/pictures"
 
       - name: Keep the pictures
         if: always()
@@ -139,6 +148,9 @@ jobs:
   macos:
     runs-on: macos-latest
     timeout-minutes: 40
+    env:
+      # Else the program asks for the macOS of this machine.
+      MACOSX_DEPLOYMENT_TARGET: "14.0"
 
     steps:
       - name: Check out source
@@ -178,13 +190,19 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      - name: Try the window
+      - name: Look at the signature and the macOS it asks for
         run: |
           mkdir -p try
           hdiutil attach build-macos/packages/*.dmg -nobrowse -mountpoint "$PWD/image"
           cp -R image/. try/
           hdiutil detach image
-          tools/try_window.sh try pictures
+          app="$(find try -name eggbert-editor.app)"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          vtool -show-build "$app/Contents/MacOS/eggbert-editor" | tee build.txt
+          grep -q "minos 14.0" build.txt
+
+      - name: Try the window
+        run: tools/try_window.sh try pictures
 
       - name: Keep the pictures
         if: always()

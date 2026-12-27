@@ -208,9 +208,8 @@ set(CPACK_PACKAGE_VERSION "${PROJECT_VERSION}")
 set(CPACK_RESOURCE_FILE_LICENSE "${CMAKE_CURRENT_SOURCE_DIR}/COPYING")
 if(WIN32 OR APPLE)
     # A ZIP (Windows) or a disk image (macOS) that carries Qt along, gathered
-    # by Qt's own deployment script at install time. Exercised by the CI's
-    # Windows and macOS jobs; nobody has yet run the resulting packages by
-    # hand on those systems.
+    # by Qt's own deployment script at install time. The CI's Windows and macOS
+    # jobs make these packages and start the program in them.
     if(COMMAND qt_generate_deploy_app_script)
         if(Qt6_VERSION VERSION_LESS 6.5)
             qt_generate_deploy_app_script(TARGET eggbert-editor
@@ -220,6 +219,20 @@ if(WIN32 OR APPLE)
                 OUTPUT_SCRIPT eggbert_deploy_script NO_UNSUPPORTED_PLATFORM_ERROR)
         endif()
         install(SCRIPT "${eggbert_deploy_script}")
+    endif()
+    if(MSVC)
+        # What Visual C++ programs need, Qt's libraries too, and Windows itself
+        # does not have.
+        set(CMAKE_INSTALL_SYSTEM_RUNTIME_DESTINATION "${CMAKE_INSTALL_BINDIR}")
+        include(InstallRequiredSystemLibraries)
+    endif()
+    if(APPLE)
+        # Gathering Qt changes the files, and macOS runs none whose signature
+        # does not fit. This one names nobody; the system asks before the first
+        # start.
+        install(CODE "
+            execute_process(COMMAND codesign --force --deep --sign -
+                \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/eggbert-editor.app\" COMMAND_ERROR_IS_FATAL ANY)")
     endif()
     if(WIN32)
         set(CPACK_GENERATOR "ZIP")
