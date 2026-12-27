@@ -2,24 +2,26 @@
 
 ## Current verified state
 
-### Back to Qt, version 0.4.0 in development (2026-12-27)
+### Version 0.4.0: back to Qt (2026-12-27)
 
-The owner decided to return from cna-ui to Qt; the reasons and rules are in `plan.md`, **cna-ui and back to Qt**. The work is on the branch `return-to-qt`, not pushed, tagged or released.
+The owner decided to return from cna-ui to Qt; the reasons and rules are in `plan.md`, **cna-ui and back to Qt**.
 
 - The tree is that of `2e94062`, the last commit with Qt. `src/world` was the same in the cna-ui version. `src/base`, `src/ui`, `cmake/`, `COPYING.EXCEPTION` and the scripts that fetched and built the libraries are gone.
 - Kept from the cna-ui time: the picture fix of `2475e75`. Pictures that reach into the next 512-pixel band of a PNG export lost their last rows there; `visibleCells` in `world_renderer.cpp` now also looks at the cells around the drawn part. The extended test `png_export` fails without it.
 - The CI is the one that passed on all systems for `2e94062`. New in it: the packaged program is started in a window on Windows and macOS, and pictures of the screen are kept (`tools/try_window.*`, from the cna-ui time, without the debugger).
-- The version is 0.4.0, so that packages count as newer than 0.3.3.
+- The packages of 0.2.0 had two faults that are mended: the ZIP lacked the runtime libraries of Visual C++, and the program in the disk image asked for macOS 26 and its bundle was not signed. The CI looks for the libraries, the signature and macOS 14 as the least version.
+- The packages of 0.4.0 are those of a CI run of the tagged commit.
 
 Evidence:
 
-- `cmake --build build --parallel 3` without warnings, `ctest --test-dir build -j3`: 79 of 79 tests pass (Debian 13, Qt 6.8.2).
+- The CI run of the tagged commit: each system builds, runs all tests and makes the packages; Windows and macOS also start the packaged program in a window.
+- On Linux: `cmake --build build --parallel 3` without warnings, `ctest --test-dir build -j3`: 79 of 79 tests pass (Debian 13, Qt 6.8.2).
 - `sample_matrix` with the DATA folders of Speedy Blupi I and II: 172 files, 155 edited, saved and reopened, 17 read-only, no failure.
 - PNG exports with artwork of three stock worlds of the second game are the same in every pixel before and after the picture fix; none of them shows the fault.
 - `cpack -G "TGZ;DEB"`: 2.4 MB each, depending on the distribution's Qt only. The program of the unpacked package was started on a virtual X11 screen with the settings that 0.3.3 had written; it took over the theme, language, game, artwork folder and recent files.
 - Compared with 0.3.3 before the return, with `2e94062` itself: 310 calls of `info` and `validate` gave the same output, and the same drawing, erasing, undo, redo and saving in the window gave the same file.
 
-Not checked: the changed CI, because nothing was pushed; Windows and macOS; the editor in the owner's own desktop session.
+Not checked: working with the editor on a real Windows or macOS machine or in the virtual machine with Windows 10, in particular music, playtests and the discovery of installations; the editor in the owner's own desktop session.
 
 Known from the comparison: the main window does not get narrower than about 990 pixels.
 
@@ -125,11 +127,11 @@ Verified and reported observations are recorded with citations in `docs/research
 - **Second independent documentation audit (2026-11-23), for the promoted roadmap.** A reviewer compared the new sections of `docs/user-guide.md` and `README.md` with the code and ran all eight commands on synthetic worlds: commands, syntax and exit codes matched; ten mismatches and a few smaller points were reported. Fixed in the code, because the documented behaviour was the better one: the Encyclopedia selects a reshaped tile as its Adaptive brush and uses the Palette's picture rule; tile numbers 48–67 are noted in both conversion directions; **Align Objects** moves only objects of a verified type; the conversion, snapshot and pack dialogs got accessible names; the Edit Bytes offset is decimal or `0x` hex only (it had accepted octal); Convert Revision refuses a file open in another tab; the structural report no longer says "Editing and saving are not available" for an editable world (a line dating from the first slice, with a test that still expected it); the Campaign Overview no longer says doors are not checked just before checking them; `--help` names merge conflicts among the exit codes. Fixed in the wording: unknown values towards the second game, the offered deploy slot, what experimental editing does and does not unlock, stamps copying records of any type, the scope of the accessibility statement, the batch replace preview. Each code change has a test.
 - **Independent documentation audit.** A second reviewer compared `docs/user-guide.md`, `README.md` and `docs/format-notes.md` with the code and reported 23 mismatches (none in the format notes). Six were fixed in the code because the documented behaviour was the better one: second-game tiles 384/385 are now drawn before objects; picking a bigDecor picture while the adaptive tile brush is active switches to the Pencil; music plays from a chosen game directory even when its pictures are unusable (`MainWindow::gameDirectoryFor`); the PNG dialog has a backdrop option recorded in `EggbertSettings`; Save As shows the World Doctor summary like Save; the 1/2 path badges are drawn down to five pixels per cell, so they show when the whole world is in view. The rest were wording corrections in the guide and README. The reviewer could not check statements about the games themselves (it had no access to the research sources); those rest on `docs/research/evidence.md`.
 
-## Next task: check the return to Qt on hosted runners
+## Next task: none in the code; trying version 0.4.0 by hand is the owner's
 
-When the owner wants the branch pushed, let the CI run for it (a branch named `claude/...`, `develop` or a pull request starts it) and look at the kept pictures of the windows on Windows and macOS. Then the owner decides on merging and on releasing 0.4.0; with a release, change the download paragraph of `README.md`.
+Most useful is the package for Windows on a machine without Visual C++ and the disk image on macOS 14.
 
-In the code nothing else is open: the promoted roadmap is built, and what follows are limits and two decisions of the owner.
+In the code nothing is open: the promoted roadmap is built, and what follows are limits and two decisions of the owner.
 
 ### Installation editing and file recovery (2026-11-23)
 
