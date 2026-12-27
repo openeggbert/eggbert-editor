@@ -1,84 +1,55 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "hex_view.hpp"
 
+#include <QApplication>
+#include <QClipboard>
+#include <QFontDatabase>
+#include <QFontMetrics>
+#include <QKeyEvent>
+#include <QMouseEvent>
+#include <QPainter>
+#include <QScrollBar>
+
 #include <algorithm>
-#include <cmath>
 
-#include "CNAUI/scene/canvas/GraphicsContext.hpp"
-#include "CNAUI/scene/text/Text.hpp"
-
-#include "app/drawing.hpp"
-#include "base/text.hpp"
-#include "base/translation.hpp"
-#include "ui/controls.hpp"
-#include "ui/theme.hpp"
 #include "world/hex_model.hpp"
 
 namespace eggbert {
 
 namespace {
 
-Phrase tr(std::string_view text, int count = -1) {
-    return translate("eggbert::HexView", text, count);
-}
-
 constexpr int offsetDigits = 8;
 constexpr int leftMargin = 6;
 
-Colour areaTint(OffsetArea area, bool dark) {
-    const std::uint8_t alpha = dark ? 70 : 45;
+QColor areaTint(OffsetArea area, bool dark) {
+    const int alpha = dark ? 70 : 45;
     switch (area) {
     case OffsetArea::header:
-        return Colour{90, 140, 255, alpha};
+        return QColor(90, 140, 255, alpha);
     case OffsetArea::foreground:
-        return Colour{90, 200, 120, alpha};
+        return QColor(90, 200, 120, alpha);
     case OffsetArea::bigDecor:
-        return Colour{200, 170, 80, alpha};
+        return QColor(200, 170, 80, alpha);
     case OffsetArea::objects:
-        return Colour{210, 110, 200, alpha};
+        return QColor(210, 110, 200, alpha);
     case OffsetArea::suffix:
-        return Colour{150, 150, 150, alpha};
+        return QColor(150, 150, 150, alpha);
     case OffsetArea::unmapped:
         break;
     }
-    return Colour{};
+    return QColor(0, 0, 0, 0);
 }
 
 } // namespace
 
-HexView::HexView() : font_(ui::fixedFont()) {
-    cnaui::scene::text::Text digits(std::string(20, '0'));
-    digits.setFont(font_);
-    const auto bounds = digits.getLayoutBounds();
-    charWidth_ = std::max(1.0, bounds.getWidth() / 20);
-    rowHeight_ = std::max(1.0, std::ceil(bounds.getHeight()) + 2);
-    setFocusTraversable(true);
-    addVerticalBar();
-    addEventHandler(MouseEvent::MOUSE_PRESSED, [this](MouseEvent &event) {
-        requestFocus();
-        if (event.getButton() != MouseButton::PRIMARY) {
-            return;
-        }
-        if (const auto offset = offsetAt(event.getX(), event.getY())) {
-            moveByUser(*offset, event.isShiftDown());
-        }
-    });
-    addEventHandler(MouseEvent::MOUSE_DRAGGED, [this](MouseEvent &event) {
-        if (!event.isPrimaryButtonDown()) {
-            return;
-        }
-        if (const auto offset = offsetAt(event.getX(), event.getY())) {
-            moveByUser(*offset, true);
-        }
-    });
-    addEventHandler(ScrollEvent::SCROLL, [this](ScrollEvent &event) {
-        auto *bar = verticalBar();
-        bar->setValue(std::clamp(bar->getValue() - event.getDeltaY() / ScrollEvent::NOTCH * 3,
-                                 bar->getMin(), bar->getMax()));
-        event.consume();
-    });
-    addEventHandler(KeyEvent::KEY_PRESSED, [this](KeyEvent &event) { keyPressed(event); });
-    focusedProperty().subscribe([this](const bool &, const bool &) { update(); });
+HexView::HexView(QWidget *parent) : QAbstractScrollArea(parent) {
+    setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+    setFocusPolicy(Qt::StrongFocus);
+    const QFontMetrics metrics(font());
+    charWidth_ = std::max(1, metrics.horizontalAdvance(QLatin1Char('0')));
+    rowHeight_ = std::max(1, metrics.height() + 2);
+    connect(verticalScrollBar(), &QScrollBar::valueChanged, viewport(),
+            qOverload<>(&QWidget::update));
 }
 
 void HexView::setDocument(const WorldDocument *document) {
@@ -86,7 +57,7 @@ void HexView::setDocument(const WorldDocument *document) {
     cursor_ = std::min(cursor_, bytes().empty() ? 0 : bytes().size() - 1);
     anchor_ = cursor_;
     updateScrollBar();
-    update();
+    viewport()->update();
 }
 
 void HexView::setSource(Source source) {
@@ -94,7 +65,7 @@ void HexView::setSource(Source source) {
         return;
     }
     source_ = source;
-    update();
+    viewport()->update();
 }
 
 void HexView::setBytesPerRow(int count) {
@@ -105,12 +76,12 @@ void HexView::setBytesPerRow(int count) {
     bytesPerRow_ = count;
     updateScrollBar();
     setCursorOffset(cursor_, true);
-    update();
+    viewport()->update();
 }
 
 void HexView::setBookmarks(std::vector<std::size_t> offsets) {
     bookmarks_ = std::move(offsets);
-    update();
+    viewport()->update();
 }
 
 std::span<const std::byte> HexView::bytes() const {
@@ -144,18 +115,18 @@ ByteRange HexView::selection() const {
 }
 
 std::size_t HexView::firstVisibleRow() const {
-    return static_cast<std::size_t>(std::lround(verticalBar()->getValue()));
+    return static_cast<std::size_t>(verticalScrollBar()->value());
 }
 
 int HexView::visibleRowCount() const {
-    return std::max(1, static_cast<int>(viewHeight() / rowHeight_));
+    return std::max(1, viewport()->height() / rowHeight_);
 }
 
 void HexView::updateScrollBar() {
     const auto rows = rowCount();
     const auto visible = static_cast<std::size_t>(visibleRowCount());
-    setBar(verticalBar(), rows > visible ? static_cast<double>(rows - visible) : 0,
-           static_cast<double>(visible), 1);
+    verticalScrollBar()->setRange(0, rows > visible ? static_cast<int>(rows - visible) : 0);
+    verticalScrollBar()->setPageStep(static_cast<int>(visible));
 }
 
 void HexView::setCursorOffset(std::size_t offset, bool extendSelection) {
@@ -174,13 +145,13 @@ void HexView::setCursorOffset(std::size_t offset, bool extendSelection) {
     const auto first = firstVisibleRow();
     const auto visible = static_cast<std::size_t>(visibleRowCount());
     if (row < first) {
-        verticalBar()->setValue(static_cast<double>(row));
+        verticalScrollBar()->setValue(static_cast<int>(row));
     } else if (row >= first + visible) {
-        verticalBar()->setValue(static_cast<double>(row - visible + 1));
+        verticalScrollBar()->setValue(static_cast<int>(row - visible + 1));
     }
-    update();
+    viewport()->update();
     if (changed) {
-        cursorChanged();
+        emit cursorChanged();
     }
 }
 
@@ -188,51 +159,52 @@ void HexView::moveByUser(std::size_t offset, bool extend) {
     const auto before = cursor_;
     setCursorOffset(offset, extend);
     if (cursor_ != before || !extend) {
-        cursorMovedByUser();
+        emit cursorMovedByUser();
     }
 }
 
-std::string HexView::selectionAsHex() const {
+QString HexView::selectionAsHex() const {
     const auto range = selection();
     if (range.empty()) {
         return {};
     }
-    return formatHex(bytes().subspan(range.offset, range.size));
+    return QString::fromStdString(formatHex(bytes().subspan(range.offset, range.size)));
 }
 
 void HexView::copySelection() const {
-    ui::copyToClipboard(selectionAsHex());
+    QApplication::clipboard()->setText(selectionAsHex());
 }
 
-double HexView::hexColumnX(int column) const {
+int HexView::hexColumnX(int column) const {
     // "oooooooo  " then three characters per byte and one extra gap after
     // every eighth byte.
     return leftMargin + charWidth_ * (offsetDigits + 2 + 3 * column + column / 8);
 }
 
-double HexView::asciiColumnX(int column) const {
+int HexView::asciiColumnX(int column) const {
     return hexColumnX(bytesPerRow_) + charWidth_ * (2 + column);
 }
 
-Area HexView::byteRect(std::size_t offset) const {
+QRect HexView::byteRect(std::size_t offset) const {
     const auto row = offset / static_cast<std::size_t>(bytesPerRow_);
     const auto column = static_cast<int>(offset % static_cast<std::size_t>(bytesPerRow_));
-    const auto y = (static_cast<double>(row) - static_cast<double>(firstVisibleRow())) * rowHeight_;
-    return Area(hexColumnX(column), y, 2 * charWidth_, rowHeight_);
+    const auto y = (static_cast<long long>(row) - static_cast<long long>(firstVisibleRow())) *
+                   rowHeight_;
+    return QRect(hexColumnX(column), static_cast<int>(y), 2 * charWidth_, rowHeight_);
 }
 
-std::optional<std::size_t> HexView::offsetAt(double x, double y) const {
-    if (y < 0) {
+std::optional<std::size_t> HexView::offsetAt(const QPoint &position) const {
+    if (position.y() < 0) {
         return std::nullopt;
     }
-    const auto row = firstVisibleRow() + static_cast<std::size_t>(y / rowHeight_);
+    const auto row = firstVisibleRow() + static_cast<std::size_t>(position.y() / rowHeight_);
     int column = -1;
-    if (x >= asciiColumnX(0)) {
-        column = static_cast<int>((x - asciiColumnX(0)) / charWidth_);
+    if (position.x() >= asciiColumnX(0)) {
+        column = (position.x() - asciiColumnX(0)) / charWidth_;
     } else {
         for (int candidate = 0; candidate < bytesPerRow_; ++candidate) {
-            const auto left = hexColumnX(candidate);
-            if (x >= left - charWidth_ / 2 && x < left + 2.5 * charWidth_) {
+            const auto x = hexColumnX(candidate);
+            if (position.x() >= x - charWidth_ / 2 && position.x() < x + 2 * charWidth_ + charWidth_ / 2) {
                 column = candidate;
                 break;
             }
@@ -248,83 +220,78 @@ std::optional<std::size_t> HexView::offsetAt(double x, double y) const {
     return offset;
 }
 
-void HexView::paint(GraphicsContext &graphics, double width, double height) {
-    const Drawing drawing(graphics);
-    const auto &colours = palette();
-    drawing.fill(Area(0, 0, width, height), colours.base);
+void HexView::paintEvent(QPaintEvent *) {
+    QPainter painter(viewport());
+    const auto palette = this->palette();
+    painter.fillRect(viewport()->rect(), palette.base());
     const auto data = bytes();
     if (document_ == nullptr || data.empty()) {
-        drawing.label(Area(0, 0, width, height),
-                      document_ == nullptr ? tr("No document") : tr("The file is empty"), 13,
-                      colours.disabledText);
+        painter.setPen(palette.color(QPalette::Disabled, QPalette::Text));
+        painter.drawText(viewport()->rect(), Qt::AlignCenter,
+                         document_ == nullptr ? tr("No document") : tr("The file is empty"));
         return;
     }
-    graphics.setFont(font_);
-    graphics.setTextBaseline(cnaui::geometry::VPos::CENTER);
-    graphics.setTextAlign(cnaui::scene::text::TextAlignment::LEFT);
-    const auto write = [&](double x, double y, const std::string &text, const Colour &colour) {
-        graphics.setFill(cnaui::scene::paint::Color(colour));
-        graphics.fillText(text, x, y + rowHeight_ / 2);
-    };
-    const bool dark = colours.dark();
+    const bool dark = palette.base().color().lightness() < 128;
     const auto &probe = document_->probe();
     const auto original = document_->originalBytes();
     const auto saved = document_->savedBytes();
     const auto selected = selection();
+    const QFontMetrics metrics(font());
+    const int baseline = metrics.ascent() + 1;
 
     const auto first = firstVisibleRow();
-    const auto rows = static_cast<std::size_t>(height / rowHeight_ + 1);
+    const auto rows = static_cast<std::size_t>(viewport()->height() / rowHeight_ + 1);
     for (std::size_t line = 0; line < rows; ++line) {
         const auto row = first + line;
         const auto rowStart = row * static_cast<std::size_t>(bytesPerRow_);
         if (rowStart >= data.size()) {
             break;
         }
-        const double y = static_cast<double>(line) * rowHeight_;
-        write(leftMargin, y,
-              text::padded(static_cast<long long>(rowStart), offsetDigits, '0', 16),
-              colours.disabledText);
+        const int y = static_cast<int>(line) * rowHeight_;
+        painter.setPen(palette.color(QPalette::Disabled, QPalette::Text));
+        painter.drawText(leftMargin, y + baseline,
+                         QStringLiteral("%1").arg(rowStart, offsetDigits, 16, QLatin1Char('0')));
         for (int column = 0; column < bytesPerRow_; ++column) {
             const auto offset = rowStart + static_cast<std::size_t>(column);
             if (offset >= data.size()) {
                 break;
             }
-            const auto value = std::to_integer<int>(data[offset]);
-            const auto left = std::floor(hexColumnX(column) - charWidth_ / 2);
-            const Area hexRect(left, y, std::floor(hexColumnX(column) + 2.5 * charWidth_) - left,
-                               rowHeight_);
-            const Area asciiRect(asciiColumnX(column), y, charWidth_, rowHeight_);
-            drawing.fill(hexRect, areaTint(locateOffset(probe, offset).area, dark));
+            const auto value = std::to_integer<unsigned>(data[offset]);
+            const QRect hexRect(hexColumnX(column) - charWidth_ / 2, y, 3 * charWidth_, rowHeight_);
+            const QRect asciiRect(asciiColumnX(column), y, charWidth_, rowHeight_);
+            painter.fillRect(hexRect, areaTint(locateOffset(probe, offset).area, dark));
             // Differences are always judged on the current bytes.
             const auto current = document_->currentBytes()[offset];
             const bool changed = current != original[offset];
             const bool unsaved = current != saved[offset];
             if (changed) {
-                drawing.fill(hexRect, Colour{255, 140, 0, 110});
-                drawing.fill(asciiRect, Colour{255, 140, 0, 110});
+                painter.fillRect(hexRect, QColor(255, 140, 0, 110));
+                painter.fillRect(asciiRect, QColor(255, 140, 0, 110));
             }
-            auto ink = colours.text;
             if (selected.contains(offset)) {
-                drawing.fill(hexRect, colours.highlight);
-                drawing.fill(asciiRect, colours.highlight);
-                ink = colours.highlightedText;
+                painter.fillRect(hexRect, palette.highlight());
+                painter.fillRect(asciiRect, palette.highlight());
+                painter.setPen(palette.highlightedText().color());
+            } else {
+                painter.setPen(palette.text().color());
             }
-            write(hexColumnX(column), y, text::padded(value, 2, '0', 16), ink);
-            write(asciiColumnX(column), y,
-                  value >= 0x20 && value < 0x7F ? std::string(1, static_cast<char>(value)) : ".",
-                  ink);
-            const Box frame{static_cast<int>(hexRect.x), static_cast<int>(y),
-                            static_cast<int>(hexRect.width), static_cast<int>(rowHeight_)};
+            painter.drawText(hexColumnX(column), y + baseline,
+                             QStringLiteral("%1").arg(value, 2, 16, QLatin1Char('0')));
+            painter.drawText(asciiColumnX(column), y + baseline,
+                             value >= 0x20 && value < 0x7F ? QString(QChar(value))
+                                                           : QStringLiteral("."));
             if (unsaved) {
-                drawing.fill(Area(hexRect.x + 2, y + rowHeight_ - 2, hexRect.width - 4, 2),
-                             Colour{230, 60, 60});
+                painter.setPen(QPen(QColor(230, 60, 60), 2));
+                painter.drawLine(hexRect.left() + 2, hexRect.bottom(), hexRect.right() - 2,
+                                 hexRect.bottom());
             }
             if (std::ranges::find(bookmarks_, offset) != bookmarks_.end()) {
-                drawing.frame({frame.x + 1, frame.y + 1, frame.width - 2, frame.height - 2}, 2,
-                              Colour{60, 160, 255});
+                painter.setPen(QPen(QColor(60, 160, 255), 2));
+                painter.drawRect(hexRect.adjusted(1, 1, -2, -2));
             }
-            if (offset == cursor_ && isFocused()) {
-                drawing.frame(frame, 1, colours.text, true);
+            if (offset == cursor_ && hasFocus()) {
+                painter.setPen(QPen(palette.text().color(), 1, Qt::DotLine));
+                painter.drawRect(hexRect.adjusted(0, 0, -1, -1));
             }
         }
     }
@@ -332,68 +299,91 @@ void HexView::paint(GraphicsContext &graphics, double width, double height) {
     if (probe.missingBytes != 0) {
         const auto lastRow = rowCount();
         if (lastRow >= first && lastRow < first + rows) {
-            write(leftMargin, static_cast<double>(lastRow - first) * rowHeight_,
-                  tr("truncated: %1 byte(s) missing from offset %2")
-                      .arg(probe.missingBytes)
-                      .arg(probe.firstMissingOffset.value_or(data.size())),
-                  Colour{230, 60, 60});
+            painter.setPen(QColor(230, 60, 60));
+            painter.drawText(leftMargin,
+                             static_cast<int>(lastRow - first) * rowHeight_ + baseline,
+                             tr("truncated: %1 byte(s) missing from offset %2")
+                                 .arg(probe.missingBytes)
+                                 .arg(probe.firstMissingOffset.value_or(data.size())));
         }
     }
 }
 
-void HexView::keyPressed(KeyEvent &event) {
+void HexView::resizeEvent(QResizeEvent *event) {
+    QAbstractScrollArea::resizeEvent(event);
+    updateScrollBar();
+}
+
+void HexView::mousePressEvent(QMouseEvent *event) {
+    setFocus(Qt::MouseFocusReason);
+    if (event->button() != Qt::LeftButton) {
+        return;
+    }
+    if (const auto offset = offsetAt(event->position().toPoint())) {
+        moveByUser(*offset, event->modifiers() & Qt::ShiftModifier);
+    }
+}
+
+void HexView::mouseMoveEvent(QMouseEvent *event) {
+    if (!(event->buttons() & Qt::LeftButton)) {
+        return;
+    }
+    if (const auto offset = offsetAt(event->position().toPoint())) {
+        moveByUser(*offset, true);
+    }
+}
+
+void HexView::keyPressEvent(QKeyEvent *event) {
     const auto size = bytes().size();
     if (size == 0) {
+        QAbstractScrollArea::keyPressEvent(event);
         return;
     }
-    const bool control = event.isShortcutDown();
-    if (control && event.getCode() == KeyCode::C) {
+    if (event->matches(QKeySequence::Copy)) {
         copySelection();
-        event.consume();
         return;
     }
-    if (control && event.getCode() == KeyCode::A) {
+    if (event->matches(QKeySequence::SelectAll)) {
         anchor_ = 0;
         setCursorOffset(size - 1, true);
-        event.consume();
         return;
     }
-    const bool extend = event.isShiftDown();
+    const bool extend = event->modifiers() & Qt::ShiftModifier;
     const auto perRow = static_cast<std::size_t>(bytesPerRow_);
     const auto page = perRow * static_cast<std::size_t>(visibleRowCount());
     auto target = cursor_;
-    switch (event.getCode()) {
-    case KeyCode::LEFT:
+    switch (event->key()) {
+    case Qt::Key_Left:
         target = cursor_ > 0 ? cursor_ - 1 : 0;
         break;
-    case KeyCode::RIGHT:
+    case Qt::Key_Right:
         target = cursor_ + 1;
         break;
-    case KeyCode::UP:
+    case Qt::Key_Up:
         target = cursor_ >= perRow ? cursor_ - perRow : cursor_;
         break;
-    case KeyCode::DOWN:
+    case Qt::Key_Down:
         target = cursor_ + perRow < size ? cursor_ + perRow : cursor_;
         break;
-    case KeyCode::PAGE_UP:
+    case Qt::Key_PageUp:
         target = cursor_ >= page ? cursor_ - page : cursor_ % perRow;
         break;
-    case KeyCode::PAGE_DOWN:
+    case Qt::Key_PageDown:
         target = cursor_ + page < size ? cursor_ + page : size - 1;
         break;
-    case KeyCode::HOME:
-        target = control ? 0 : cursor_ - cursor_ % perRow;
+    case Qt::Key_Home:
+        target = (event->modifiers() & Qt::ControlModifier) ? 0 : cursor_ - cursor_ % perRow;
         break;
-    case KeyCode::END:
-        target = control
+    case Qt::Key_End:
+        target = (event->modifiers() & Qt::ControlModifier)
                      ? size - 1
                      : std::min(size - 1, cursor_ - cursor_ % perRow + perRow - 1);
         break;
     default:
+        QAbstractScrollArea::keyPressEvent(event);
         return;
     }
     moveByUser(std::min(target, size - 1), extend);
-    event.consume();
 }
 
 } // namespace eggbert

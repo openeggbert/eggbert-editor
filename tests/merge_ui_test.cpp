@@ -6,28 +6,42 @@
 
 #include "app/main_window.hpp"
 
-#include "base/files.hpp"
-
 #include "check.hpp"
-#include "desk.hpp"
 #include "fixture.hpp"
+
+#include <QAction>
+#include <QApplication>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QFile>
+#include <QLabel>
+#include <QListWidget>
+#include <QPushButton>
+#include <QStandardPaths>
+#include <QTemporaryDir>
+#include <QTest>
+#include <QTimer>
 
 using namespace eggbert;
 using namespace eggbert::test;
 
 namespace {
 
-std::string raw(const Bytes &bytes) {
-    return stringOf(bytes);
+QByteArray raw(const Bytes &bytes) {
+    return QByteArray(reinterpret_cast<const char *>(bytes.data()),
+                      static_cast<qsizetype>(bytes.size()));
 }
 
-std::string current(DocumentTab *tab) {
+QByteArray current(DocumentTab *tab) {
     const auto bytes = tab->document().currentBytes();
-    return stringOf(bytes);
+    return QByteArray(reinterpret_cast<const char *>(bytes.data()),
+                      static_cast<qsizetype>(bytes.size()));
 }
 
-void writeAll(const std::string &path, const Bytes &bytes) {
-    CHECK(files::write(path, raw(bytes)));
+void writeAll(const QString &path, const Bytes &bytes) {
+    QFile file(path);
+    CHECK(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    file.write(raw(bytes));
 }
 
 std::size_t cell(std::size_t x, std::size_t y) {
@@ -36,8 +50,12 @@ std::size_t cell(std::size_t x, std::size_t y) {
 
 } // namespace
 
-int main() {
-    Desk desk("merge-ui-test");    const TemporaryDirectory dir;
+int main(int argc, char **argv) {
+    QStandardPaths::setTestModeEnabled(true);
+    QApplication app(argc, argv);
+    QCoreApplication::setOrganizationName("eggbert-editor-test");
+    QCoreApplication::setApplicationName("merge-ui");
+    QTemporaryDir dir;
 
     const auto base = blankWorld(fxRevision13);
     auto mine = base;
@@ -56,16 +74,16 @@ int main() {
     writeAll(minePath, mine);
     writeAll(theirsPath, theirs);
 
-    MainWindow window(desk.stage());
-    StringList errors;
-    window.prompts.error = [&](const std::string &, const std::string &text) { errors << text; };
+    MainWindow window;
+    QStringList errors;
+    window.prompts.error = [&](const QString &, const QString &text) { errors << text; };
     window.prompts.unsavedChanges = [](DocumentTab *) { return UnsavedChoice::discard; };
-    desk.resize(1100, 800);
+    window.resize(1100, 800);
     window.show();
     const auto filesDialog = window.prompts.mergeFiles;
     const auto resolveDialog = window.prompts.resolveMerge;
 
-    auto *action = window.action("fileMerge");
+    auto *action = window.findChild<QAction *>("fileMerge");
     CHECK(action != nullptr && !action->isEnabled());
     auto *tab = window.openPath(minePath);
     CHECK(tab != nullptr && action->isEnabled());
@@ -81,7 +99,7 @@ int main() {
         return std::optional(answer);
     };
     action->trigger();
-    CHECK(errors.empty());
+    CHECK(errors.isEmpty());
     // The reserved field is an element of its own that only the other copy
     // changed; it is counted but not taken.
     CHECK_EQ(shown.fromTheirs, std::size_t{2});
@@ -97,7 +115,8 @@ int main() {
     CHECK(current(tab) == raw(mine));
     CHECK(!tab->document().canUndo());
     {
-        CHECK(files::read(theirsPath) == raw(theirs));
+        QFile file(theirsPath);
+        CHECK(file.open(QIODevice::ReadOnly) && file.readAll() == raw(theirs));
     }
 
     // Everything from the other copy; cancelling; and nothing new to take.
@@ -140,7 +159,7 @@ int main() {
     CHECK(!window.mergeInto(tab));
     CHECK(errors.size() == 1 && errors[0].contains("cannot be read"));
     window.prompts.mergeFiles = [](DocumentTab *) {
-        return std::optional<std::pair<std::string, std::string>>();
+        return std::optional<std::pair<QString, QString>>();
     };
     CHECK(!window.mergeInto(tab));
     CHECK(current(tab) == raw(mine));
@@ -158,26 +177,26 @@ int main() {
         const auto result = mergeWorlds(base, mine, theirs, MergePreference::none);
         CHECK(result.has_value());
         bool seen = false;
-        desk.answer([&] {
-            auto *dialog = ui::Dialog::active();
+        QTimer::singleShot(0, &window, [&] {
+            auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
             CHECK(dialog != nullptr);
             if (dialog == nullptr) {
                 return;
             }
             seen = true;
-            auto *list = find<ui::ListBox>(*dialog, "mergeConflicts");
+            auto *list = dialog->findChild<QListWidget *>("mergeConflicts");
             CHECK_EQ(list->count(), 2);
             CHECK(list->item(0)->text().contains("music"));
             CHECK(list->item(0)->text().contains("here: 03 00"));
             CHECK(list->item(0)->text().contains("other: 04 00"));
-            CHECK(!list->item(1)->isChecked()); // this world's by default
-            CHECK(find<ui::Label>(*dialog, "mergeSummary")->text().contains("2 element(s) "
+            CHECK(list->item(1)->checkState() == Qt::Unchecked); // this world's by default
+            CHECK(dialog->findChild<QLabel *>("mergeSummary")->text().contains("2 element(s) "
                                                                                "were changed"));
-            find<ui::Button>(*dialog, "mergeAllTheirs")->click();
-            CHECK(list->item(0)->isChecked());
-            find<ui::Button>(*dialog, "mergeAllMine")->click();
-            CHECK(!list->item(1)->isChecked());
-            list->item(1)->setChecked(true);
+            dialog->findChild<QPushButton *>("mergeAllTheirs")->click();
+            CHECK(list->item(0)->checkState() == Qt::Checked);
+            dialog->findChild<QPushButton *>("mergeAllMine")->click();
+            CHECK(list->item(1)->checkState() == Qt::Unchecked);
+            list->item(1)->setCheckState(Qt::Checked);
             dialog->accept();
         });
         const auto choices = resolveDialog(tab, *result, mine, theirs);
@@ -187,8 +206,8 @@ int main() {
     // The file chooser dialog: nothing chosen means cancelled.
     {
         bool seen = false;
-        desk.answer([&] {
-            auto *dialog = ui::Dialog::active();
+        QTimer::singleShot(0, &window, [&] {
+            auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
             CHECK(dialog != nullptr);
             if (dialog != nullptr) {
                 seen = true;

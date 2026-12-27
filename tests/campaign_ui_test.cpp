@@ -8,24 +8,34 @@
 #include "app/installation_panel.hpp"
 #include "app/main_window.hpp"
 
-#include "base/files.hpp"
-
 #include "check.hpp"
-#include "desk.hpp"
 #include "fixture.hpp"
 #include "generated_game.hpp"
+
+#include <QAction>
+#include <QApplication>
+#include <QCheckBox>
+#include <QDialog>
+#include <QListWidget>
+#include <QSettings>
+#include <QStandardPaths>
+#include <QTemporaryDir>
+#include <QTest>
+#include <QTimer>
 
 using namespace eggbert;
 using namespace eggbert::test;
 
 namespace {
 
-std::string raw(const Bytes &bytes) {
-    return stringOf(bytes);
+QByteArray raw(const Bytes &bytes) {
+    return QByteArray(reinterpret_cast<const char *>(bytes.data()),
+                      static_cast<qsizetype>(bytes.size()));
 }
 
-std::string readAll(const std::string &path) {
-    return files::read(path).value_or(std::string());
+QByteArray readAll(const QString &path) {
+    QFile file(path);
+    return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
 }
 
 Bytes worldWith(int tile) {
@@ -36,13 +46,18 @@ Bytes worldWith(int tile) {
 
 } // namespace
 
-int main() {
-    Desk desk("campaign-ui-test");    files::removeTree(DeployStore::defaultDirectory());
-    const TemporaryDirectory dir;
+int main(int argc, char **argv) {
+    QStandardPaths::setTestModeEnabled(true);
+    QApplication app(argc, argv);
+    QCoreApplication::setOrganizationName("eggbert-editor-test");
+    QCoreApplication::setApplicationName("campaign-ui");
+    QSettings().clear();
+    QDir(DeployStore::defaultDirectory()).removeRecursively();
+    QTemporaryDir dir;
 
     // The source installation: three of "the game's" worlds and two designed.
     const auto game = makeGame(dir.filePath("game"));
-    const Folder data(game.root + "/DATA");
+    const QDir data(game.root + "/DATA");
     {
         // World 1 has doors to hubs 10 and 20 (tiles 158 and 159).
         auto first = worldWith(1);
@@ -54,29 +69,29 @@ int main() {
     write(data.filePath("WORLD011.BLP"), raw(worldWith(3)));
     write(data.filePath("u001-001.blp"), raw(worldWith(4)));
     write(data.filePath("u001-002.blp"), raw(worldWith(5)));
-    write(data.filePath("WORLD030.BLP"), raw(worldWith(6)).substr(0, 100)); // not a world
+    write(data.filePath("WORLD030.BLP"), raw(worldWith(6)).left(100)); // not a world
     // The target installation: one designed world that will be replaced.
     const auto other = makeGame(dir.filePath("other"));
-    const Folder otherData(other.root + "/DATA");
+    const QDir otherData(other.root + "/DATA");
     write(otherData.filePath("U001-001.BLP"), raw(worldWith(40)));
     write(otherData.filePath("WORLD001.BLP"), raw(worldWith(41)));
 
     const auto minePath = dir.filePath("mine.blp");
     write(minePath, raw(worldWith(7)));
 
-    MainWindow window(desk.stage());
-    StringList errors;
-    StringList reports;
-    window.prompts.error = [&](const std::string &, const std::string &text) { errors << text; };
-    window.prompts.showReport = [&](const std::string &, const std::string &text) { reports << text; };
+    MainWindow window;
+    QStringList errors;
+    QStringList reports;
+    window.prompts.error = [&](const QString &, const QString &text) { errors << text; };
+    window.prompts.showReport = [&](const QString &, const QString &text) { reports << text; };
     window.prompts.unsavedChanges = [](DocumentTab *) { return UnsavedChoice::discard; };
-    desk.resize(1200, 800);
+    window.resize(1200, 800);
     window.show();
     const auto exportDialog = window.prompts.exportPack;
 
-    auto *overview = window.action("fileCampaignOverview");
-    auto *exportAction = window.action("fileExportPack");
-    auto *importAction = window.action("fileImportPack");
+    auto *overview = window.findChild<QAction *>("fileCampaignOverview");
+    auto *exportAction = window.findChild<QAction *>("fileExportPack");
+    auto *importAction = window.findChild<QAction *>("fileImportPack");
     CHECK(overview != nullptr && exportAction != nullptr && importAction != nullptr);
     CHECK(!overview->isEnabled() && !exportAction->isEnabled() && !importAction->isEnabled());
     CHECK(!window.exportCampaignPack());
@@ -87,19 +102,19 @@ int main() {
     CHECK(tab != nullptr);
     tab->setProfile(GameProfile::speedyBlupi1);
     CHECK(window.loadArtwork(game.root, GameProfile::speedyBlupi1));
-    desk.settle();
+    QCoreApplication::processEvents();
     CHECK(overview->isEnabled() && exportAction->isEnabled() && importAction->isEnabled());
 
     // The editor's own deploy to an official number is not "the game's own".
-    window.prompts.deploySlot = [](DocumentTab *, WorldSlot, const std::string &) {
+    window.prompts.deploySlot = [](DocumentTab *, WorldSlot, const QString &) {
         return std::optional(WorldSlot{false, 1, 12});
     };
     CHECK(window.deployWorld(tab).has_value());
     const auto candidates = window.packCandidates();
     CHECK_EQ(candidates.size(), std::size_t{6}); // the cut file is no candidate
-    const auto candidate = [&](const std::string &name) -> const PackCandidate & {
+    const auto candidate = [&](const QString &name) -> const PackCandidate & {
         for (const auto &item : candidates) {
-            if (text::equalsIgnoringCase(files::name(item.path), name)) {
+            if (QFileInfo(item.path).fileName().compare(name, Qt::CaseInsensitive) == 0) {
                 return item;
             }
         }
@@ -115,10 +130,10 @@ int main() {
 
     // The overview: ordered, with roles and what the numbering shows.
     overview->trigger();
-    CHECK_EQ(reports.size(), std::size_t{1});
+    CHECK_EQ(reports.size(), qsizetype{1});
     {
         const auto &text = reports.front();
-        const auto at = [&](const char *what) { return static_cast<long>(text.find(what)); };
+        const auto at = [&](const char *what) { return text.indexOf(what); };
         CHECK(at("world001.blp  first world") >= 0);
         CHECK(at("world010.blp  group hub") > at("world001.blp"));
         CHECK(at("    world011.blp  mission") > at("world010.blp"));
@@ -155,7 +170,7 @@ int main() {
         return std::optional(choice);
     };
     exportAction->trigger();
-    CHECK(errors.empty());
+    CHECK(errors.isEmpty());
     CHECK_EQ(offered.size(), std::size_t{6});
     const auto pack = readPack(zipPath);
     CHECK(pack.has_value());
@@ -163,12 +178,12 @@ int main() {
     CHECK(pack && pack->campaign.game == GameProfile::speedyBlupi1);
     CHECK(pack && pack->worlds.size() == 3);
     if (pack) {
-        StringList names;
+        QStringList names;
         for (const auto &world : pack->worlds) {
             names << world.name;
         }
-        std::ranges::sort(names);
-        CHECK(names == (StringList{"u001-001.blp", "u001-002.blp", "world012.blp"}));
+        names.sort();
+        CHECK(names == (QStringList{"u001-001.blp", "u001-002.blp", "world012.blp"}));
         CHECK(pack->worlds[0].bytes == raw(worldWith(7)) ||
               pack->worlds[1].bytes == raw(worldWith(7)) ||
               pack->worlds[2].bytes == raw(worldWith(7)));
@@ -187,28 +202,28 @@ int main() {
 
     // Import into the other installation.
     CHECK(window.loadArtwork(other.root, GameProfile::speedyBlupi1));
-    desk.settle();
-    CHECK(window.installation()->dataDirectory() == otherData.path());
+    QCoreApplication::processEvents();
+    CHECK(window.installation()->dataDirectory() == otherData.absolutePath());
     const auto otherBefore = directoryDigest(other.root);
-    StringList replacedAsked;
+    QStringList replacedAsked;
     bool accept = false;
     std::size_t worldsAsked = 0;
     window.prompts.confirmImportPack = [&](const CampaignPack &asked,
-                                           const StringList &replaced) {
+                                           const QStringList &replaced) {
         worldsAsked = asked.worlds.size();
         replacedAsked = replaced;
         return accept;
     };
     CHECK_EQ(window.importCampaignPack(zipPath), 0); // declined
     CHECK_EQ(worldsAsked, std::size_t{3});
-    CHECK(replacedAsked == StringList{"U001-001.BLP"});
+    CHECK(replacedAsked == QStringList{"U001-001.BLP"});
     CHECK(directoryDigest(other.root) == otherBefore);
 
     // A failure at the second world: nothing stays.
     accept = true;
     int writes = 0;
     window.deployStore().failAt = [&](const char *step) {
-        return std::string(step) == "write" && ++writes == 2;
+        return QByteArray(step) == "write" && ++writes == 2;
     };
     errors.clear();
     CHECK_EQ(window.importCampaignPack(zipPath), 0);
@@ -221,7 +236,7 @@ int main() {
     const auto recordsBefore = window.deployStore().records().size();
     errors.clear();
     CHECK_EQ(window.importCampaignPack(zipPath), 3);
-    CHECK(errors.empty());
+    CHECK(errors.isEmpty());
     CHECK(readAll(otherData.filePath("U001-001.BLP")) == raw(worldWith(4)));
     CHECK(readAll(otherData.filePath("u001-002.blp")) == raw(worldWith(5)));
     CHECK(readAll(otherData.filePath("world012.blp")) == raw(worldWith(7)));
@@ -268,21 +283,21 @@ int main() {
     // box that says what that means is.
     {
         bool seen = false;
-        desk.answer([&] {
-            auto *dialog = ui::Dialog::active();
+        QTimer::singleShot(0, &window, [&] {
+            auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
             CHECK(dialog != nullptr);
             if (dialog == nullptr) {
                 return;
             }
             seen = true;
-            auto *list = find<ui::ListBox>(*dialog, "packWorlds");
-            auto *own = find<ui::CheckBox>(*dialog, "packGameOwn");
+            auto *list = dialog->findChild<QListWidget *>("packWorlds");
+            auto *own = dialog->findChild<QCheckBox *>("packGameOwn");
             CHECK_EQ(list->count(), 6);
             int enabled = 0;
             int checked = 0;
             for (int row = 0; row < list->count(); ++row) {
-                enabled += list->item(row)->isSelectable() ? 1 : 0;
-                checked += list->item(row)->isChecked() ? 1 : 0;
+                enabled += (list->item(row)->flags() & Qt::ItemIsEnabled) ? 1 : 0;
+                checked += list->item(row)->checkState() == Qt::Checked ? 1 : 0;
             }
             CHECK_EQ(enabled, 3);
             CHECK_EQ(checked, 3);
@@ -290,16 +305,17 @@ int main() {
             own->setChecked(true);
             enabled = 0;
             for (int row = 0; row < list->count(); ++row) {
-                enabled += list->item(row)->isSelectable() ? 1 : 0;
+                enabled += (list->item(row)->flags() & Qt::ItemIsEnabled) ? 1 : 0;
             }
             CHECK_EQ(enabled, 6);
-            list->item(0)->setChecked(true);
+            list->item(0)->setCheckState(Qt::Checked);
             own->setChecked(false); // and unticking takes the selection back
-            CHECK(!list->item(0)->isChecked());
+            CHECK(list->item(0)->checkState() == Qt::Unchecked);
             dialog->reject();
         });
         CHECK(!exportDialog(candidates).has_value());
         CHECK(seen);
     }
+    QSettings().clear();
     return test::finish("campaign_ui");
 }

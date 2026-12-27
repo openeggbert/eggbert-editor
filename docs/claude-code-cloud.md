@@ -1,6 +1,6 @@
 # Claude Code Cloud setup
 
-Eggbert Editor can be developed in an Anthropic-hosted Claude Code Cloud session. The cloud VM is suitable for C++23, CMake, headless tests and offscreen rendering. Final interactive desktop behavior and original-game playtests still require an appropriate local machine.
+Eggbert Editor can be developed in an Anthropic-hosted Claude Code Cloud session. The cloud VM is suitable for C++23, CMake, Qt Widgets, headless tests and offscreen rendering. Final interactive desktop behavior and original-game playtests still require an appropriate local machine.
 
 ## Repository and branch
 
@@ -25,15 +25,14 @@ export DEBIAN_FRONTEND=noninteractive
 
 apt-get update
 apt-get install -y --no-install-recommends \
-    libfreetype-dev \
-    zlib1g-dev \
-    libzstd-dev \
+    qt6-base-dev \
+    qt6-base-dev-tools \
     libgl1-mesa-dev \
     p7zip-full \
     xvfb
 ```
 
-GCC, Clang, CMake, Ninja, Git and ripgrep are normally preinstalled in the hosted environment. The editor links a finished build of [cna-ui](https://github.com/libcna/cna-ui): clone it with CNA next to each other, build it as its README says and pass its place with `-DEGGBERT_CNAUI_ROOT`. This has not been tried in a cloud session yet. Ask the agent to run `check-tools`, `cmake --version` and `c++ --version` once rather than assuming versions.
+GCC, Clang, CMake, Ninja, Git and ripgrep are normally preinstalled in the hosted environment. Ask the agent to run `check-tools`, `cmake --version`, `c++ --version` and `qmake6 --version` once rather than assuming versions.
 
 ## Baseline commands
 
@@ -42,8 +41,7 @@ Run from the repository root:
 ```bash
 cmake -S . -B build-cloud -G Ninja \
     -DCMAKE_BUILD_TYPE=Release \
-    -DBUILD_TESTING=ON \
-    -DEGGBERT_CNAUI_ROOT="$HOME/libcna/cna-ui"
+    -DBUILD_TESTING=ON
 cmake --build build-cloud --parallel
 ctest --test-dir build-cloud --output-on-failure
 ```
@@ -55,7 +53,7 @@ xvfb-run -a timeout 5s ./build-cloud/eggbert-editor
 test "$?" -eq 124
 ```
 
-Prefer automated tests, generated atlases and deterministic screenshot fixtures over manual clicks in the cloud. Do final checks for windows, drag-and-drop, fonts, high DPI and desktop integration locally.
+Prefer automated Qt tests, generated atlases and deterministic screenshot fixtures over manual clicks in the cloud. Do final checks for native dialogs, drag-and-drop, fonts, high DPI and desktop integration locally.
 
 ## Optional game data
 

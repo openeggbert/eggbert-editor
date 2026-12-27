@@ -20,9 +20,6 @@ foreach(expected
         share/applications/eggbert-editor.desktop
         share/icons/hicolor/scalable/apps/eggbert-editor.svg
         share/doc/eggbert-editor/COPYING
-        share/doc/eggbert-editor/COPYING.EXCEPTION
-        share/doc/eggbert-editor/licenses/CNA-LICENSE.txt
-        share/doc/eggbert-editor/licenses/CNA-THIRD_PARTY_NOTICES.md
         share/doc/eggbert-editor/NOTICE.md
         share/doc/eggbert-editor/user-guide.md
         share/doc/eggbert-editor/user-guide.cs.md
@@ -31,6 +28,7 @@ foreach(expected
         message(FATAL_ERROR "installed tree lacks ${expected}")
     endif()
 endforeach()
+set(ENV{QT_QPA_PLATFORM} offscreen)
 execute_process(
     COMMAND "${PREFIX}/${PROGRAM}" --smoke-test
     RESULT_VARIABLE smoke_result

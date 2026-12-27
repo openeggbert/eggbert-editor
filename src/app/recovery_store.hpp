@@ -1,32 +1,32 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 
+#include <QByteArray>
+#include <QDateTime>
+#include <QString>
+#include <QStringList>
+
 #include <cstddef>
-#include <cstdint>
 #include <expected>
 #include <span>
-#include <string>
 #include <vector>
-
-#include "base/text.hpp"
-#include "base/time.hpp"
 
 namespace eggbert {
 
 // One stored copy of a document's bytes.
 struct RecoveryEntry {
     // File inside the store.
-    std::string storePath;
+    QString storePath;
     // The world file the bytes belong to (canonical path when it existed).
-    std::string originalPath;
+    QString originalPath;
     // Empty for an autosave; the user's name for a snapshot.
-    std::string name;
+    QString name;
     bool snapshot = false;
-    Moment saved{};
+    QDateTime saved;
     // Size and SHA-256 of the bytes that were on disk when the copy was made.
-    std::int64_t baseSize = 0;
-    std::string baseSha256;
-    std::int64_t payloadSize = 0;
+    qint64 baseSize = 0;
+    QByteArray baseSha256;
+    qint64 payloadSize = 0;
 
     friend bool operator==(const RecoveryEntry &, const RecoveryEntry &) = default;
 };
@@ -39,43 +39,42 @@ class RecoveryStore {
 public:
     // Snapshots kept per world file; the oldest goes when one more is taken.
     static constexpr int maximumSnapshotsPerFile = 20;
-    static constexpr std::int64_t maximumPayloadBytes = 64 * 1024 * 1024;
+    static constexpr qint64 maximumPayloadBytes = 64 * 1024 * 1024;
 
-    explicit RecoveryStore(std::string directory = defaultDirectory());
-    [[nodiscard]] static std::string defaultDirectory();
-    [[nodiscard]] const std::string &directory() const { return directory_; }
+    explicit RecoveryStore(QString directory = defaultDirectory());
+    [[nodiscard]] static QString defaultDirectory();
+    [[nodiscard]] const QString &directory() const { return directory_; }
 
     // One autosave per world file; writing replaces the previous one
     // atomically. `baseBytes` are the bytes last read from or written to disk.
-    bool writeAutosave(const std::string &originalPath, std::span<const std::byte> baseBytes,
+    bool writeAutosave(const QString &originalPath, std::span<const std::byte> baseBytes,
                        std::span<const std::byte> currentBytes);
-    void removeAutosave(const std::string &originalPath);
+    void removeAutosave(const QString &originalPath);
     [[nodiscard]] std::vector<RecoveryEntry> autosaves() const;
 
-    bool writeSnapshot(const std::string &originalPath, const std::string &name,
+    bool writeSnapshot(const QString &originalPath, const QString &name,
                        std::span<const std::byte> baseBytes,
                        std::span<const std::byte> currentBytes);
     // Newest first.
-    [[nodiscard]] std::vector<RecoveryEntry> snapshots(const std::string &originalPath) const;
+    [[nodiscard]] std::vector<RecoveryEntry> snapshots(const QString &originalPath) const;
 
     // The stored bytes, or why they cannot be used.
-    [[nodiscard]] std::expected<std::string, std::string> read(const RecoveryEntry &entry) const;
+    [[nodiscard]] std::expected<QByteArray, QString> read(const RecoveryEntry &entry) const;
     bool remove(const RecoveryEntry &entry);
 
     // Files in the store that could not be understood (damaged, truncated,
     // foreign), by path.
-    [[nodiscard]] StringList damagedFiles() const;
+    [[nodiscard]] QStringList damagedFiles() const;
 
-    [[nodiscard]] static std::string sha256(std::span<const std::byte> bytes);
+    [[nodiscard]] static QByteArray sha256(std::span<const std::byte> bytes);
 
 private:
-    [[nodiscard]] bool holds(const RecoveryEntry &entry) const;
-    [[nodiscard]] std::string keyFor(const std::string &originalPath) const;
-    bool write(const std::string &target, const RecoveryEntry &entry,
+    [[nodiscard]] QString keyFor(const QString &originalPath) const;
+    bool write(const QString &target, const RecoveryEntry &entry,
                std::span<const std::byte> bytes) const;
-    [[nodiscard]] std::vector<RecoveryEntry> list(bool snapshots, StringList *damaged) const;
+    [[nodiscard]] std::vector<RecoveryEntry> list(bool snapshots, QStringList *damaged) const;
 
-    std::string directory_;
+    QString directory_;
 };
 
 } // namespace eggbert

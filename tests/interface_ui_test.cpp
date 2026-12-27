@@ -7,37 +7,57 @@
 #include "app/main_window.hpp"
 #include "app/installation_panel.hpp"
 #include "app/text_world_editor.hpp"
+#include <QLineEdit>
 #include "app/world_canvas.hpp"
 
-#include "base/files.hpp"
-
 #include "check.hpp"
-#include "desk.hpp"
 #include "fixture.hpp"
 #include "generated_game.hpp"
+
+#include <QAction>
+#include <QApplication>
+#include <QComboBox>
+#include <QDragEnterEvent>
+#include <QDropEvent>
+#include <QListWidget>
+#include <QMimeData>
+#include <QPushButton>
+#include <QSettings>
+#include <QSlider>
+#include <QStandardPaths>
+#include <QTemporaryDir>
+#include <QTest>
+#include <QToolBar>
+#include <QUrl>
 
 using namespace eggbert;
 using namespace eggbert::test;
 
 namespace {
 
-void writeWorld(const std::string &path) {
+void writeWorld(const QString &path) {
     const auto bytes = blankWorld(fxRevision13);
-    write(path, stringOf(bytes));
+    write(path, QByteArray(reinterpret_cast<const char *>(bytes.data()),
+                           static_cast<qsizetype>(bytes.size())));
 }
 
 void configure(MainWindow &window) {
-    window.prompts.error = [](const std::string &, const std::string &) {};
+    window.prompts.error = [](const QString &, const QString &) {};
     window.prompts.unsavedChanges = [](DocumentTab *) { return UnsavedChoice::discard; };
-    Desk::current().resize(1300, 900);
+    window.resize(1300, 900);
     window.show();
 }
 
 } // namespace
 
-int main() {
-    Desk desk("interface-ui-test");
-    const TemporaryDirectory dir;
+int main(int argc, char **argv) {
+    QStandardPaths::setTestModeEnabled(true);
+    QApplication app(argc, argv);
+    QApplication::setOrganizationName("eggbert-editor-tests");
+    QApplication::setApplicationName("interface-ui-test");
+    QSettings().clear();
+
+    QTemporaryDir dir;
     const auto loose = dir.filePath("loose.blp");
     const auto other = dir.filePath("other.blp");
     writeWorld(loose);
@@ -53,22 +73,22 @@ int main() {
     const auto secondDigest = directoryDigest(second.root);
 
     {
-        MainWindow window(desk.stage());
+        MainWindow window;
         configure(window);
-        desk.settle();
+        CHECK(QTest::qWaitForWindowExposed(&window));
 
         // Nothing open: the welcome page, with its two buttons.
         CHECK(window.welcomeVisible());
-        auto *recent = find<ui::ListBox>(window, "welcomeRecent");
-        auto *openButton = find<ui::Button>(window, "welcomeOpen");
-        auto *gameButton = find<ui::Button>(window, "welcomeGame");
+        auto *recent = window.findChild<QListWidget *>("welcomeRecent");
+        auto *openButton = window.findChild<QPushButton *>("welcomeOpen");
+        auto *gameButton = window.findChild<QPushButton *>("welcomeGame");
         CHECK(recent != nullptr && openButton != nullptr && gameButton != nullptr);
         CHECK_EQ(recent->count(), 0);
         // "Open World" is the File menu's action.
         int asked = 0;
         window.prompts.openPaths = [&] {
             ++asked;
-            return StringList{loose};
+            return QStringList{loose};
         };
         openButton->click();
         CHECK_EQ(asked, 1);
@@ -77,7 +97,7 @@ int main() {
         // "Choose Game Directory" is the View menu's action.
         int gameAsked = 0;
         window.prompts.chooseArtworkDirectory =
-            [&](GameProfile) -> std::optional<std::pair<std::string, GameProfile>> {
+            [&](GameProfile) -> std::optional<std::pair<QString, GameProfile>> {
             ++gameAsked;
             return std::nullopt;
         };
@@ -88,28 +108,44 @@ int main() {
         CHECK(window.closeTab(window.currentTab()));
         CHECK(window.welcomeVisible());
         CHECK_EQ(recent->count(), 1);
-        CHECK_EQ(recent->item(0)->text(), std::string("loose.blp"));
-        CHECK(recent->item(0)->toolTip().ends_with("loose.blp"));
-        desk.mouseClick(recent, middle(recent->itemRect(recent->item(0))));
+        CHECK_EQ(recent->item(0)->text(), QString("loose.blp"));
+        CHECK(recent->item(0)->toolTip().endsWith("loose.blp"));
+        QTest::mouseClick(recent->viewport(), Qt::LeftButton, Qt::NoModifier,
+                          recent->visualItemRect(recent->item(0)).center());
         CHECK_EQ(window.tabCount(), 1);
         CHECK(!window.welcomeVisible());
 
         // Dropping files opens them; anything that is not a local file is
         // ignored.
         {
-            CHECK(desk.host().filesDropped(Spot(50, 50), {other, dir.filePath("missing.blp")}));
-            desk.settle();
+            QMimeData data;
+            data.setUrls({QUrl::fromLocalFile(other), QUrl("https://example.invalid/x.blp"),
+                          QUrl::fromLocalFile(dir.filePath("missing.blp"))});
+            QDragEnterEvent enter(QPoint(50, 50), Qt::CopyAction, &data, Qt::LeftButton,
+                                  Qt::NoModifier);
+            QApplication::sendEvent(&window, &enter);
+            CHECK(enter.isAccepted());
+            QDropEvent drop(QPointF(50, 50), Qt::CopyAction, &data, Qt::LeftButton,
+                            Qt::NoModifier);
+            QApplication::sendEvent(&window, &drop);
             CHECK_EQ(window.tabCount(), 2);
-            CHECK(window.currentTab()->file().path().ends_with("other.blp"));
+            CHECK(window.currentTab()->file().path().endsWith("other.blp"));
+            QMimeData text;
+            text.setText("not a file");
+            QDragEnterEvent refused(QPoint(50, 50), Qt::CopyAction, &text, Qt::LeftButton,
+                                    Qt::NoModifier);
+            refused.ignore();
+            QApplication::sendEvent(&window, &refused);
+            CHECK(!refused.isAccepted());
         }
 
         // The zoom slider and the canvas follow each other.
-        auto *slider = find<ui::Slider>(window, "zoomSlider");
+        auto *slider = window.findChild<QSlider *>("zoomSlider");
         CHECK(slider != nullptr && slider->isEnabled());
         auto *canvas = window.currentTab()->canvas();
         const auto fitted = slider->value();
         window.action("viewActualPixels")->trigger();
-        desk.settle();
+        QApplication::processEvents();
         CHECK(std::abs(canvas->zoom() - 1.0) < 1e-9);
         CHECK(slider->value() > fitted);
         // 1:1 is two thirds of the way from 1/64 to 8 in ratio steps.
@@ -126,18 +162,15 @@ int main() {
         for (const char *name : {"toolBrowse", "toolSelect", "toolPencil", "toolEraser",
                                  "toolEyedropper", "toolLine", "toolRectangle", "toolFill",
                                  "toolAdaptive", "toolStart", "toolObject", "toolPlaceObject"}) {
-            CHECK(!window.action(name)->icon().empty());
-            CHECK(!window.action(name)->text().empty());
+            CHECK(!window.action(name)->icon().isNull());
+            CHECK(!window.action(name)->text().isEmpty());
         }
-        for (const auto *button : all<ui::ActionButton>(window)) {
-            if (button->action() == window.action("toolPencil")) {
-                CHECK(button->getContentDisplay() == cnaui::scene::control::ContentDisplay::TOP);
-            }
-        }
+        CHECK(window.findChild<QToolBar *>("toolsToolBar")->toolButtonStyle() ==
+              Qt::ToolButtonTextUnderIcon);
         // The dark theme redraws them in a light ink.
-        const auto lightInk = window.action("toolPencil")->icon();
+        const auto lightInk = window.action("toolPencil")->icon().pixmap(32, 32).toImage();
         window.setTheme("dark");
-        CHECK(window.action("toolPencil")->icon() != lightInk);
+        CHECK(window.action("toolPencil")->icon().pixmap(32, 32).toImage() != lightInk);
         window.setTheme("light");
 
         // A loose file belongs to no game until one is chosen; the choice in
@@ -145,7 +178,7 @@ int main() {
         auto *tab = window.openPath(loose);
         CHECK(tab->profile() == GameProfile::unknown);
         CHECK(MainWindow::rememberedProfile(loose) == GameProfile::unknown);
-        auto *combo = find<ui::ComboBox>(window, "profileCombo");
+        auto *combo = window.findChild<QComboBox *>("profileCombo");
         combo->setCurrentIndex(combo->findData(static_cast<int>(GameProfile::speedyBlupi2)));
         CHECK(tab->profile() == GameProfile::speedyBlupi2);
         CHECK(MainWindow::rememberedProfile(loose) == GameProfile::speedyBlupi2);
@@ -185,12 +218,12 @@ int main() {
     // The remembered game survives a restart, and an explicit choice beats
     // the folder.
     {
-        MainWindow window(desk.stage());
+        MainWindow window;
         configure(window);
         CHECK(window.openPath(loose)->profile() == GameProfile::speedyBlupi2);
         auto *tab = window.openPath(first.root + "/DATA/WORLD001.BLP");
         CHECK(tab->profile() == GameProfile::speedyBlupi1);
-        auto *combo = find<ui::ComboBox>(window, "profileCombo");
+        auto *combo = window.findChild<QComboBox *>("profileCombo");
         combo->setCurrentIndex(combo->findData(static_cast<int>(GameProfile::speedyBlupi2)));
         CHECK(window.closeTab(tab));
         CHECK(window.openPath(first.root + "/DATA/WORLD001.BLP")->profile() ==
@@ -204,17 +237,17 @@ int main() {
     // world is open: the dock is shown and populated, and several selected
     // worlds can be opened together.
     {
-        MainWindow window(desk.stage());
+        MainWindow window;
         configure(window);
         CHECK(window.tabCount() == 0 && window.welcomeVisible());
         window.prompts.chooseArtworkDirectory = [&](GameProfile suggested) {
             CHECK(suggested == GameProfile::unknown);
-            return std::optional<std::pair<std::string, GameProfile>>(
+            return std::optional<std::pair<QString, GameProfile>>(
                 std::pair{second.root + "/DATA", GameProfile::speedyBlupi2});
         };
-        window.prompts.showDocument = [](const std::string &, const std::string &, bool) {};
+        window.prompts.showDocument = [](const QString &, const QString &, bool) {};
         window.action("fileOpenInstallation")->trigger();
-        desk.settle();
+        QApplication::processEvents();
         auto *installation = window.installation();
         CHECK(installation->gameDirectory() == second.root);
         CHECK(installation->dataDirectory() == second.root + "/DATA");
@@ -223,29 +256,29 @@ int main() {
         CHECK(!installation->openSelectedButton()->isEnabled());
         CHECK(window.action("filePlaytest")->isEnabled());
         int launched = 0;
-        window.prompts.playtestCommand = [](GameProfile, const std::string &) {
-            return std::optional<std::string>("fixture-player");
+        window.prompts.playtestCommand = [](GameProfile, const QString &) {
+            return std::optional<QString>("fixture-player");
         };
-        window.prompts.startProcess = [&](const std::string &, const StringList &, const std::string &folder) {
+        window.prompts.startProcess = [&](const QString &, const QStringList &, const QString &folder) {
             ++launched;
             return folder == second.root;
         };
         window.action("filePlaytest")->trigger();
         CHECK_EQ(launched, 1);
-        auto *search = find<ui::LineEdit>(*installation, "installationSearch");
-        auto *roles = find<ui::ComboBox>(*installation, "installationRole");
-        auto *openAll = find<ui::Button>(*installation, "installationOpenAll");
+        auto *search = installation->findChild<QLineEdit *>("installationSearch");
+        auto *roles = installation->findChild<QComboBox *>("installationRole");
+        auto *openAll = installation->findChild<QPushButton *>("installationOpenAll");
         search->setText("010");
         roles->setCurrentIndex(roles->findData(static_cast<int>(WorldRole::hub)));
         openAll->click();
         CHECK_EQ(window.tabCount(), 1);
-        CHECK(window.currentTab()->file().path().ends_with("world010.blp"));
+        CHECK(window.currentTab()->file().path().endsWith("world010.blp"));
         search->setText("999");
         CHECK(!openAll->isEnabled());
         search->clear();
         roles->setCurrentIndex(0);
-        installation->list()->requestFocus();
-        desk.keyClick(installation->list(), Key::A, Desk::control());
+        installation->list()->setFocus();
+        QTest::keyClick(installation->list(), Qt::Key_A, Qt::ControlModifier);
         CHECK_EQ(installation->list()->selectedItems().size(), 2);
         CHECK(installation->openSelectedButton()->isEnabled());
         installation->openSelectedButton()->click();
@@ -255,7 +288,7 @@ int main() {
         world->setProfile(GameProfile::speedyBlupi1);
         CHECK(!installation->deployButton()->isEnabled());
         CHECK(!window.action("fileDeploy")->isEnabled());
-        CHECK(!find<ui::Button>(*installation, "installationConvert")->isHidden());
+        CHECK(!installation->findChild<QPushButton *>("installationConvert")->isHidden());
         CHECK(!window.deployWorld(world));
         world->setProfile(GameProfile::speedyBlupi2);
         const auto original = world->file().savedContent();
@@ -263,12 +296,12 @@ int main() {
         edit.setCell(SectionKind::foreground, 7, 8, 42);
         CHECK(world->applyTransaction(edit.build("Save All test")));
         const auto path = world->file().path();
-        window.prompts.reviewSaveAll = [&](const StringList &paths) {
-            CHECK(paths == StringList{path});
+        window.prompts.reviewSaveAll = [&](const QStringList &paths) {
+            CHECK(paths == QStringList{path});
             return std::optional<bool>(true);
         };
-        std::string report;
-        window.prompts.showDocument = [&](const std::string &, const std::string &text, bool) { report = text; };
+        QString report;
+        window.prompts.showDocument = [&](const QString &, const QString &text, bool) { report = text; };
         CHECK(window.saveAll());
         CHECK(report.contains(path));
         const auto snapshots = window.recoveryStore().snapshots(path);
@@ -281,9 +314,9 @@ int main() {
         window.close();
     }
     {
-        MainWindow window(desk.stage());
+        MainWindow window;
         configure(window);
-        desk.settle();
+        QApplication::processEvents();
         CHECK(window.tabCount() == 0);
         CHECK(window.installation()->gameDirectory() == second.root);
         CHECK_EQ(window.installation()->list()->count(), 2);
@@ -293,139 +326,158 @@ int main() {
     CHECK(directoryDigest(second.root) == secondDigest);
     // A Mobile Eggbert text world opens in a window of its own, not in a tab.
     {
-        MainWindow window(desk.stage());
-        StringList errors;
-        window.prompts.error = [&](const std::string &, const std::string &text) { errors << text; };
-        const TemporaryDirectory textDir;
+        MainWindow window;
+        QStringList errors;
+        window.prompts.error = [&](const QString &, const QString &text) { errors << text; };
+        QTemporaryDir textDir;
         const auto textPath = textDir.filePath("world020.txt");
-        const std::string content = "DescFile: posDecor=0;0 dimDecor=100;100 world=0 music=1 "
+        QFile file(textPath);
+        CHECK(file.open(QIODevice::WriteOnly));
+        const QByteArray content = "DescFile: posDecor=0;0 dimDecor=100;100 world=0 music=1 "
                                    "region=2 blupiPos=194;198 blupiDir=2 \nDecor: \n";
-        CHECK(files::write(textPath, content));
+        file.write(content);
+        file.close();
         CHECK(window.openPath(textPath) == nullptr);
         CHECK_EQ(window.tabCount(), 0);
-        CHECK(errors.empty());
+        CHECK(errors.isEmpty());
         CHECK_EQ(window.textWorldEditors().size(), std::size_t{1});
         // Opening it again raises the same window.
         CHECK(window.openPath(textPath) == nullptr);
         CHECK_EQ(window.textWorldEditors().size(), std::size_t{1});
         auto *looseTab = window.openPath(loose);
         CHECK(!window.textWorldEditors().front()->saveAs(loose));
-        window.prompts.saveAsPath = [&](const std::string &) { return textPath; };
+        window.prompts.saveAsPath = [&](const QString &) { return textPath; };
         CHECK(!window.saveTabAs(looseTab));
-        CHECK(files::read(textPath) == content);
+        QFile again(textPath);
+        CHECK(again.open(QIODevice::ReadOnly) && again.readAll() == content);
     }
     // File -> Export World SVG writes the schematic picture of the tab.
     {
-        MainWindow window(desk.stage());
-        StringList errors;
-        window.prompts.error = [&](const std::string &, const std::string &text) { errors << text; };
+        MainWindow window;
+        QStringList errors;
+        window.prompts.error = [&](const QString &, const QString &text) { errors << text; };
         window.prompts.unsavedChanges = [](DocumentTab *) { return UnsavedChoice::discard; };
-        const TemporaryDirectory svgDir;
+        QTemporaryDir svgDir;
         const auto worldPath = svgDir.filePath("pic.blp");
         {
             auto bytes = eggbert::test::blankWorld(eggbert::test::fxRevision13);
             eggbert::test::put16(
                 bytes, eggbert::test::fxCellOffset(eggbert::test::fxForegroundOffset, 2, 3), 30);
-            CHECK(files::write(worldPath, stringOf(bytes)));
+            QFile file(worldPath);
+            CHECK(file.open(QIODevice::WriteOnly));
+            file.write(reinterpret_cast<const char *>(bytes.data()),
+                       static_cast<qint64>(bytes.size()));
         }
-        auto *action = window.action("fileExportSvg");
+        auto *action = window.findChild<QAction *>("fileExportSvg");
         CHECK(action != nullptr && !action->isEnabled());
         CHECK(window.openPath(worldPath) != nullptr);
         CHECK(action->isEnabled());
-        std::string suggested;
+        QString suggested;
         const auto svgPath = svgDir.filePath("out.svg");
-        window.prompts.saveTextPath = [&](const std::string &name) {
+        window.prompts.saveTextPath = [&](const QString &name) {
             suggested = name;
             return svgPath;
         };
         action->trigger();
-        CHECK(!errors.empty() && !files::exists(svgPath));
+        CHECK(!errors.isEmpty() && !QFileInfo::exists(svgPath));
         errors.clear();
-        action = window.action("fileExportSchematicSvg");
+        action = window.findChild<QAction *>("fileExportSchematicSvg");
         CHECK(action != nullptr && action->isEnabled());
         action->trigger();
-        CHECK_EQ(suggested, std::string("pic.svg"));
-        CHECK(errors.empty());
-                const auto svg = files::read(svgPath).value_or(std::string());
-        CHECK(svg.starts_with("<?xml") && svg.contains("data-tile=\"30\""));
+        CHECK_EQ(suggested, QString("pic.svg"));
+        CHECK(errors.isEmpty());
+        QFile written(svgPath);
+        CHECK(written.open(QIODevice::ReadOnly));
+        const auto svg = written.readAll();
+        CHECK(svg.startsWith("<?xml") && svg.contains("data-tile=\"30\""));
         const auto original = window.currentTab()->file().savedContent();
-        window.prompts.saveTextPath = [&](const std::string &) { return worldPath; };
+        window.prompts.saveTextPath = [&](const QString &) { return worldPath; };
         action->trigger();
-        CHECK(!errors.empty());
-        CHECK(files::read(worldPath) == original);
+        CHECK(!errors.isEmpty());
+        QFile source(worldPath);
+        CHECK(source.open(QIODevice::ReadOnly) && source.readAll() == original);
         // Cancelled: nothing is written.
         const auto other = svgDir.filePath("other.svg");
-        window.prompts.saveTextPath = [](const std::string &) { return std::string(); };
+        window.prompts.saveTextPath = [](const QString &) { return QString(); };
         action->trigger();
-        CHECK(!files::exists(other));
+        CHECK(!QFile::exists(other));
         // The standard action reads native artwork for a recognised desktop installation.
         CHECK(window.openPath(first.root + "/DATA/WORLD001.BLP") != nullptr);
-        window.prompts.saveTextPath = [&](const std::string &) { return other; };
-        window.action("fileExportSvg")->trigger();
-        CHECK(files::read(other).value_or(std::string()).contains("data:image/png;base64,"));
+        window.prompts.saveTextPath = [&](const QString &) { return other; };
+        window.findChild<QAction *>("fileExportSvg")->trigger();
+        QFile image(other);
+        CHECK(image.open(QIODevice::ReadOnly));
+        CHECK(image.readAll().contains("data:image/png;base64,"));
     }
     // File -> Record Scenario and Check Against Scenario: the scenario of the
     // world as it is now in the tab, unsaved edits included.
     {
-        MainWindow window(desk.stage());
-        StringList errors;
-        StringList reports;
-        window.prompts.error = [&](const std::string &, const std::string &text) { errors << text; };
-        window.prompts.showReport = [&](const std::string &, const std::string &text) { reports << text; };
+        MainWindow window;
+        QStringList errors;
+        QStringList reports;
+        window.prompts.error = [&](const QString &, const QString &text) { errors << text; };
+        window.prompts.showReport = [&](const QString &, const QString &text) { reports << text; };
         window.prompts.unsavedChanges = [](DocumentTab *) { return UnsavedChoice::discard; };
-        const TemporaryDirectory scenarioDir;
+        QTemporaryDir scenarioDir;
         const auto worldPath = scenarioDir.filePath("level.blp");
         {
             auto bytes = eggbert::test::blankWorld(eggbert::test::fxRevision13);
             eggbert::test::put16(
                 bytes, eggbert::test::fxCellOffset(eggbert::test::fxForegroundOffset, 2, 3), 30);
-            CHECK(files::write(worldPath, stringOf(bytes)));
+            QFile file(worldPath);
+            CHECK(file.open(QIODevice::WriteOnly));
+            file.write(reinterpret_cast<const char *>(bytes.data()),
+                       static_cast<qint64>(bytes.size()));
         }
-        auto *record = window.action("fileRecordScenario");
-        auto *check = window.action("fileCheckScenario");
+        auto *record = window.findChild<QAction *>("fileRecordScenario");
+        auto *check = window.findChild<QAction *>("fileCheckScenario");
         CHECK(record != nullptr && check != nullptr);
         CHECK(!record->isEnabled() && !check->isEnabled());
         auto *tab = window.openPath(worldPath);
         CHECK(tab != nullptr);
         CHECK(record->isEnabled() && check->isEnabled());
-        std::string suggested;
+        QString suggested;
         const auto scenarioPath = scenarioDir.filePath("kept.txt");
-        window.prompts.saveTextPath = [&](const std::string &name) {
+        window.prompts.saveTextPath = [&](const QString &name) {
             suggested = name;
             return scenarioPath;
         };
         record->trigger();
-        CHECK_EQ(suggested, std::string("level-scenario.txt"));
-        CHECK(files::read(scenarioPath).value_or(std::string()).contains("foreground.occupied = 1\n"));
+        CHECK_EQ(suggested, QString("level-scenario.txt"));
+        QFile written(scenarioPath);
+        CHECK(written.open(QIODevice::ReadOnly));
+        CHECK(written.readAll().contains("foreground.occupied = 1\n"));
         window.prompts.scenarioPath = [&] { return scenarioPath; };
         check->trigger();
-        CHECK_EQ(reports.size(), std::size_t{1});
-        CHECK(reports.back().ends_with(" expectation(s) checked, 0 failed."));
+        CHECK_EQ(reports.size(), qsizetype{1});
+        CHECK(reports.last().endsWith(" expectation(s) checked, 0 failed."));
         // An unsaved edit is checked too.
         {
             const std::vector<CellPos> cells{{5, 5}};
-            CHECK(tab->paintStroke(cells, 31, "Paint", 0));
+            CHECK(tab->paintStroke(cells, 31, QStringLiteral("Paint"), 0));
         }
         check->trigger();
-        CHECK_EQ(reports.size(), std::size_t{2});
-        CHECK(reports.back().contains("foreground.occupied is 2, expected = 1."));
-        CHECK(reports.back().ends_with(" expectation(s) checked, 1 failed."));
+        CHECK_EQ(reports.size(), qsizetype{2});
+        CHECK(reports.last().contains("foreground.occupied is 2, expected = 1."));
+        CHECK(reports.last().endsWith(" expectation(s) checked, 1 failed."));
         // What is not a scenario, a missing file and cancelling.
         const auto notScenario = scenarioDir.filePath("notes.txt");
         {
-            CHECK(files::write(notScenario, "just some notes\n"));
+            QFile file(notScenario);
+            CHECK(file.open(QIODevice::WriteOnly));
+            file.write("just some notes\n");
         }
         window.prompts.scenarioPath = [&] { return notScenario; };
         check->trigger();
-        CHECK_EQ(errors.size(), std::size_t{1});
-        CHECK(errors.back().contains("Line 1: "));
+        CHECK_EQ(errors.size(), qsizetype{1});
+        CHECK(errors.last().contains("Line 1: "));
         window.prompts.scenarioPath = [&] { return scenarioDir.filePath("missing.txt"); };
         check->trigger();
-        CHECK_EQ(errors.size(), std::size_t{2});
-        window.prompts.scenarioPath = [] { return std::string(); };
+        CHECK_EQ(errors.size(), qsizetype{2});
+        window.prompts.scenarioPath = [] { return QString(); };
         check->trigger();
-        CHECK_EQ(errors.size(), std::size_t{2});
-        CHECK_EQ(reports.size(), std::size_t{2});
+        CHECK_EQ(errors.size(), qsizetype{2});
+        CHECK_EQ(reports.size(), qsizetype{2});
     }
     return test::finish("interface_ui");
 }

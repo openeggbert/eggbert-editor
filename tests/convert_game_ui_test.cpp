@@ -7,33 +7,51 @@
 #include "app/main_window.hpp"
 #include "world/game_convert.hpp"
 
-#include "base/files.hpp"
-
 #include "check.hpp"
-#include "desk.hpp"
 #include "fixture.hpp"
+
+#include <QAction>
+#include <QApplication>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QFile>
+#include <QListWidget>
+#include <QPushButton>
+#include <QRadioButton>
+#include <QStandardPaths>
+#include <QTemporaryDir>
+#include <QTest>
+#include <QTimer>
 
 using namespace eggbert;
 using namespace eggbert::test;
 
 namespace {
 
-std::string raw(const Bytes &bytes) {
-    return stringOf(bytes);
+QByteArray raw(const Bytes &bytes) {
+    return QByteArray(reinterpret_cast<const char *>(bytes.data()),
+                      static_cast<qsizetype>(bytes.size()));
 }
 
-std::string readAll(const std::string &path) {
-    return files::read(path).value_or(std::string());
+QByteArray readAll(const QString &path) {
+    QFile file(path);
+    return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
 }
 
-void writeAll(const std::string &path, const std::string &bytes) {
-    CHECK(files::write(path, bytes));
+void writeAll(const QString &path, const QByteArray &bytes) {
+    QFile file(path);
+    CHECK(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    file.write(bytes);
 }
 
 } // namespace
 
-int main() {
-    Desk desk("convert-game-ui-test");    const TemporaryDirectory dir;
+int main(int argc, char **argv) {
+    QStandardPaths::setTestModeEnabled(true);
+    QApplication app(argc, argv);
+    QCoreApplication::setOrganizationName("eggbert-editor-test");
+    QCoreApplication::setApplicationName("convert-game-ui");
+    QTemporaryDir dir;
 
     // A world of the second game with a tile and an object the first game
     // does not have, and a lift drawn with a tile picture it lacks.
@@ -46,32 +64,32 @@ int main() {
     const auto path = dir.filePath("modern.blp");
     writeAll(path, raw(modern));
 
-    MainWindow window(desk.stage());
-    StringList errors;
-    window.prompts.error = [&](const std::string &, const std::string &text) { errors << text; };
+    MainWindow window;
+    QStringList errors;
+    window.prompts.error = [&](const QString &, const QString &text) { errors << text; };
     window.prompts.unsavedChanges = [](DocumentTab *) { return UnsavedChoice::discard; };
-    desk.resize(1100, 800);
+    window.resize(1100, 800);
     window.show();
     const auto dialogPrompt = window.prompts.convertGame;
 
-    auto *action = window.action("fileConvertGame");
+    auto *action = window.findChild<QAction *>("fileConvertGame");
     CHECK(action != nullptr && !action->isEnabled());
     auto *tab = window.openPath(path);
     CHECK(tab != nullptr);
     // Without a chosen game there is nothing to convert from.
     tab->setProfile(GameProfile::unknown);
-    desk.settle();
+    QCoreApplication::processEvents();
     CHECK(!action->isEnabled());
     CHECK(window.convertGameOf(tab) == nullptr);
     tab->setProfile(GameProfile::speedyBlupi2);
-    desk.settle();
+    QCoreApplication::processEvents();
     CHECK(action->isEnabled());
 
     // The prompt receives the target and every note; "keep" writes the
     // library's bytes.
     GameProfile askedTarget = GameProfile::unknown;
     std::vector<GameConversionNote> askedNotes;
-    std::string suggestedPath;
+    QString suggestedPath;
     const auto keptPath = dir.filePath("kept.blp");
     window.prompts.convertGame = [&](DocumentTab *, GameProfile target,
                                      const std::vector<GameConversionNote> &notes) {
@@ -79,14 +97,14 @@ int main() {
         askedNotes = notes;
         return std::optional(UnknownPolicy::keep);
     };
-    window.prompts.saveAsPath = [&](const std::string &suggested) {
+    window.prompts.saveAsPath = [&](const QString &suggested) {
         suggestedPath = suggested;
         return keptPath;
     };
     action->trigger();
     CHECK(askedTarget == GameProfile::speedyBlupi1);
     CHECK_EQ(askedNotes.size(), std::size_t{3});
-    CHECK(suggestedPath.ends_with("modern-game1.blp"));
+    CHECK(suggestedPath.endsWith("modern-game1.blp"));
     const auto expectedKept = convertGame(modern, GameProfile::speedyBlupi2,
                                           GameProfile::speedyBlupi1, UnknownPolicy::keep);
     CHECK(expectedKept.has_value());
@@ -99,7 +117,7 @@ int main() {
     CHECK(MainWindow::rememberedProfile(keptPath) == GameProfile::speedyBlupi1);
     CHECK(tab->profile() == GameProfile::speedyBlupi2);
     CHECK(!tab->document().isModified());
-    CHECK(errors.empty());
+    CHECK(errors.isEmpty());
 
     // "Remove" clears exactly what the first game does not know.
     const auto removedPath = dir.filePath("removed.blp");
@@ -107,7 +125,7 @@ int main() {
                                     const std::vector<GameConversionNote> &) {
         return std::optional(UnknownPolicy::remove);
     };
-    window.prompts.saveAsPath = [&](const std::string &) { return removedPath; };
+    window.prompts.saveAsPath = [&](const QString &) { return removedPath; };
     auto *removed = window.convertGameOf(tab);
     CHECK(removed != nullptr);
     const auto expectedRemoved = convertGame(modern, GameProfile::speedyBlupi2,
@@ -124,7 +142,7 @@ int main() {
         askedNotes = notes;
         return std::optional(UnknownPolicy::keep);
     };
-    window.prompts.saveAsPath = [&](const std::string &) { return backPath; };
+    window.prompts.saveAsPath = [&](const QString &) { return backPath; };
     auto *back = window.convertGameOf(removed);
     CHECK(back != nullptr);
     CHECK(askedTarget == GameProfile::speedyBlupi2);
@@ -133,20 +151,20 @@ int main() {
 
     // Never onto an open file (the source included); cancel paths.
     const auto tabs = window.tabCount();
-    window.prompts.saveAsPath = [&](const std::string &) { return path; };
+    window.prompts.saveAsPath = [&](const QString &) { return path; };
     errors.clear();
     CHECK(window.convertGameOf(tab) == nullptr);
     CHECK(errors.size() == 1 && errors[0].contains("never replaces its source"));
     CHECK(readAll(path) == raw(modern));
-    window.prompts.saveAsPath = [](const std::string &) { return std::string(); };
+    window.prompts.saveAsPath = [](const QString &) { return QString(); };
     CHECK(window.convertGameOf(tab) == nullptr);
     window.prompts.convertGame = [](DocumentTab *, GameProfile,
                                     const std::vector<GameConversionNote> &) {
         return std::optional<UnknownPolicy>();
     };
-    window.prompts.saveAsPath = [&](const std::string &) { return dir.filePath("never.blp"); };
+    window.prompts.saveAsPath = [&](const QString &) { return dir.filePath("never.blp"); };
     CHECK(window.convertGameOf(tab) == nullptr);
-    CHECK(!files::exists(dir.filePath("never.blp")));
+    CHECK(!QFile::exists(dir.filePath("never.blp")));
     CHECK_EQ(window.tabCount(), tabs);
 
     // The dialog itself.
@@ -155,20 +173,20 @@ int main() {
                                        GameProfile::speedyBlupi1, UnknownPolicy::keep)
                                ->notes;
         bool seen = false;
-        desk.answer([&] {
-            auto *dialog = ui::Dialog::active();
+        QTimer::singleShot(0, &window, [&] {
+            auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
             CHECK(dialog != nullptr);
             if (dialog == nullptr) {
                 return;
             }
             seen = true;
-            auto *list = find<ui::ListBox>(*dialog, "convertGameNotes");
+            auto *list = dialog->findChild<QListWidget *>("convertGameNotes");
             CHECK_EQ(list->count(), 3);
             CHECK(list->item(0)->text().contains("[unknown]"));
             CHECK(list->item(2)->text().contains("[differs] object picture 311"));
-            CHECK(!list->item(0)->toolTip().empty()); // the evidence
-            auto *keep = find<ui::RadioButton>(*dialog, "convertGameKeep");
-            auto *remove = find<ui::RadioButton>(*dialog, "convertGameRemove");
+            CHECK(!list->item(0)->toolTip().isEmpty()); // the evidence
+            auto *keep = dialog->findChild<QRadioButton *>("convertGameKeep");
+            auto *remove = dialog->findChild<QRadioButton *>("convertGameRemove");
             CHECK(keep->isVisible() && keep->isChecked() && remove->isVisible());
             remove->setChecked(true);
             dialog->accept();
@@ -178,15 +196,15 @@ int main() {
         CHECK(choice == UnknownPolicy::remove);
         // With nothing to say there is nothing to choose.
         seen = false;
-        desk.answer([&] {
-            auto *dialog = ui::Dialog::active();
+        QTimer::singleShot(0, &window, [&] {
+            auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
             CHECK(dialog != nullptr);
             if (dialog == nullptr) {
                 return;
             }
             seen = true;
-            CHECK_EQ(find<ui::ListBox>(*dialog, "convertGameNotes")->count(), 1);
-            CHECK(!find<ui::RadioButton>(*dialog, "convertGameKeep")->isVisible());
+            CHECK_EQ(dialog->findChild<QListWidget *>("convertGameNotes")->count(), 1);
+            CHECK(!dialog->findChild<QRadioButton *>("convertGameKeep")->isVisible());
             dialog->reject();
         });
         CHECK(!dialogPrompt(tab, GameProfile::speedyBlupi1, {}).has_value());

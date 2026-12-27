@@ -1,13 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "app/probe_report.hpp"
-#include "base/text.hpp"
-#include "world/world_view.hpp"
 
 #include "check.hpp"
 
-#include <vector>
+#include <QCoreApplication>
 
-using namespace eggbert;
+#include <vector>
 
 namespace {
 
@@ -22,7 +20,9 @@ std::vector<std::byte> world(int minor, std::size_t size) {
 
 } // namespace
 
-int main() {
+int main(int argc, char **argv) {
+    using namespace eggbert;
+    QCoreApplication app(argc, argv);
 
     const auto exact = formatProbeReport("a.blp", probeWorld(world(3, 50'468)));
     CHECK(exact.contains("Revision field: 1.3"));
@@ -32,7 +32,7 @@ int main() {
     // A complete 1.2 or 1.3 world can be edited; the report says so, and
     // says the opposite for a read-only revision or an incomplete file.
     CHECK(exact.contains("Editing and saving are available for this revision."));
-    CHECK(!text::containsIgnoringCase(exact, "verified world"));
+    CHECK(!exact.contains("verified world", Qt::CaseInsensitive));
     CHECK(formatProbeReport("old.blp", probeWorld(world(0, 25'668)))
               .contains("Editing and saving are not available."));
     CHECK(formatProbeReport("cut.blp", probeWorld(world(3, 30'000)))
@@ -67,7 +67,7 @@ int main() {
         bytes[223] = std::byte{0};
         const WorldView view(bytes);
         const auto summary = formatWorldSummary(view);
-        CHECK(summary.contains("Name: \"Caf\u00E9\\x01\" (5 bytes"));
+        CHECK(summary.contains(QString::fromLatin1("Name: \"Caf\xE9\\x01\" (5 bytes")));
         CHECK(summary.contains("non-zero bytes retained after it"));
         CHECK(summary.contains("music 4,"));
         CHECK(summary.contains("Start 4: position (1515870810, 1515870810)"));
@@ -81,11 +81,11 @@ int main() {
         CHECK(partial.contains("Name:"));
         CHECK(!partial.contains("Foreground layer"));
         CHECK(!partial.contains("Object records"));
-        CHECK(formatWorldSummary(WorldView(arbitrary)).empty());
+        CHECK(formatWorldSummary(WorldView(arbitrary)).isEmpty());
     }
     CHECK_EQ(displayNameBytes(std::vector<std::byte>{std::byte{'a'}, std::byte{'\\'}, std::byte{0x7F},
                                                      std::byte{0x9F}, std::byte{0xA0}}),
-             std::string("a\\\\\\x7f\\x9f\u00A0"));
+             QString::fromUtf8("a\\\\\\x7f\\x9f\u00A0"));
 
     const auto empty = formatProbeReport("e.blp", probeWorld({}));
     CHECK(empty.contains("Revision field: unavailable"));

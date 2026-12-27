@@ -10,22 +10,27 @@
 #include "app/png_export.hpp"
 #include "world/doctor.hpp"
 
-#include "base/files.hpp"
-#include "base/hash.hpp"
-
 #include "check.hpp"
 
-#include <algorithm>
+#include <QCryptographicHash>
+#include <QDir>
+#include <QDirIterator>
+#include <QFile>
+#include <QGuiApplication>
+#include <QTemporaryDir>
+
 #include <cstdio>
-#include <cstdlib>
-#include <functional>
 
 using namespace eggbert;
 
 namespace {
 
-std::string readAll(const std::string &path) {
-    return files::read(path).value_or(std::string());
+QByteArray readAll(const QString &path) {
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) {
+        return {};
+    }
+    return file.readAll();
 }
 
 struct Totals {
@@ -35,15 +40,17 @@ struct Totals {
     int notWorlds = 0;
 };
 
-void checkFile(const std::string &samplePath, GameProfile profile, const TemporaryDirectory &scratch,
+void checkFile(const QString &samplePath, GameProfile profile, const QTemporaryDir &scratch,
                Totals &totals) {
     const auto original = readAll(samplePath);
-    const auto name = files::name(samplePath);
+    const auto name = QFileInfo(samplePath).fileName();
     const auto digest =
-        text::left(text::toHex(sha256(original)), 16);
-    const auto workPath = scratch.filePath(Phrase("%1-%2").arg(totals.files).arg(name));
+        QCryptographicHash::hash(original, QCryptographicHash::Sha256).toHex().left(16);
+    const auto workPath = scratch.filePath(QStringLiteral("%1-%2").arg(totals.files).arg(name));
     {
-        CHECK(files::write(workPath, original));
+        QFile copy(workPath);
+        CHECK(copy.open(QIODevice::WriteOnly));
+        copy.write(original);
     }
     ++totals.files;
 
@@ -54,27 +61,27 @@ void checkFile(const std::string &samplePath, GameProfile profile, const Tempora
     }
     auto &file = *loaded.value();
     const auto &probe = file.document().probe();
-    const std::string revision = probe.headerMajor
-                              ? std::string(Phrase("%1.%2").arg(*probe.headerMajor).arg(*probe.headerMinor))
-                              : "-";
+    const auto revision = probe.headerMajor
+                              ? QStringLiteral("%1.%2").arg(*probe.headerMajor).arg(*probe.headerMinor)
+                              : QStringLiteral("-");
 
     // Whatever the file is: an untouched Save As is byte-identical.
-    const auto copyPath = workPath + ".copy";
+    const auto copyPath = workPath + QStringLiteral(".copy");
     CHECK(file.saveAs(copyPath, false).ok());
     CHECK(readAll(copyPath) == original);
     // Inspection paths must cope with any content.
     const auto report = runDoctor(file.document().view(), profile);
     PngExportOptions options;
     options.pixelsPerCell = 2;
-    CHECK(!renderWorldForExport(file.document().view(), options).empty());
+    CHECK(!renderWorldForExport(file.document().view(), options).isNull());
 
-    std::string outcome;
+    QString outcome;
     if (probe.descriptor == nullptr) {
         ++totals.notWorlds;
-        outcome = "not a world";
+        outcome = QStringLiteral("not a world");
     } else if (!file.document().isWritable()) {
         ++totals.readOnly;
-        outcome = "read-only";
+        outcome = QStringLiteral("read-only");
         EditBuilder builder(file.document());
         builder.setCell(SectionKind::foreground, 1, 1, 7);
         if (builder.hasChanges()) {
@@ -82,11 +89,11 @@ void checkFile(const std::string &samplePath, GameProfile profile, const Tempora
         }
     } else {
         ++totals.editable;
-        outcome = "edit/save/reopen ok";
+        outcome = QStringLiteral("edit/save/reopen ok");
         // Edit one cell, save, reopen: exactly its two bytes differ.
         const std::size_t x = 97;
         const std::size_t y = 3;
-        const auto offset = static_cast<std::size_t>(868 + 2 * (100 * x + y));
+        const auto offset = static_cast<qsizetype>(868 + 2 * (100 * x + y));
         const auto old = *file.document().view().foreground()->cell(x, y);
         const auto replacement = static_cast<std::int16_t>(old == 1 ? 2 : 1);
         EditBuilder builder(file.document());
@@ -95,10 +102,10 @@ void checkFile(const std::string &samplePath, GameProfile profile, const Tempora
         CHECK(file.save().ok());
         const auto edited = readAll(copyPath);
         CHECK_EQ(edited.size(), original.size());
-        for (std::size_t index = 0; index < std::min(edited.size(), original.size()); ++index) {
+        for (qsizetype index = 0; index < std::min(edited.size(), original.size()); ++index) {
             if (index != offset && index != offset + 1 && edited[index] != original[index]) {
                 CHECK(false); // an unrelated byte changed
-                outcome = Phrase("UNRELATED BYTE CHANGED at %1").arg(index);
+                outcome = QStringLiteral("UNRELATED BYTE CHANGED at %1").arg(index);
                 break;
             }
         }
@@ -113,56 +120,50 @@ void checkFile(const std::string &samplePath, GameProfile profile, const Tempora
         CHECK(readAll(copyPath) == original);
     }
     std::printf("%-28s %7lld  %s  rev %-5s %-22s doctor: %zu error(s), %zu warning(s)\n",
-                name.c_str(), static_cast<long long>(original.size()),
-                digest.c_str(), revision.c_str(),
-                outcome.c_str(), report.count(Severity::error),
+                name.toLocal8Bit().constData(), static_cast<long long>(original.size()),
+                digest.constData(), revision.toLocal8Bit().constData(),
+                outcome.toLocal8Bit().constData(), report.count(Severity::error),
                 report.count(Severity::warning));
 }
 
 } // namespace
 
-int main() {
-    const auto *given = std::getenv("EGGBERT_SAMPLE_DIRS");
-    const std::string setting = given == nullptr ? "" : given;
-    if (setting.empty()) {
+int main(int argc, char **argv) {
+    QGuiApplication app(argc, argv);
+    const auto setting = qEnvironmentVariable("EGGBERT_SAMPLE_DIRS");
+    if (setting.isEmpty()) {
         std::printf("SKIPPED: EGGBERT_SAMPLE_DIRS is not set. Point it at directories of world "
                     "files kept outside the repository to run this check.\n");
         return 77;
     }
-    const TemporaryDirectory scratch;
+    QTemporaryDir scratch;
     CHECK(scratch.isValid());
     Totals totals;
-    for (auto entry : text::split(setting, ':', true)) {
+    for (auto entry : setting.split(QLatin1Char(':'), Qt::SkipEmptyParts)) {
         auto profile = GameProfile::unknown;
-        if (entry.starts_with("sb1=")) {
+        if (entry.startsWith(QLatin1String("sb1="))) {
             profile = GameProfile::speedyBlupi1;
-            entry = entry.substr(4);
-        } else if (entry.starts_with("sb2=")) {
+            entry = entry.mid(4);
+        } else if (entry.startsWith(QLatin1String("sb2="))) {
             profile = GameProfile::speedyBlupi2;
-            entry = entry.substr(4);
+            entry = entry.mid(4);
         }
-        if (!files::isDirectory(entry)) {
-            std::printf("SKIPPED directory (not found): %s\n", entry.c_str());
+        if (!QDir(entry).exists()) {
+            std::printf("SKIPPED directory (not found): %s\n", entry.toLocal8Bit().constData());
             continue;
         }
-        std::printf("== %s (profile: %s)\n", entry.c_str(),
+        std::printf("== %s (profile: %s)\n", entry.toLocal8Bit().constData(),
                     profile == GameProfile::speedyBlupi1   ? "Speedy Blupi 1"
                     : profile == GameProfile::speedyBlupi2 ? "Speedy Blupi 2"
                                                            : "not stated");
-        StringList paths;
-        const std::function<void(const std::string &)> look = [&](const std::string &directory) {
-            for (const auto &name : files::list(directory, files::Kind::files, true)) {
-                const auto extension = text::lower(files::extension(name));
-                if (extension == "blp" || extension == "xch") {
-                    paths << files::join(directory, name);
-                }
-            }
-            for (const auto &name : files::list(directory, files::Kind::directories, true)) {
-                look(files::join(directory, name));
-            }
-        };
-        look(entry);
-        std::ranges::sort(paths);
+        QStringList paths;
+        QDirIterator iterator(entry, {QStringLiteral("*.blp"), QStringLiteral("*.BLP"),
+                                      QStringLiteral("*.xch"), QStringLiteral("*.XCH")},
+                              QDir::Files, QDirIterator::Subdirectories);
+        while (iterator.hasNext()) {
+            paths << iterator.next();
+        }
+        paths.sort();
         for (const auto &path : paths) {
             checkFile(path, profile, scratch, totals);
         }

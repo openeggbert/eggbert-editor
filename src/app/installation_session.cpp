@@ -1,69 +1,71 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "app/installation_session.hpp"
+#include "app/installation_panel.hpp"
 
+#include <QDir>
+#include <QFileInfo>
+#include <QSettings>
 #include <algorithm>
-
-#include "base/files.hpp"
-#include "base/settings.hpp"
-#include "world/installation.hpp"
 
 namespace eggbert {
 namespace {
-std::string artworkSettingKey(GameProfile profile) {
-    return profile == GameProfile::speedyBlupi1     ? "artwork/directory-game1"
-           : profile == GameProfile::mobileEggbert ? "artwork/directory-mobile"
-                                                    : "artwork/directory-game2";
+QString artworkSettingKey(GameProfile profile) {
+    return profile == GameProfile::speedyBlupi1     ? QStringLiteral("artwork/directory-game1")
+           : profile == GameProfile::mobileEggbert ? QStringLiteral("artwork/directory-mobile")
+                                                    : QStringLiteral("artwork/directory-game2");
 }
 
 } // namespace
 
-std::string InstallationSession::gameRoot(const std::string &path) {
-    if (path.empty()) {
+QString InstallationSession::gameRoot(const QString &path) {
+    if (path.isEmpty()) {
         return {};
     }
-    const auto folder = files::absolute(path);
-    const auto name = files::name(folder);
-    if (text::equalsIgnoringCase(name, "DATA") || text::equalsIgnoringCase(name, "worlds")) {
-        return files::parent(folder);
-    }
-    if (findDataDirectory(folder).empty()) {
-        for (const auto &child : files::list(folder, files::Kind::directories)) {
-            const auto game = files::join(folder, child);
-            if (text::equalsIgnoringCase(child, "Game") && !findDataDirectory(game).empty()) {
-                return game;
+    QDir folder(path);
+    const auto name = folder.dirName();
+    if (name.compare("DATA", Qt::CaseInsensitive) == 0 ||
+        name.compare("worlds", Qt::CaseInsensitive) == 0) {
+        folder.cdUp();
+    } else if (InstallationPanel::findDataDirectory(path).isEmpty()) {
+        for (const auto &child : folder.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+            if (child.compare("Game", Qt::CaseInsensitive) == 0 &&
+                !InstallationPanel::findDataDirectory(folder.filePath(child)).isEmpty()) {
+                return folder.filePath(child);
             }
         }
     }
-    return folder;
+    return folder.absolutePath();
 }
 
 InstallationSession::InstallationSession() {
+    const QSettings settings;
     for (const auto game : gamesWithArtwork) {
-        const auto path = settings::text(artworkSettingKey(game));
-        if (!path.empty()) {
+        const auto path = settings.value(artworkSettingKey(game)).toString();
+        if (!path.isEmpty()) {
             directories_[game] = GameAssets::load(gameRoot(path), game);
             if (directories_.size() == 1) {
                 selected_ = game;
             }
         }
     }
-    const auto remembered = static_cast<GameProfile>(settings::number("installation/profile", 0));
+    const auto remembered = static_cast<GameProfile>(settings.value("installation/profile").toInt());
     if (assets(remembered)) {
         selected_ = remembered;
     }
 }
 
-std::shared_ptr<const GameAssets> InstallationSession::load(const std::string &path, GameProfile game, bool select) {
-    if (std::ranges::find(gamesWithArtwork, game) == std::end(gamesWithArtwork) || path.empty()) {
+std::shared_ptr<const GameAssets> InstallationSession::load(const QString &path, GameProfile game, bool select) {
+    if (std::ranges::find(gamesWithArtwork, game) == std::end(gamesWithArtwork) || path.isEmpty()) {
         return nullptr;
     }
     const auto result = GameAssets::load(gameRoot(path), game);
     directories_[game] = result;
-    settings::setText(artworkSettingKey(game), result->directory());
+    QSettings settings;
+    settings.setValue(artworkSettingKey(game), result->directory());
     if (select || !chosenInWindow_) {
         chosenInWindow_ = select;
         selected_ = game;
-        settings::setNumber("installation/profile", static_cast<int>(game));
+        settings.setValue("installation/profile", static_cast<int>(game));
     }
     return result;
 }
@@ -78,14 +80,14 @@ bool InstallationSession::accepts(GameProfile document, bool text) const {
            text == (selected_ == GameProfile::mobileEggbert);
 }
 
-GameProfile InstallationSession::profileOfWorld(const std::string &path) const {
-    const auto parent = files::exists(path) ? files::parent(files::canonical(path)) : std::string();
+GameProfile InstallationSession::profileOfWorld(const QString &path) const {
+    const auto parent = QFileInfo(path).canonicalPath();
     auto match = GameProfile::unknown;
     for (const auto &[game, assets] : directories_) {
         const auto folder = game == GameProfile::mobileEggbert
-            ? findPortWorldsDirectory(assets->directory())
-            : findDataDirectory(assets->directory());
-        if (!folder.empty() && files::canonical(folder) == parent) {
+            ? InstallationPanel::findPortWorldsDirectory(assets->directory())
+            : InstallationPanel::findDataDirectory(assets->directory());
+        if (!folder.isEmpty() && QFileInfo(folder).canonicalFilePath() == parent) {
             if (game == selected_) {
                 return game;
             }
@@ -101,13 +103,14 @@ void InstallationSession::followWorld(GameProfile game) {
     }
 }
 
-bool InstallationSession::containsWorld(const std::string &path) const {
-    const auto parent = files::name(files::parent(path));
-    const auto name = files::name(path);
-    if (text::equalsIgnoringCase(parent, "DATA") && worldSlotOf(classifyDataFileName(name))) {
+bool InstallationSession::containsWorld(const QString &path) const {
+    const QFileInfo file(path);
+    const auto parent = file.dir().dirName();
+    const auto name = file.fileName().toStdString();
+    if (parent.compare("DATA", Qt::CaseInsensitive) == 0 && worldSlotOf(classifyDataFileName(name))) {
         return true;
     }
-    if (text::equalsIgnoringCase(parent, "worlds") && portWorldNumber(name)) {
+    if (parent.compare("worlds", Qt::CaseInsensitive) == 0 && portWorldNumber(name)) {
         return true;
     }
     return profileOfWorld(path) != GameProfile::unknown;

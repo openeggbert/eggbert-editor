@@ -1,44 +1,45 @@
 // SPDX-License-Identifier: GPL-3.0-only
-#include "app/game_assets.hpp"
+#include "game_assets.hpp"
+
+#include <QCoreApplication>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
 
 #include <algorithm>
 
-#include "base/files.hpp"
-#include "base/translation.hpp"
+#include "app/document_file.hpp"
 
 namespace eggbert {
 
 namespace {
 
-Phrase tr(std::string_view text) {
-    return translate("eggbert::GameAssets", text);
+QString tr(const char *text) {
+    return QCoreApplication::translate("GameAssets", text);
 }
 
 // Entry of `directory` whose name equals `name` ignoring case (the games
 // ran on case-insensitive file systems). Empty when absent.
-std::string findEntry(const std::string &directory, std::string_view name, files::Kind kind) {
-    if (directory.empty()) {
-        return {};
-    }
-    for (const auto &entry : files::list(directory, kind)) {
-        if (text::equalsIgnoringCase(entry, name)) {
-            return files::join(directory, entry);
+QString findEntry(const QString &directory, const QString &name, QDir::Filters filters) {
+    const QDir dir(directory);
+    for (const auto &entry : dir.entryList(filters | QDir::NoDotAndDotDot)) {
+        if (entry.compare(name, Qt::CaseInsensitive) == 0) {
+            return dir.filePath(entry);
         }
     }
     return {};
 }
 
-std::optional<std::string> readLimited(const std::string &path) {
-    return files::read(path, GameAssets::maximumFileBytes);
-}
-
-Picture readPicture(const std::string &path) {
-    const auto bytes = path.empty() ? std::nullopt : readLimited(path);
-    return bytes ? Picture::decoded(*bytes) : Picture();
-}
-
-bool isReasonable(const Picture &picture) {
-    return !picture.empty() && picture.width() <= 8192 && picture.height() <= 8192;
+std::optional<QByteArray> readLimited(const QString &path) {
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly) || file.size() > GameAssets::maximumFileBytes) {
+        return std::nullopt;
+    }
+    auto bytes = file.readAll();
+    if (file.error() != QFileDevice::NoError) {
+        return std::nullopt;
+    }
+    return bytes;
 }
 
 struct TableSpec {
@@ -70,66 +71,51 @@ constexpr SheetSpec sheetSpecs[spriteSheetCount] = {
 };
 
 // The games draw sprites with pure blue as the transparent colour.
-Picture withBlueTransparent(const Picture &picture) {
-    std::vector<std::uint8_t> rgba(picture.rgba().begin(), picture.rgba().end());
-    for (std::size_t at = 0; at < rgba.size(); at += 4) {
-        const bool blue = rgba[at] == 0 && rgba[at + 1] == 0 && rgba[at + 2] == 255;
-        rgba[at + 2] = blue ? 0 : rgba[at + 2];
-        rgba[at + 3] = blue ? 0 : 255;
+void makeBlueTransparent(QImage &image) {
+    const QRgb key = qRgb(0, 0, 255);
+    for (int y = 0; y < image.height(); ++y) {
+        auto *line = reinterpret_cast<QRgb *>(image.scanLine(y));
+        for (int x = 0; x < image.width(); ++x) {
+            if ((line[x] & 0x00FFFFFFu) == (key & 0x00FFFFFFu)) {
+                line[x] = 0;
+            }
+        }
     }
-    return {picture.width(), picture.height(), std::move(rgba)};
 }
 
 } // namespace
 
-std::string findDataDirectory(const std::string &gameDirectory) {
-    return findEntry(gameDirectory, "data", files::Kind::directories);
-}
-
-std::string findPortWorldsDirectory(const std::string &contentDirectory) {
-    if (contentDirectory.empty()) {
-        return {};
-    }
-    for (const char *place : {"../worlds", "worlds"}) {
-        if (const auto candidate = files::join(contentDirectory, place);
-            files::isDirectory(candidate)) {
-            return files::absolute(candidate);
-        }
-    }
-    return {};
-}
-
-std::string GameAssets::mobileContentDirectory(const std::string &directory) {
+QString GameAssets::mobileContentDirectory(const QString &directory) {
     for (const auto &candidate :
-         {directory, findEntry(directory, "Content", files::Kind::directories)}) {
-        if (candidate.empty()) {
+         {directory, findEntry(directory, QStringLiteral("Content"), QDir::Dirs)}) {
+        if (candidate.isEmpty()) {
             continue;
         }
-        const auto icons = findEntry(candidate, "icons", files::Kind::directories);
-        if (!icons.empty() &&
-            !findEntry(icons, "object-m.png", files::Kind::files).empty()) {
-            return files::absolute(candidate);
+        const auto icons = findEntry(candidate, QStringLiteral("icons"), QDir::Dirs);
+        if (!icons.isEmpty() &&
+            !findEntry(icons, QStringLiteral("object-m.png"), QDir::Files).isEmpty()) {
+            return QFileInfo(candidate).absoluteFilePath();
         }
     }
     return {};
 }
 
-ProfileDetection detectGameProfile(const std::string &directory) {
+ProfileDetection detectGameProfile(const QString &directory) {
     ProfileDetection detection;
-    if (!GameAssets::mobileContentDirectory(directory).empty()) {
+    if (!GameAssets::mobileContentDirectory(directory).isEmpty()) {
         detection.profile = GameProfile::mobileEggbert;
         detection.evidence << tr("icons/object-m.png exists: the picture sheet of Mobile Eggbert.");
         return detection;
     }
-    const auto data = findEntry(directory, "data", files::Kind::directories);
-    if (data.empty()) {
+    const auto data = findEntry(directory, QStringLiteral("data"), QDir::Dirs);
+    if (data.isEmpty()) {
         detection.evidence << tr("No DATA folder was found, so the game cannot be recognised.");
         return detection;
     }
     // The games name their attract-mode recordings demo2NN (first game) and
     // demo3NN (second game).
-    const bool first = !findEntry(data, "demo200.blp", files::Kind::files).empty();
-    const bool second = !findEntry(data, "demo300.blp", files::Kind::files).empty();
+    const bool first = !findEntry(data, QStringLiteral("demo200.blp"), QDir::Files).isEmpty();
+    const bool second = !findEntry(data, QStringLiteral("demo300.blp"), QDir::Files).isEmpty();
     if (first && !second) {
         detection.profile = GameProfile::speedyBlupi1;
         detection.evidence << tr("DATA/demo200.blp exists: the first game's recordings are "
@@ -170,13 +156,13 @@ std::optional<SpriteSheet> GameAssets::sheetForChannel(int channel) {
     return std::nullopt;
 }
 
-std::shared_ptr<const GameAssets> GameAssets::load(const std::string &directory,
+std::shared_ptr<const GameAssets> GameAssets::load(const QString &directory,
                                                    GameProfile profile) {
     if (profile == GameProfile::mobileEggbert) {
         return loadMobile(directory);
     }
     auto assets = std::make_shared<GameAssets>();
-    assets->directory_ = files::absolute(directory);
+    assets->directory_ = QFileInfo(directory).absoluteFilePath();
     assets->profile_ = profile;
     auto &report = assets->report_;
     if (profile == GameProfile::unknown) {
@@ -185,48 +171,52 @@ std::shared_ptr<const GameAssets> GameAssets::load(const std::string &directory,
     }
     const bool second = profile == GameProfile::speedyBlupi2;
 
-    std::string imageDirectory;
+    QString imageDirectory;
     for (const char *candidate : {"image08", "image16", "image"}) {
-        imageDirectory = findEntry(assets->directory_, candidate, files::Kind::directories);
-        if (!imageDirectory.empty()) {
+        imageDirectory = findEntry(assets->directory_, QString::fromLatin1(candidate), QDir::Dirs);
+        if (!imageDirectory.isEmpty()) {
             break;
         }
     }
     assets->imageDirectory_ = imageDirectory;
-    if (imageDirectory.empty()) {
+    if (imageDirectory.isEmpty()) {
         report << tr("No IMAGE08, IMAGE16 or IMAGE folder was found.");
         return assets;
     }
-    report << tr("Sprite sheets are read from %1.").arg(files::name(imageDirectory));
+    report << tr("Sprite sheets are read from %1.").arg(QDir(imageDirectory).dirName());
 
     // Sheets: ordinary uncompressed bitmaps with another file extension.
     for (std::size_t index = 0; index < spriteSheetCount; ++index) {
-        const auto name = sheetSpecs[index].fileName;
-        const auto path = findEntry(imageDirectory, name, files::Kind::files);
-        if (path.empty()) {
+        const auto name = QString::fromLatin1(sheetSpecs[index].fileName);
+        const auto path = findEntry(imageDirectory, name, QDir::Files);
+        if (path.isEmpty()) {
             report << tr("%1: not found.").arg(name);
             continue;
         }
-        const auto image = readPicture(path);
-        if (!isReasonable(image)) {
+        const auto bytes = readLimited(path);
+        auto image = bytes ? QImage::fromData(*bytes, "BMP") : QImage();
+        if (image.isNull() || image.width() > 8192 || image.height() > 8192) {
             report << tr("%1: not a readable bitmap.").arg(name);
             continue;
         }
-        assets->sheets_[index].image = withBlueTransparent(image);
+        image = image.convertToFormat(QImage::Format_ARGB32);
+        makeBlueTransparent(image);
+        assets->sheets_[index].image = image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
         assets->sheets_[index].table = sheetSpecs[index].table;
     }
 
     // Sprite tables: searched in the executables next to the folders.
-    std::vector<std::string> executables;
-    StringList executableNames;
-    for (const auto &entry :
-         files::list(assets->directory_, files::Kind::files, false, {"exe"})) {
-        if (auto bytes = readLimited(files::join(assets->directory_, entry))) {
-            executables.push_back(std::move(*bytes));
-            executableNames << entry;
+    QList<QByteArray> executables;
+    QStringList executableNames;
+    for (const auto &entry : QDir(assets->directory_).entryList(QDir::Files, QDir::Name)) {
+        if (entry.endsWith(QLatin1String(".exe"), Qt::CaseInsensitive)) {
+            if (const auto bytes = readLimited(QDir(assets->directory_).filePath(entry))) {
+                executables << *bytes;
+                executableNames << entry;
+            }
         }
     }
-    if (executables.empty()) {
+    if (executables.isEmpty()) {
         report << tr("No executable (*.exe) was found next to the folders, so sprite positions "
                      "are unknown and nothing can be drawn with artwork.");
     }
@@ -236,22 +226,27 @@ std::shared_ptr<const GameAssets> GameAssets::load(const std::string &directory,
     struct TableSearch {
         bool wanted = false;
         AtlasSearch search;
-        std::optional<std::size_t> executable; // where it was found
-        std::optional<std::size_t> ambiguousIn;
+        qsizetype executable = -1; // where it was found
+        qsizetype ambiguousIn = -1;
         bool secondPass = false;
     };
     std::array<TableSearch, 4> searches;
+    std::vector<std::vector<std::byte>> executableBytes;
+    executableBytes.reserve(static_cast<std::size_t>(executables.size()));
+    for (const auto &executable : executables) {
+        executableBytes.push_back(toByteVector(executable));
+    }
     for (std::size_t table = 0; table < 4; ++table) {
         // The first loaded sheet that uses this table defines the size it
         // has to fit.
         const Sheet *reference = nullptr;
         for (const auto &sheet : assets->sheets_) {
-            if (sheet.table == static_cast<int>(table) && !sheet.image.empty()) {
+            if (sheet.table == static_cast<int>(table) && !sheet.image.isNull()) {
                 reference = &sheet;
                 break;
             }
         }
-        if (reference == nullptr || executables.empty()) {
+        if (reference == nullptr || executables.isEmpty()) {
             continue;
         }
         const auto &spec = tableSpecs[table];
@@ -260,23 +255,23 @@ std::shared_ptr<const GameAssets> GameAssets::load(const std::string &directory,
         state.search = AtlasSearch{second ? spec.secondGameCount : spec.firstGameCount,
                                    reference->image.width(), reference->image.height(),
                                    spec.extentX, spec.extentY};
-        for (std::size_t index = 0; index < executables.size(); ++index) {
+        for (qsizetype index = 0; index < executables.size(); ++index) {
             const auto found =
-                findAtlasTable(bytesOf(executables[index]), state.search);
+                findAtlasTable(executableBytes[static_cast<std::size_t>(index)], state.search);
             if (found) {
                 assets->tables_[table] = *found;
                 assets->tableFound_[table] = true;
                 state.executable = index;
                 break;
             }
-            if (found.error() == AtlasSearchError::ambiguous && !state.ambiguousIn) {
+            if (found.error() == AtlasSearchError::ambiguous && state.ambiguousIn < 0) {
                 state.ambiguousIn = index;
             }
         }
     }
     for (std::size_t table = 0; table < 4; ++table) {
         auto &state = searches[table];
-        if (!state.wanted || state.executable || !state.ambiguousIn) {
+        if (!state.wanted || state.executable >= 0 || state.ambiguousIn < 0) {
             continue;
         }
         std::vector<ByteRange> occupied;
@@ -290,7 +285,8 @@ std::shared_ptr<const GameAssets> GameAssets::load(const std::string &directory,
         }
         auto narrowed = state.search;
         narrowed.excluded = occupied;
-        const auto found = findAtlasTable(bytesOf(executables[*state.ambiguousIn]), narrowed);
+        const auto found = findAtlasTable(
+            executableBytes[static_cast<std::size_t>(state.ambiguousIn)], narrowed);
         if (found) {
             assets->tables_[table] = *found;
             assets->tableFound_[table] = true;
@@ -303,28 +299,28 @@ std::shared_ptr<const GameAssets> GameAssets::load(const std::string &directory,
         if (!state.wanted) {
             continue;
         }
-        std::string outcome = tr("not found in any executable");
-        if (state.executable) {
+        QString outcome = tr("not found in any executable");
+        if (state.executable >= 0) {
             outcome = tr("%1 sprites located in %2 at offset %3")
                           .arg(assets->tables_[table].sprites.size())
-                          .arg(executableNames[*state.executable])
+                          .arg(executableNames[state.executable])
                           .arg(assets->tables_[table].fileOffset);
             if (state.secondPass) {
                 outcome += tr(" (look-alikes inside the other sprite tables were set aside)");
             }
-        } else if (state.ambiguousIn) {
+        } else if (state.ambiguousIn >= 0) {
             outcome = tr("more than one candidate in %1; none is used")
-                          .arg(executableNames[*state.ambiguousIn]);
+                          .arg(executableNames[state.ambiguousIn]);
         }
         report << tr("Sprite positions for %1: %2.")
-                      .arg(tableSpecs[table].name, outcome);
+                      .arg(QString::fromLatin1(tableSpecs[table].name), outcome);
     }
 
     // A sheet smaller than its table's extent cannot be drawn safely.
     for (std::size_t index = 0; index < spriteSheetCount; ++index) {
         auto &sheet = assets->sheets_[index];
-        const auto name = sheetSpecs[index].fileName;
-        if (sheet.image.empty()) {
+        const auto name = QString::fromLatin1(sheetSpecs[index].fileName);
+        if (sheet.image.isNull()) {
             continue;
         }
         const auto table = static_cast<std::size_t>(sheet.table);
@@ -333,7 +329,7 @@ std::shared_ptr<const GameAssets> GameAssets::load(const std::string &directory,
                           .arg(name)
                           .arg(sheet.image.width())
                           .arg(sheet.image.height());
-            sheet.image = Picture();
+            sheet.image = QImage();
             continue;
         }
         const bool fits = std::ranges::all_of(
@@ -343,7 +339,7 @@ std::shared_ptr<const GameAssets> GameAssets::load(const std::string &directory,
             });
         if (!fits) {
             report << tr("%1: smaller than its sprite positions require; not used.").arg(name);
-            sheet.image = Picture();
+            sheet.image = QImage();
             continue;
         }
         report << tr("%1: %2 x %3 pixels, usable.")
@@ -363,19 +359,19 @@ std::shared_ptr<const GameAssets> GameAssets::load(const std::string &directory,
 // cells of 60, the bigDecor sheet in cells of 144 (mobile-eggbert dd0a592
 // src/WindowsPhoneSpeedyBlupi/Pixmap.cpp:496-560, :649-663). Nothing is read
 // from an executable.
-std::shared_ptr<const GameAssets> GameAssets::loadMobile(const std::string &directory) {
+std::shared_ptr<const GameAssets> GameAssets::loadMobile(const QString &directory) {
     auto assets = std::make_shared<GameAssets>();
     assets->profile_ = GameProfile::mobileEggbert;
     auto &report = assets->report_;
     const auto content = mobileContentDirectory(directory);
     assets->directory_ =
-        content.empty() ? files::absolute(directory) : content;
-    if (content.empty()) {
+        content.isEmpty() ? QFileInfo(directory).absoluteFilePath() : content;
+    if (content.isEmpty()) {
         report << tr("No icons folder with object-m.png was found here or in a Content folder.");
         return assets;
     }
-    const auto icons = findEntry(content, "icons", files::Kind::directories);
-    assets->imageDirectory_ = findEntry(content, "backgrounds", files::Kind::directories);
+    const auto icons = findEntry(content, QStringLiteral("icons"), QDir::Dirs);
+    assets->imageDirectory_ = findEntry(content, QStringLiteral("backgrounds"), QDir::Dirs);
     report << tr("Pictures are read from %1; their places follow the port's grid.").arg(icons);
 
     struct Grid {
@@ -393,10 +389,11 @@ std::shared_ptr<const GameAssets> GameAssets::loadMobile(const std::string &dire
     };
     for (std::size_t index = 0; index < spriteSheetCount; ++index) {
         const auto &grid = grids[index];
-        const auto name = grid.fileName;
-        const auto path = findEntry(icons, name, files::Kind::files);
-        const auto image = readPicture(path);
-        if (!isReasonable(image)) {
+        const auto name = QString::fromLatin1(grid.fileName);
+        const auto path = findEntry(icons, name, QDir::Files);
+        const auto bytes = path.isEmpty() ? std::nullopt : readLimited(path);
+        auto image = bytes ? QImage::fromData(*bytes, "PNG") : QImage();
+        if (image.isNull() || image.width() > 8192 || image.height() > 8192) {
             report << tr("%1: not found or not a readable picture.").arg(name);
             continue;
         }
@@ -410,7 +407,7 @@ std::shared_ptr<const GameAssets> GameAssets::loadMobile(const std::string &dire
             report << tr("%1: too small for the port's grid.").arg(name);
             continue;
         }
-        assets->sheets_[index].image = image;
+        assets->sheets_[index].image = image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
         assets->sheets_[index].table = grid.table;
         auto &table = assets->tables_[static_cast<std::size_t>(grid.table)];
         if (!assets->tableFound_[static_cast<std::size_t>(grid.table)]) {
@@ -437,7 +434,7 @@ std::shared_ptr<const GameAssets> GameAssets::loadMobile(const std::string &dire
 }
 
 bool GameAssets::usable() const {
-    return !sheets_[static_cast<std::size_t>(SpriteSheet::tiles)].image.empty();
+    return !sheets_[static_cast<std::size_t>(SpriteSheet::tiles)].image.isNull();
 }
 
 int GameAssets::expectedSpriteCount(GameProfile profile, SpriteSheet sheet) {
@@ -455,55 +452,68 @@ int GameAssets::expectedSpriteCount(GameProfile profile, SpriteSheet sheet) {
 
 std::size_t GameAssets::spriteCount(SpriteSheet sheet) const {
     const auto &entry = sheets_[static_cast<std::size_t>(sheet)];
-    return entry.image.empty() ? 0 : tables_[static_cast<std::size_t>(entry.table)].sprites.size();
+    return entry.image.isNull() ? 0 : tables_[static_cast<std::size_t>(entry.table)].sprites.size();
 }
 
-Picture GameAssets::readBackdrop(int region) const {
-    if (region < 0 || region > 999 || imageDirectory_.empty()) {
+QImage GameAssets::readBackdrop(int region) const {
+    if (region < 0 || region > 999 || imageDirectory_.isEmpty()) {
         return {};
     }
-    const auto number = "decor" + text::padded(region, 3, '0');
-    std::string path;
     if (profile_ == GameProfile::mobileEggbert) {
-        path = findEntry(imageDirectory_, number + ".png", files::Kind::files);
-    } else {
-        // The games take the true-colour copy in IMAGE16 when the display
-        // allows and the palette copy otherwise; prefer the better one.
-        const auto name = number + ".blp";
-        path = findEntry(findEntry(directory_, "image16", files::Kind::directories), name,
-                         files::Kind::files);
-        if (path.empty()) {
-            path = findEntry(imageDirectory_, name, files::Kind::files);
+        const auto path = findEntry(
+            imageDirectory_, QStringLiteral("decor%1.png").arg(region, 3, 10, QLatin1Char('0')),
+            QDir::Files);
+        const auto bytes = path.isEmpty() ? std::nullopt : readLimited(path);
+        auto image = bytes ? QImage::fromData(*bytes, "PNG") : QImage();
+        if (image.width() < 16 || image.height() < 16 || image.width() > 4096 ||
+            image.height() > 4096) {
+            return {};
         }
+        return image.convertToFormat(QImage::Format_RGB32);
     }
-    const auto image = readPicture(path);
+    const auto name = QStringLiteral("decor%1.blp").arg(region, 3, 10, QLatin1Char('0'));
+    // The games take the true-colour copy in IMAGE16 when the display
+    // allows and the palette copy otherwise; prefer the better one.
+    auto path =
+        findEntry(findEntry(directory_, QStringLiteral("image16"), QDir::Dirs), name, QDir::Files);
+    if (path.isEmpty()) {
+        path = findEntry(imageDirectory_, name, QDir::Files);
+    }
+    if (path.isEmpty()) {
+        return {};
+    }
+    const auto bytes = readLimited(path);
+    if (!bytes) {
+        return {};
+    }
+    auto image = QImage::fromData(*bytes, "BMP");
     // A backdrop is a screen-sized picture; anything else is not what this
     // slot is for.
     if (image.width() < 16 || image.height() < 16 || image.width() > 4096 ||
         image.height() > 4096) {
         return {};
     }
-    return image;
+    return image.convertToFormat(QImage::Format_RGB32);
 }
 
-const Picture *GameAssets::backdrop(int region) const {
+const QImage *GameAssets::backdrop(int region) const {
     auto found = backdrops_.find(region);
     if (found == backdrops_.end()) {
         found = backdrops_.emplace(region, readBackdrop(region)).first;
     }
-    return found->second.empty() ? nullptr : &found->second;
+    return found->second.isNull() ? nullptr : &found->second;
 }
 
-std::string GameAssets::musicFile(int music) const {
+QString GameAssets::musicFile(int music) const {
     if (music < 1 || music > 999 || profile_ == GameProfile::mobileEggbert) {
         return {}; // the port has no music files
     }
-    const auto sound = findEntry(directory_, "sound", files::Kind::directories);
-    if (sound.empty()) {
+    const auto sound = findEntry(directory_, QStringLiteral("sound"), QDir::Dirs);
+    if (sound.isEmpty()) {
         return {};
     }
-    return findEntry(sound, "music" + text::padded(music - 1, 3, '0') + ".blp",
-                     files::Kind::files);
+    return findEntry(sound, QStringLiteral("music%1.blp").arg(music - 1, 3, 10, QLatin1Char('0')),
+                     QDir::Files);
 }
 
 std::optional<GameAssets::Sprite> GameAssets::sprite(int channel, int icon) const {
@@ -512,7 +522,7 @@ std::optional<GameAssets::Sprite> GameAssets::sprite(int channel, int icon) cons
         return std::nullopt;
     }
     const auto &sheet = sheets_[static_cast<std::size_t>(*which)];
-    if (sheet.image.empty()) {
+    if (sheet.image.isNull()) {
         return std::nullopt;
     }
     const auto &sprites = tables_[static_cast<std::size_t>(sheet.table)].sprites;
@@ -521,8 +531,8 @@ std::optional<GameAssets::Sprite> GameAssets::sprite(int channel, int icon) cons
         return std::nullopt;
     }
     const auto &rect = sprites[static_cast<std::size_t>(icon)];
-    return Sprite{&sheet.image, {rect.srcX, rect.srcY, rect.width, rect.height},
-                  {rect.offsetX, rect.offsetY}};
+    return Sprite{&sheet.image, QRect(rect.srcX, rect.srcY, rect.width, rect.height),
+                  QPoint(rect.offsetX, rect.offsetY)};
 }
 
 } // namespace eggbert

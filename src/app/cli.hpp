@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 
-#include <ostream>
-#include <string>
-
-#include "base/text.hpp"
+#include <QStringList>
+#include <QTextStream>
 
 namespace eggbert {
 
@@ -18,13 +16,15 @@ namespace eggbert {
 // differ), 2 wrong usage or a file that cannot be read or written.
 
 // True when `name` is one of the commands, so `main` can choose this path.
-[[nodiscard]] bool isCommandLineCommand(const std::string &name);
+[[nodiscard]] bool isCommandLineCommand(const QString &name);
+// True for commands that draw and therefore need a QGuiApplication.
+[[nodiscard]] bool commandNeedsGraphics(const QString &name);
 // `arguments` without the program name; the first one is the command.
-int runCommandLine(const StringList &arguments, std::ostream &out, std::ostream &err);
-[[nodiscard]] std::string commandLineUsage();
+int runCommandLine(const QStringList &arguments, QTextStream &out, QTextStream &err);
+[[nodiscard]] QString commandLineUsage();
 
 struct GameConversionNote;
 // One line for a conversion note: kind, what, how often, where, why.
-[[nodiscard]] std::string describeGameNote(const GameConversionNote &note);
+[[nodiscard]] QString describeGameNote(const GameConversionNote &note);
 
 } // namespace eggbert

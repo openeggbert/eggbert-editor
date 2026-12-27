@@ -8,57 +8,79 @@
 #include "app/main_window.hpp"
 #include "app/metadata_dialog.hpp"
 
-#include "base/files.hpp"
-
 #include "check.hpp"
-#include "desk.hpp"
 #include "fixture.hpp"
+
+#include <QAction>
+#include <QApplication>
+#include <QComboBox>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QFile>
+#include <QLabel>
+#include <QLineEdit>
+#include <QPushButton>
+#include <QSettings>
+#include <QSpinBox>
+#include <QStandardPaths>
+#include <QTemporaryDir>
+#include <QTest>
+#include <QTimer>
 
 using namespace eggbert;
 using namespace eggbert::test;
 
 namespace {
 
-std::string raw(const Bytes &bytes) {
-    return stringOf(bytes);
+QByteArray raw(const Bytes &bytes) {
+    return QByteArray(reinterpret_cast<const char *>(bytes.data()),
+                      static_cast<qsizetype>(bytes.size()));
 }
 
-std::string current(DocumentTab *tab) {
+QByteArray current(DocumentTab *tab) {
     const auto bytes = tab->document().currentBytes();
-    return stringOf(bytes);
+    return QByteArray(reinterpret_cast<const char *>(bytes.data()),
+                      static_cast<qsizetype>(bytes.size()));
 }
 
-void writeAll(const std::string &path, const std::string &bytes) {
-    CHECK(files::write(path, bytes));
+void writeAll(const QString &path, const QByteArray &bytes) {
+    QFile file(path);
+    CHECK(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    file.write(bytes);
 }
 
 } // namespace
 
-int main() {
-    Desk desk("experimental-ui-test");    const TemporaryDirectory dir;
+int main(int argc, char **argv) {
+    QStandardPaths::setTestModeEnabled(true);
+    QApplication app(argc, argv);
+    QCoreApplication::setOrganizationName("eggbert-editor-test");
+    QCoreApplication::setApplicationName("experimental-ui");
+    QSettings().clear();
+    QTemporaryDir dir;
     const auto world = blankWorld(fxRevision13, 8); // eight bytes after the layout
     const auto path = dir.filePath("a.blp");
     writeAll(path, raw(world));
 
-    MainWindow window(desk.stage());
-    StringList errors;
-    StringList confirmations;
+    MainWindow window;
+    QStringList errors;
+    QStringList confirmations;
     bool confirm = false;
-    window.prompts.error = [&](const std::string &, const std::string &text) { errors << text; };
+    window.prompts.error = [&](const QString &, const QString &text) { errors << text; };
     window.prompts.unsavedChanges = [](DocumentTab *) { return UnsavedChoice::discard; };
-    window.prompts.confirmProtectedEdit = [&](DocumentTab *, const std::string &text) {
+    window.prompts.confirmProtectedEdit = [&](DocumentTab *, const QString &text) {
         confirmations << text;
         return confirm;
     };
-    desk.resize(1100, 800);
+    window.resize(1100, 800);
     window.show();
     auto *tab = window.openPath(path);
     CHECK(tab != nullptr);
     tab->setProfile(GameProfile::speedyBlupi1);
     const auto dialogPrompt = window.prompts.editBytes;
 
-    auto *action = window.action("editBytes");
-    auto *label = find<ui::Label>(window, "experimentalLabel");
+    auto *action = window.findChild<QAction *>("editBytes");
+    auto *label = window.findChild<QLabel *>("experimentalLabel");
     CHECK(action != nullptr && label != nullptr);
 
     // Off by default: not offered, and the entry point does nothing.
@@ -66,9 +88,9 @@ int main() {
     CHECK(!action->isVisible() && !action->isEnabled());
     CHECK(!label->isVisible());
     int asked = 0;
-    window.prompts.editBytes = [&](DocumentTab *, std::uint64_t) {
+    window.prompts.editBytes = [&](DocumentTab *, qulonglong) {
         ++asked;
-        return std::optional(std::make_pair(std::uint64_t{222}, text::fromHex("0700")));
+        return std::optional(std::make_pair(qulonglong{222}, QByteArray::fromHex("0700")));
     };
     CHECK(!window.editBytes(tab));
     CHECK_EQ(asked, 0);
@@ -76,7 +98,7 @@ int main() {
     {
         // The metadata dialog refuses a music number no game offers.
         MetadataDialog dialog(tab->document().view(), tab->profile());
-        find<ui::SpinBox>(dialog, "musicSpin")->setValue(77);
+        dialog.findChild<QSpinBox *>("musicSpin")->setValue(77);
         CHECK(!dialog.isValid());
     }
 
@@ -85,7 +107,7 @@ int main() {
     CHECK(window.experimental());
     CHECK(action->isVisible() && action->isEnabled());
     CHECK(label->isVisible());
-    CHECK(settings::flag("experimental/enabled", false));
+    CHECK(QSettings().value("experimental/enabled").toBool());
 
     // An ordinary field: one undo step, no second question.
     action->trigger();
@@ -93,17 +115,17 @@ int main() {
     auto expected = world;
     put16(expected, 222, 7);
     CHECK(current(tab) == raw(expected));
-    CHECK(confirmations.empty());
+    CHECK(confirmations.isEmpty());
     CHECK(tab->undo());
     CHECK(current(tab) == raw(world));
 
     // A reserved field: asked again; "no" changes nothing, "yes" applies.
-    window.prompts.editBytes = [&](DocumentTab *, std::uint64_t) {
-        return std::optional(std::make_pair(std::uint64_t{226}, text::fromHex("ABCD")));
+    window.prompts.editBytes = [&](DocumentTab *, qulonglong) {
+        return std::optional(std::make_pair(qulonglong{226}, QByteArray::fromHex("ABCD")));
     };
     confirm = false;
     CHECK(!window.editBytes(tab));
-    CHECK_EQ(confirmations.size(), std::size_t{1});
+    CHECK_EQ(confirmations.size(), qsizetype{1});
     CHECK(confirmations[0].contains("offsets 226 to 227 (reserve2)"));
     CHECK(current(tab) == raw(world));
     confirm = true;
@@ -120,13 +142,15 @@ int main() {
     // It is saved like any other edit.
     CHECK(window.saveTab(tab));
     {
-        CHECK(files::read(path) == raw(expected));
+        QFile file(path);
+        CHECK(file.open(QIODevice::ReadOnly));
+        CHECK(file.readAll() == raw(expected));
     }
 
     // The bytes after the world: named in the question.
     confirmations.clear();
-    window.prompts.editBytes = [&](DocumentTab *, std::uint64_t) {
-        return std::optional(std::make_pair(std::uint64_t{50'470}, text::fromHex("11")));
+    window.prompts.editBytes = [&](DocumentTab *, qulonglong) {
+        return std::optional(std::make_pair(qulonglong{50'470}, QByteArray::fromHex("11")));
     };
     CHECK(window.editBytes(tab));
     CHECK(confirmations.size() == 1 && confirmations[0].contains("bytes after the world"));
@@ -137,26 +161,26 @@ int main() {
     confirmations.clear();
     errors.clear();
     const auto before = current(tab);
-    window.prompts.editBytes = [&](DocumentTab *, std::uint64_t) {
-        return std::optional(std::make_pair(std::uint64_t{2}, text::fromHex("02")));
+    window.prompts.editBytes = [&](DocumentTab *, qulonglong) {
+        return std::optional(std::make_pair(qulonglong{2}, QByteArray::fromHex("02")));
     };
     CHECK(!window.editBytes(tab));
     CHECK(errors.size() == 1 && errors[0].contains("revision field"));
-    CHECK(confirmations.empty());
+    CHECK(confirmations.isEmpty());
     // Bytes that do not fit: the length never changes.
     errors.clear();
-    window.prompts.editBytes = [&](DocumentTab *, std::uint64_t) {
-        return std::optional(std::make_pair(std::uint64_t{50'475}, text::fromHex("0102")));
+    window.prompts.editBytes = [&](DocumentTab *, qulonglong) {
+        return std::optional(std::make_pair(qulonglong{50'475}, QByteArray::fromHex("0102")));
     };
     CHECK(!window.editBytes(tab));
     CHECK(errors.size() == 1 && errors[0].contains("do not fit"));
     // The same bytes as stored, and a cancelled dialog: nothing happens.
-    window.prompts.editBytes = [&](DocumentTab *, std::uint64_t) {
-        return std::optional(std::make_pair(std::uint64_t{226}, text::fromHex("ABCD")));
+    window.prompts.editBytes = [&](DocumentTab *, qulonglong) {
+        return std::optional(std::make_pair(qulonglong{226}, QByteArray::fromHex("ABCD")));
     };
     CHECK(!window.editBytes(tab));
-    window.prompts.editBytes = [](DocumentTab *, std::uint64_t) {
-        return std::optional<std::pair<std::uint64_t, std::string>>();
+    window.prompts.editBytes = [](DocumentTab *, qulonglong) {
+        return std::optional<std::pair<qulonglong, QByteArray>>();
     };
     CHECK(!window.editBytes(tab));
     CHECK(current(tab) == before);
@@ -164,18 +188,18 @@ int main() {
     // The dialog itself.
     {
         bool seen = false;
-        desk.answer([&] {
-            auto *dialog = ui::Dialog::active();
+        QTimer::singleShot(0, &window, [&] {
+            auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
             CHECK(dialog != nullptr);
             if (dialog == nullptr) {
                 return;
             }
             seen = true;
-            auto *offset = find<ui::LineEdit>(*dialog, "editBytesOffset");
-            auto *value = find<ui::LineEdit>(*dialog, "editBytesValue");
-            auto *summary = find<ui::Label>(*dialog, "editBytesSummary");
-            auto *ok = find<ui::ButtonBox>(*dialog)->button(ui::Standard::ok);
-            CHECK_EQ(offset->text(), std::string("226")); // the offset it was given
+            auto *offset = dialog->findChild<QLineEdit *>("editBytesOffset");
+            auto *value = dialog->findChild<QLineEdit *>("editBytesValue");
+            auto *summary = dialog->findChild<QLabel *>("editBytesSummary");
+            auto *ok = dialog->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok);
+            CHECK_EQ(offset->text(), QString("226")); // the offset it was given
             CHECK(!ok->isEnabled());                  // no bytes yet
             CHECK(summary->text().contains("AB CD")); // what is stored there
             value->setText("1");
@@ -208,18 +232,18 @@ int main() {
         const auto choice = dialogPrompt(tab, 226);
         CHECK(seen);
         CHECK(choice.has_value());
-        CHECK(choice && choice->first == 222 && choice->second == text::fromHex("0a00"));
+        CHECK(choice && choice->first == 222 && choice->second == QByteArray::fromHex("0a00"));
     }
 
     // The metadata dialog now takes the unverified number and says so.
     {
         MetadataDialog dialog(tab->document().view(), tab->profile());
         dialog.setExperimental(true);
-        find<ui::SpinBox>(dialog, "musicSpin")->setValue(77);
+        dialog.findChild<QSpinBox *>("musicSpin")->setValue(77);
         CHECK(dialog.isValid());
         CHECK(dialog.messages().contains("Experimental: music 77"));
         CHECK_EQ(dialog.metadata()->music, 77);
-        find<ui::SpinBox>(dialog, "regionSpin")->setValue(60);
+        dialog.findChild<QSpinBox *>("regionSpin")->setValue(60);
         CHECK(dialog.isValid());
         CHECK(dialog.messages().contains("Experimental: region 60"));
     }
@@ -227,9 +251,9 @@ int main() {
     // Custom border rules: loaded from a text file, offered in the Adaptive
     // brush chooser, painted as one undo step.
     {
-        auto *rulesAction = window.action("editBorderRules");
+        auto *rulesAction = window.findChild<QAction *>("editBorderRules");
         CHECK(rulesAction != nullptr && rulesAction->isVisible() && rulesAction->isEnabled());
-        auto *combo = find<ui::ComboBox>(window, "adaptiveCombo");
+        auto *combo = window.findChild<QComboBox *>("adaptiveCombo");
         CHECK(combo != nullptr);
         const auto countBefore = combo->count();
 
@@ -250,7 +274,7 @@ int main() {
         rulesAction->trigger();
         CHECK_EQ(window.customBorderRuleCount(), std::size_t{1});
         CHECK_EQ(combo->count(), countBefore + 1);
-        const auto index = combo->findData(std::string("custom:0"));
+        const auto index = combo->findData(QString("custom:0"));
         CHECK(index >= 0);
         CHECK(combo->itemText(index) == "Custom: Wall");
 
@@ -282,8 +306,8 @@ int main() {
     auto *oldTab = window.openPath(oldPath);
     CHECK(oldTab != nullptr);
     CHECK(action->isVisible() && !action->isEnabled());
-    window.prompts.editBytes = [&](DocumentTab *, std::uint64_t) {
-        return std::optional(std::make_pair(std::uint64_t{222}, text::fromHex("0700")));
+    window.prompts.editBytes = [&](DocumentTab *, qulonglong) {
+        return std::optional(std::make_pair(qulonglong{222}, QByteArray::fromHex("0700")));
     };
     CHECK(!window.editBytes(oldTab));
 
@@ -291,6 +315,7 @@ int main() {
     window.setExperimental(false);
     CHECK(!action->isVisible());
     CHECK(!label->isVisible());
-    CHECK(!settings::flag("experimental/enabled", false));
+    CHECK(!QSettings().value("experimental/enabled").toBool());
+    QSettings().clear();
     return test::finish("experimental_ui");
 }

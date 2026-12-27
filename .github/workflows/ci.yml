@@ -1,343 +1,164 @@
 # SPDX-License-Identifier: GPL-3.0-only
 name: CI
 
-# Linux links a finished build of cna-ui. On Windows and macOS, where CNA is no
-# shared library, the editor's build compiles cna-ui and CNA itself.
-#
-# The packages made here are the ones that are released: everything in them comes
-# from the published commits below.
 on:
   push:
-    branches: [main, develop, ci-windows-macos, "claude/**"]
+    # Task branches too, so that work is checked on hosted runners (and on
+    # Windows and macOS at all) before anyone opens a pull request.
+    branches: [main, develop, "claude/**"]
   pull_request:
     branches: [main, develop]
 
 permissions:
   contents: read
 
-env:
-  HARFBUZZ_VERSION: "10.2.0"
-  FREETYPE_VERSION: "VER-2-13-3"
-  CNA_UI_COMMIT: 96bc0dd47715eb2557aeeb59a92b21ad891602bb
-  CNA_COMMIT: ef352b6a03f8b403d9f73d28420b74192d29681f
-  SHARP_RUNTIME_COMMIT: 6f59d3933417be69bfcc62159734a0ffef8a7f40
-  EASY_GL_COMMIT: 6fde799a878298a19a5c25866a8b5e1e4db5f9fb
-  META_GL_COMMIT: 90273513dc4962a1597b8e0a47bfccdbc6b79222
-
 jobs:
   build-and-test:
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 20
 
     steps:
-      - name: Check out the editor
+      - name: Check out source
         uses: actions/checkout@v5
-        with:
-          path: openeggbert/eggbert-editor
 
-      # The editor links a finished build of cna-ui; CNA and its siblings are
-      # expected beside it.
-      - name: Check out cna-ui and what it needs
-        run: openeggbert/eggbert-editor/tools/fetch_libraries.sh "$PWD"
-
-      - name: Install tools and libraries
+      - name: Install Qt
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            ninja-build ccache g++-14 libfreetype-dev zlib1g-dev libzstd-dev \
-            libx11-dev libxext-dev libxcursor-dev libxi-dev libxrandr-dev libxss-dev \
-            libxfixes-dev libxtst-dev libxkbcommon-dev libwayland-dev wayland-protocols \
-            libdecor-0-dev libgl-dev libegl-dev libasound2-dev libpulse-dev \
-            libpipewire-0.3-dev libudev-dev libdbus-1-dev
-          echo "CXX=g++-14" >> "$GITHUB_ENV"
-          echo "CC=gcc-14" >> "$GITHUB_ENV"
-
-      - name: Keep compiled files between runs
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/ccache
-          key: ccache-${{ runner.os }}-${{ github.run_id }}
-          restore-keys: ccache-${{ runner.os }}-
-
-      - name: Build cna-ui
-        run: |
-          cmake -S libcna/cna-ui -B libcna/cna-ui/build -G Ninja \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
-            -DCNAUI_BUILD_TESTS=OFF -DCNAUI_BUILD_EXAMPLES=OFF \
-            -DCNAUI_HARFBUZZ_ROOT="$PWD/harfbuzz"
-          cmake --build libcna/cna-ui/build --parallel
+          sudo apt-get install -y --no-install-recommends qt6-base-dev
 
       - name: Configure
         run: >-
-          cmake -S openeggbert/eggbert-editor -B openeggbert/eggbert-editor/build -G Ninja
+          cmake -S . -B build-ci -G Ninja
           -DCMAKE_BUILD_TYPE=Release
-          -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
           -DBUILD_TESTING=ON
 
       - name: Build
-        run: cmake --build openeggbert/eggbert-editor/build --parallel
+        run: cmake --build build-ci --parallel
 
-      # Asset-free: unit tests, UI tests with windows in memory, the program's
-      # own smoke test and the same from an installed tree. The local-sample
+      # Asset-free: unit tests, offscreen UI tests, the program's own smoke
+      # test and the same smoke test from an installed tree. The local-sample
       # check is skipped because no world files are available here.
       - name: Test
-        run: ctest --test-dir openeggbert/eggbert-editor/build --output-on-failure --parallel 3
+        run: ctest --test-dir build-ci --output-on-failure
 
       - name: Package
-        run: cd openeggbert/eggbert-editor/build && cpack -G "TGZ;DEB"
+        run: cd build-ci && cpack -G "TGZ;DEB"
 
       - name: Keep the packages with this run
         uses: actions/upload-artifact@v4
         with:
           name: eggbert-editor-linux-development-build
           path: |
-            openeggbert/eggbert-editor/build/*.tar.gz
-            openeggbert/eggbert-editor/build/*.deb
+            build-ci/*.tar.gz
+            build-ci/*.deb
           if-no-files-found: error
           retention-days: 14
 
-  # GCC of MSYS2, as cna-ui and CNA are written with GCC. FreeType is made here
-  # and linked in, so that the program needs none of the libraries of MSYS2.
-  # The build is in a short directory: paths of Windows are limited.
-  windows:
-    runs-on: windows-latest
-    timeout-minutes: 150
-    env:
-      CCACHE_DIR: D:/ccache
-    defaults:
-      run:
-        shell: msys2 {0}
+  sanitizers:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
 
     steps:
-      - name: Keep line ends as they are
-        shell: bash
-        run: git config --global core.autocrlf false
-
-      - name: Check out the editor
+      - name: Check out source
         uses: actions/checkout@v5
-        with:
-          path: openeggbert/eggbert-editor
 
-      - name: Install tools and libraries
-        uses: msys2/setup-msys2@v2
-        with:
-          msystem: UCRT64
-          update: true
-          install: >-
-            git
-            unzip
-            mingw-w64-ucrt-x86_64-gcc
-            mingw-w64-ucrt-x86_64-gdb
-            mingw-w64-ucrt-x86_64-cmake
-            mingw-w64-ucrt-x86_64-ninja
-            mingw-w64-ucrt-x86_64-ccache
-            mingw-w64-ucrt-x86_64-python
-            mingw-w64-ucrt-x86_64-zlib
-
-      - name: Check out cna-ui and what it needs
-        run: openeggbert/eggbert-editor/tools/fetch_libraries.sh "$PWD"
-
-      - name: Keep compiled files between runs
-        uses: actions/cache/restore@v4
-        with:
-          path: |
-            D:/ccache
-            D:/sdl
-          key: windows-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: windows-
-
-      - name: Build FreeType
+      - name: Install Qt
         run: |
-          cmake -S freetype -B D:/f -G Ninja -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_INSTALL_PREFIX=D:/deps \
-            -DFT_DISABLE_ZLIB=ON -DFT_DISABLE_BZIP2=ON -DFT_DISABLE_PNG=ON \
-            -DFT_DISABLE_HARFBUZZ=ON -DFT_DISABLE_BROTLI=ON
-          cmake --build D:/f --target install
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qt6-base-dev
 
-      - name: Configure
-        run: |
-          cmake -S openeggbert/eggbert-editor -B D:/b -G Ninja \
-            -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON \
-            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
-            -DCMAKE_PREFIX_PATH=D:/deps -DCMAKE_DISABLE_FIND_PACKAGE_PkgConfig=ON \
-            -DEGGBERT_BUILD_CNAUI=ON -DEGGBERT_CNAUI_ROOT="$(cygpath -m "$PWD")/libcna/cna-ui" \
-            -DCNAUI_HARFBUZZ_ROOT="$(cygpath -m "$PWD")/harfbuzz" \
-            -DEGGBERT_FREETYPE_LICENCE="$(cygpath -m "$PWD")/freetype/LICENSE.TXT" \
-            -DCNA_SDL_PREBUILT_ROOT=D:/sdl -DCNA_ENABLE_DRACO=OFF -DCNA_CNB_ZSTD=OFF
+      - name: Configure with address and undefined-behavior sanitizers
+        run: >-
+          cmake -S . -B build-asan -G Ninja
+          -DCMAKE_BUILD_TYPE=RelWithDebInfo
+          -DBUILD_TESTING=ON
+          -DEGGBERT_SANITIZE=ON
 
-      # Everything that fails is wanted in one run.
       - name: Build
-        id: build
-        run: cmake --build D:/b --parallel 4 -- -k 0
-
-      # Also after errors, so that the next run goes on from here.
-      - name: Save the compiled files
-        if: always()
-        uses: actions/cache/save@v4
-        with:
-          path: |
-            D:/ccache
-            D:/sdl
-          key: windows-${{ github.run_id }}-${{ github.run_attempt }}
+        run: cmake --build build-asan --parallel
 
       - name: Test
-        run: ctest --test-dir D:/b --output-on-failure --parallel 3
+        run: ctest --test-dir build-asan --output-on-failure
 
-      - name: Package
-        if: always() && steps.build.outcome == 'success'
-        run: cd D:/b && cpack -G ZIP -B D:/packages
+  # Windows and macOS: configure, build, test and package (a ZIP and a disk
+  # image that carry Qt along). First green on hosted runners on 2026-11-23.
+  # Since the owner's decision of 2026-11-23 the packages are kept with each
+  # run for 14 days as development builds.
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 40
 
-      - name: Look at what the program needs beside it
-        if: always() && steps.build.outcome == 'success'
-        run: |
-          mkdir -p /d/try && cd /d/try && unzip -q /d/packages/*.zip
-          find . -name "*.exe" -o -name "*.dll" | while read -r file; do
-            echo "$file"; objdump -p "$file" | grep "DLL Name" | sort -u
-          done
-          ! find . -name "*.exe" -o -name "*.dll" | xargs objdump -p | grep -E "DLL Name: (lib|zlib|msys)"
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v5
 
-      - name: Try the window
-        if: always() && steps.build.outcome == 'success'
-        shell: pwsh
-        run: >-
-          openeggbert/eggbert-editor/tools/try_window.ps1 D:/try D:/shots D:/b/eggbert-editor.exe
-          "$env:RUNNER_TEMP/msys64/ucrt64/bin/gdb.exe"
-
-      - name: Keep the pictures
-        if: always()
-        uses: actions/upload-artifact@v4
+      - name: Install Qt
+        uses: jurplel/install-qt-action@v4
         with:
-          name: pictures-windows
-          path: D:/shots
-          retention-days: 7
+          version: "6.5.*"
 
+      - name: Configure
+        run: cmake --preset windows-msvc
+
+      - name: Build
+        run: cmake --build --preset windows-msvc --parallel
+
+      - name: Test
+        run: ctest --preset windows-msvc --output-on-failure
+        env:
+          QT_QPA_PLATFORM: offscreen
+
+      - name: Package (ZIP with Qt alongside)
+        run: cpack --config build-windows/CPackConfig.cmake -C Release -B build-windows/packages
+
+      # A development build to try, kept with the run for two weeks. Not a
+      # release: nothing is tagged or published.
       - name: Keep the package with this run
-        if: always() && steps.build.outcome == 'success'
         uses: actions/upload-artifact@v4
         with:
           name: eggbert-editor-windows-development-build
-          path: D:/packages/*.zip
+          path: build-windows/packages/*.zip
           if-no-files-found: error
           retention-days: 14
 
-  # The package is for Apple's own processors. Those machines are often all
-  # taken; the one with an Intel processor finds errors in the meantime.
   macos:
-    strategy:
-      fail-fast: false
-      matrix:
-        machine: [macos-26, macos-26-intel]
-    runs-on: ${{ matrix.machine }}
-    timeout-minutes: 150
-    env:
-      MACOSX_DEPLOYMENT_TARGET: "14.0"
+    runs-on: macos-latest
+    timeout-minutes: 40
 
     steps:
-      - name: Check out the editor
+      - name: Check out source
         uses: actions/checkout@v5
+
+      # Qt's own build: its deployment tool cannot gather a Homebrew Qt
+      # (it timed out resolving that layout's frameworks). Not 6.5 or 6.8:
+      # those link the AGL framework, which current macOS SDKs no longer
+      # have (the linker stopped with "framework 'AGL' not found").
+      - name: Install Qt
+        uses: jurplel/install-qt-action@v4
         with:
-          path: openeggbert/eggbert-editor
+          version: "6.10.*"
 
-      # Homebrew has them ready-made for Apple's processors only.
-      - name: Install tools
-        run: |
-          mkdir -p "$HOME/tools" && cd "$HOME/tools"
-          curl -fsSL --retry 3 -o ninja.zip https://github.com/ninja-build/ninja/releases/download/v1.13.2/ninja-mac.zip
-          curl -fsSL --retry 3 -o ccache.tar.gz https://github.com/ccache/ccache/releases/download/v4.14.4/ccache-4.14.4-darwin.tar.gz
-          shasum -a 256 -c <<'END'
-          c99048673aa765960a99cf10c6ddb9f1fad506099ff0a0e137ad8960a88f321b  ninja.zip
-          de1429cbcd37d761c5b01153aa99f6f7df7b9a6796d0bd6661bea72782954c72  ccache.tar.gz
-          END
-          unzip -q ninja.zip && tar -xzf ccache.tar.gz --strip-components 1
-          echo "$HOME/tools" >> "$GITHUB_PATH"
-          ./ninja --version && ./ccache --version | head -1
-
-      - name: Check out cna-ui and what it needs
-        run: openeggbert/eggbert-editor/tools/fetch_libraries.sh "$PWD"
-
-      - name: Keep compiled files between runs
-        uses: actions/cache/restore@v4
-        with:
-          path: |
-            ~/Library/Caches/ccache
-            ~/sdl
-          key: macos-${{ runner.arch }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: macos-${{ runner.arch }}-
-
-      # A library of Homebrew would need the macOS of this machine.
-      - name: Build FreeType
-        run: |
-          cmake -S freetype -B freetype-build -G Ninja -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_INSTALL_PREFIX="$HOME/deps" \
-            -DFT_DISABLE_ZLIB=ON -DFT_DISABLE_BZIP2=ON -DFT_DISABLE_PNG=ON \
-            -DFT_DISABLE_HARFBUZZ=ON -DFT_DISABLE_BROTLI=ON
-          cmake --build freetype-build --target install
+      - name: Install Ninja
+        run: brew install ninja
 
       - name: Configure
-        run: |
-          cmake -S openeggbert/eggbert-editor -B build -G Ninja \
-            -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON \
-            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
-            -DCMAKE_PREFIX_PATH="$HOME/deps" -DCMAKE_DISABLE_FIND_PACKAGE_PkgConfig=ON \
-            -DCMAKE_FIND_FRAMEWORK=LAST \
-            -DEGGBERT_BUILD_CNAUI=ON -DEGGBERT_CNAUI_ROOT="$PWD/libcna/cna-ui" \
-            -DCNAUI_HARFBUZZ_ROOT="$PWD/harfbuzz" \
-            -DEGGBERT_FREETYPE_LICENCE="$PWD/freetype/LICENSE.TXT" \
-            -DCNA_SDL_PREBUILT_ROOT="$HOME/sdl" -DCNA_ENABLE_DRACO=OFF -DCNA_CNB_ZSTD=OFF \
-            -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+        run: cmake --preset macos
 
       - name: Build
-        id: build
-        run: cmake --build build --parallel 3 -- -k 0
-
-      # Also after errors, so that the next run goes on from here.
-      - name: Save the compiled files
-        if: always()
-        uses: actions/cache/save@v4
-        with:
-          path: |
-            ~/Library/Caches/ccache
-            ~/sdl
-          key: macos-${{ runner.arch }}-${{ github.run_id }}-${{ github.run_attempt }}
+        run: cmake --build --preset macos --parallel
 
       - name: Test
-        run: ctest --test-dir build --output-on-failure --parallel 3
+        run: ctest --preset macos --output-on-failure
+        env:
+          QT_QPA_PLATFORM: offscreen
 
-      - name: Package
-        if: always() && steps.build.outcome == 'success'
-        run: cd build && cpack -G DragNDrop -B "$PWD/packages"
-
-      - name: Look at what the program needs beside it
-        if: always() && steps.build.outcome == 'success'
-        run: |
-          mkdir -p try && hdiutil attach build/packages/*.dmg -nobrowse -mountpoint "$PWD/image"
-          cp -R image/. try/ && hdiutil detach image
-          app="$(find try -name eggbert-editor.app)"
-          codesign --verify --deep --strict --verbose=2 "$app"
-          for file in "$app/Contents/MacOS/"* "$app/Contents/Frameworks/"*.dylib; do
-            otool -L "$file"; vtool -show-build "$file" | grep minos
-          done
-          ! find "$app" -type f -perm +111 | xargs otool -L | grep -E "/opt/|/usr/local|/Users/.*\(compat"
-
-      # The Intel machine is a virtual one whose graphics SDL refuses.
-      - name: Try the window
-        if: always() && steps.build.outcome == 'success' && matrix.machine == 'macos-26'
-        run: openeggbert/eggbert-editor/tools/try_window.sh try shots
-
-      - name: Keep the pictures
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: pictures-${{ matrix.machine }}
-          path: shots
-          retention-days: 7
+      - name: Package (disk image)
+        run: cpack --config build-macos/CPackConfig.cmake -B build-macos/packages
 
       - name: Keep the package with this run
-        if: matrix.machine == 'macos-26'
         uses: actions/upload-artifact@v4
         with:
           name: eggbert-editor-macos-development-build
-          path: build/packages/*.dmg
+          path: build-macos/packages/*.dmg
           if-no-files-found: error
           retention-days: 14

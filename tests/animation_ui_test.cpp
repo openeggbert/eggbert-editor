@@ -7,29 +7,39 @@
 #include "app/world_canvas.hpp"
 #include "app/world_renderer.hpp"
 
-#include "base/files.hpp"
-
 #include "check.hpp"
-#include "desk.hpp"
 #include "fixture.hpp"
 #include "generated_game.hpp"
+
+#include <QAction>
+#include <QApplication>
+#include <QSettings>
+#include <QStandardPaths>
+#include <QTemporaryDir>
+#include <QTest>
 
 using namespace eggbert;
 using namespace eggbert::test;
 
 namespace {
 
-Colour canvasAt(WorldCanvas *canvas, double worldX, double worldY) {
+QColor canvasAt(WorldCanvas *canvas, double worldX, double worldY) {
     const auto &transform = canvas->transform();
-    return pixelAt(*canvas, Spot(static_cast<int>(transform.toScreenX(worldX)),
+    return canvas->grab().toImage().pixelColor(
+        QPoint(static_cast<int>(transform.toScreenX(worldX)),
                static_cast<int>(transform.toScreenY(worldY))));
 }
 
 } // namespace
 
-int main() {
-    Desk desk("animation-ui-test");
-    const TemporaryDirectory dir;
+int main(int argc, char **argv) {
+    QStandardPaths::setTestModeEnabled(true);
+    QApplication app(argc, argv);
+    QApplication::setOrganizationName("eggbert-editor-tests");
+    QApplication::setApplicationName("animation-ui-test");
+    QSettings().clear();
+
+    QTemporaryDir dir;
     const auto game = makeGame(dir.filePath("game"));
     auto bytes = blankLargeWorld(fxRevision13);
     put16(bytes, fxCellOffset(fxForegroundOffset, 3, 70), 68); // lava
@@ -49,15 +59,16 @@ int main() {
     put16(bytes, base + 42, 10);
     put16(bytes, base + 44, 79);
     const auto path = dir.filePath("animated.blp");
-    write(path, stringOf(bytes));
+    write(path, QByteArray(reinterpret_cast<const char *>(bytes.data()),
+                           static_cast<qsizetype>(bytes.size())));
 
     {
-        MainWindow window(desk.stage());
-        window.prompts.error = [](const std::string &, const std::string &) {};
+        MainWindow window;
+        window.prompts.error = [](const QString &, const QString &) {};
         window.prompts.unsavedChanges = [](DocumentTab *) { return UnsavedChoice::discard; };
-        desk.resize(1300, 950);
+        window.resize(1300, 950);
         window.show();
-        desk.settle();
+        CHECK(QTest::qWaitForWindowExposed(&window));
         // Animation is on unless switched off.
         CHECK(window.animated());
         CHECK(window.action("viewAnimate") != nullptr);
@@ -67,22 +78,22 @@ int main() {
         CHECK(tab != nullptr);
         tab->setProfile(GameProfile::speedyBlupi1);
         CHECK(window.loadArtwork(game.root, GameProfile::speedyBlupi1));
-        desk.settle();
+        QApplication::processEvents();
         auto *canvas = tab->canvas();
         CHECK(canvas->isAnimated());
         // Look closely at the cells used here.
         canvas->fitCells({2, 68}, {16, 74});
-        desk.settle();
+        QApplication::processEvents();
 
         // The clock runs by itself, 20 times a second.
         const auto before = canvas->animationTick();
-        CHECK(desk.waitFor([&] { return canvas->animationTick() >= before + 4; }, 3000));
+        CHECK(QTest::qWaitFor([&] { return canvas->animationTick() >= before + 4; }, 3000));
 
         // Deterministic from here: restart and step by hand.
         window.setAnimated(false);
         CHECK(!canvas->isAnimated());
         CHECK(!window.action("viewAnimate")->isChecked());
-        CHECK(!settings::flag("view/animate", true));
+        CHECK(!QSettings().value("view/animate", true).toBool());
         // The games' "1" and "2" pictures mark the ends of the fish's path
         // and are drawn over it, as in the games' editors.
         CHECK(canvasAt(canvas, 10 * 64 + 45, 72 * 64 + 12) == spriteColor(0, 30));
@@ -92,21 +103,21 @@ int main() {
             auto withoutPaths = canvas->renderOptions();
             withoutPaths.showPaths = false;
             canvas->setRenderOptions(withoutPaths);
-            desk.settle();
+            QApplication::processEvents();
         }
         // Stored state: lava's first picture, the fish at its stored place.
         CHECK(canvasAt(canvas, 3 * 64 + 30, 70 * 64 + 30) == spriteColor(0, 68));
         // (Sampled away from the path line and the badge at its start.)
         CHECK(canvasAt(canvas, 10 * 64 + 45, 72 * 64 + 12) == spriteColor(1, 79));
         const auto stillTick = canvas->animationTick();
-        desk.waitFor([] { return false; }, 150);
+        QTest::qWait(150);
         CHECK_EQ(canvas->animationTick(), stillTick); // no clock while off
         canvas->advanceAnimation(5);
         CHECK_EQ(canvas->animationTick(), stillTick); // and no manual stepping either
 
         window.action("viewAnimate")->trigger();
         CHECK(window.animated() && canvas->isAnimated());
-        CHECK(settings::flag("view/animate", false));
+        CHECK(QSettings().value("view/animate", false).toBool());
         canvas->restartAnimation();
         canvas->hide(); // stops the clock; stepping by hand still works
         canvas->advanceAnimation(6);
@@ -120,7 +131,7 @@ int main() {
         CHECK(canvasAt(canvas, 12 * 64 + 45, 72 * 64 + 12) != schematicBackgroundColor());
         CHECK(canvasAt(canvas, 10 * 64 + 45, 72 * 64 + 12) == schematicBackgroundColor()); // it left
         canvas->show();
-        desk.settle();
+        QApplication::processEvents();
 
         // The Object tool picks the fish where it is shown.
         window.setAnimated(true);
@@ -130,7 +141,8 @@ int main() {
         canvas->show();
         tab->setTool(Tool::object);
         const auto shown = canvas->shownPosition(0);
-        desk.mouseClick(canvas, Spot(static_cast<int>(canvas->transform().toScreenX(shown.x + 30)),
+        QTest::mouseClick(canvas, Qt::LeftButton, Qt::NoModifier,
+                          QPoint(static_cast<int>(canvas->transform().toScreenX(shown.x + 30)),
                                  static_cast<int>(canvas->transform().toScreenY(shown.y + 30))));
         CHECK(tab->selectedSlot().has_value() && *tab->selectedSlot() == 0);
         tab->setSelectedSlot(std::nullopt);
@@ -165,8 +177,8 @@ int main() {
     }
     // A new window remembers the choice.
     {
-        settings::setFlag("view/animate", false);
-        MainWindow window(desk.stage());
+        QSettings().setValue("view/animate", false);
+        MainWindow window;
         CHECK(!window.animated());
         CHECK(!window.action("viewAnimate")->isChecked());
     }

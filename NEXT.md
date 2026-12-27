@@ -2,57 +2,6 @@
 
 ## Current verified state
 
-### Version 0.3.3: choosing a folder (2026-12-23)
-
-- Reported by the owner on Linux and Windows: **Choose Game Directory** said that the folder does not exist, with its name twice at the end of the path. A double click selected the folder before it opened it, and the name stayed in the field below. `FileDialog::go` now empties that field, except when saving; a path typed at the top counts without Enter.
-- `Headless::doubleClick` did not make a double click, which is why no test had used it; `file_dialog_test` now does and fails with the old code.
-- The packages of 0.3.3 are those of the CI run of the tagged commit.
-
-### Version 0.3.2: Windows without Direct3D 12 (2026-12-23)
-
-Version 0.3.1 ends at once and without a word on a Windows 10 in VirtualBox, as the owner reported: `SDL_CreateGPUDevice failed: No supported SDL_GPU backend found!`. CNA draws with SDL's GPU interface on Windows by default, that needs Direct3D 12 or Vulkan, and the graphics driver of VirtualBox has neither. The hosted machine has Direct3D 12, so the CI could not see it.
-
-- The Windows build now has two of CNA's renderers (`cmake/CnaUi.cmake`): OpenGL 3.3 first, SDL's GPU interface when that is missing. `CNA_GRAPHICS_RENDERER=SDLGPU` or `=OPENGL33` in the environment chooses the first one to try.
-- When none works, the program says so in a message of the system (`showFatalError`) and exits with 1.
-- The packages of 0.3.2 are those of the CI run of the tagged commit.
-- Not taken: Direct3D 9, because CNA asks for a texture format that the driver of VirtualBox lacks, and CNA's software renderer, whose windows did not appear there.
-- Evidence on Linux: `ctest` 83 of 83 pass (`sample_matrix` skipped without samples); the message was tried in Czech and English. The CI run 51305131129 of `3ad0444` passed on all systems; its Windows machine has no OpenGL 3.3, and the program went on to SDL's GPU interface by itself.
-- Evidence on Windows 10 (19045) in VirtualBox 7.2.8, where 0.3.1 ended at once, with the package of that run: it draws with OpenGL 3.3 (Mesa, SVGA3D); `tools/try_window.ps1` passes (window resized, menu, dialog); two cells drawn with the pencil and saved changed exactly their four bytes; the window closed with exit code 0. With SDLGPU asked for it goes on to OpenGL, and with neither available the message appears.
-- Not solved: Direct3D 12 without shader model 6 ends the program inside SDL (seen in Wine). It can only happen now where OpenGL 3.3 is missing or SDLGPU was asked for.
-
-### Version 0.3.1: Windows and macOS again (2026-12-22)
-
-The editor on cna-ui is built for Windows and macOS too, in the hosted CI only: `EGGBERT_BUILD_CNAUI` compiles cna-ui and CNA along, because CNA is a shared library on Linux only. Do not use that option on the machine where cna-ui is developed.
-
-- Windows: GCC of MSYS2 (UCRT64), everything of the compiler linked in, SDL as two DLLs. macOS: AppleClang, macOS 14 or newer, a bundle with an ad hoc signature; the package is made on a machine with an Apple processor. An Intel machine runs the same build and tests, because those with Apple processors are often not to be had; then rerun the failed job.
-- Evidence: the CI run of the tagged commit. Each system builds, runs all tests and makes the packages. On Windows and on macOS with an Apple processor the packaged program is also started in a window, and pictures of the screen are kept with the run (`tools/try_window.*`); on Windows the window was resized and a menu and a dialog were used.
-- Changed for it: commands use the Command key on macOS; the theme "system" follows the setting of Windows and macOS; the first window fits a small screen; JSON numbers are read without `from_chars` where the library has none for fractions.
-- Found by it, fixed in cna-ui `96bc0dd`: events of further windows were read behind the end of the list. That ended the program on Windows at the first dialog and could lose such events on Linux.
-
-Not checked: working with the editor on a real Windows or macOS machine, in particular music, playtests and the discovery of installations. The Intel machine of the CI cannot show the window: its virtual graphics are refused by SDL, which wants the Metal family Mac 2.
-
-### Version 0.3.0: the editor on cna-ui instead of Qt (2026-12-22)
-
-The owner's instruction and decisions are in `plan.md`, **Migration from Qt to cna-ui**. Nothing in the program, its tests or its packages uses Qt any more. The sections below this one were written for the Qt version; where they name Qt classes, the same behaviour now comes from `src/base` (texts, files, atomic writes, settings, JSON, XML, time, programs) and `src/ui` (controls, actions, docks, dialogs, drawing). The last version with Qt is the tag `v0.2.0`; `2e94062` has one more change to it.
-
-Evidence, all on Linux x86-64:
-
-- `ctest --test-dir build`: 83 of 83 tests pass; `sample_matrix` is skipped without samples. With `EGGBERT_SAMPLE_DIRS` set to four games: 303 files, 264 edited, saved and reopened, 36 read-only, 3 not worlds, no failure. The tests of the Qt version were converted, none was dropped. New: `base`, `file_dialog`, `document_view`, `translation_catalogue`.
-- Compared with a build of the Qt version: 260 command-line calls gave the same output; exported PNG files differ in at most 0.82 % of the pixels when drawn schematically and 0.01 % with artwork; recovery copies, snapshots, deploy backups, undo of a deployment and campaign packs written by either version are read and undone by the other, pack files are identical. SVG exports with artwork of six worlds (four of the second game, two of the first) are equal in text and in every pixel. This comparison found pictures that reach into the next 512-pixel band losing their last rows; the renderer now also looks at the cells around the drawn part, which mends the same fault that the PNG export of the Qt version had (test `png_export`).
-- On a virtual X11 screen: every command that opens a window was run and looked at; menus, choices, dialogs, the light and dark theme and Czech were used with mouse and keyboard; panels were undocked, dragged as windows, also straight from their side beyond the main window, closed and found again at their place after a restart.
-- `cpack -G "TGZ;DEB"`: 12 MB each, with CNA and SDL inside. The program was run from an unpacked package.
-
-The packages of 0.3.0 are the ones that the CI run of the tagged commit made on Ubuntu 24.04. `.github/workflows/ci.yml` names the published commits of cna-ui, CNA, sharp-runtime, easy-gl and meta-gl they contain; their source belongs to the packages. To use newer ones, change these lines.
-
-Known limits:
-
-- Windows and macOS were not built or tried for 0.3.0; see 0.3.1.
-- The editor needs cna-ui from `2cf98c9` on: older builds lose the keyboard on X11 without a window manager when a list or a dialog closes. Checked on Xvfb with that build; not tried with a window manager.
-- The two screenshots in `docs/screenshots` still show the Qt version; the example worlds in them are not in the repository.
-- Licence, decided by the owner on 2026-12-22: the editor stays GPL-3.0-only and has an additional permission (section 7, `COPYING.EXCEPTION`) to be conveyed with CNA, which is under the Ms-PL. The packages contain it and the licence texts of all libraries. No lawyer has looked at it. Whoever passes on a package also has to offer the source of the editor and of the CNA used.
-
-### Version 0.1.0 with Qt
-
 The first public release is version 0.1.0. Every part of the fixed 1.0 scope in `plan.md` is implemented and covered by asset-free tests. On 2026-11-22 the project owner first accepted the release gate without original game data and then supplied Speedy Eggbert 1 and Speedy Eggbert 2; the editor was verified against both (see **Original-data evidence** below). One defect was found and fixed that way (an ambiguous sprite-table search in the first game's executable).
 
 Since then the owner promoted the whole roadmap (see `plan.md`, **Promotion of the roadmap**) and later requested the first public release as 0.1.0 for Windows, Linux and macOS. The promoted slices A–N and the two added later (O: the rest of the roadmap list; P: demo recordings as playtest traces; Q: Mobile Eggbert worlds in the full editor with the port's graphics) are done as far as they could be verified in this environment; what could not be built — heat maps of where a player went — is stated with its reason in slice P's entry. Each slice has a result section below stating what was built, how it was tested and what is not covered. The checklist near the end of this file is the summary.
@@ -149,7 +98,7 @@ Verified and reported observations are recorded with citations in `docs/research
 - **Second independent documentation audit (2026-11-23), for the promoted roadmap.** A reviewer compared the new sections of `docs/user-guide.md` and `README.md` with the code and ran all eight commands on synthetic worlds: commands, syntax and exit codes matched; ten mismatches and a few smaller points were reported. Fixed in the code, because the documented behaviour was the better one: the Encyclopedia selects a reshaped tile as its Adaptive brush and uses the Palette's picture rule; tile numbers 48–67 are noted in both conversion directions; **Align Objects** moves only objects of a verified type; the conversion, snapshot and pack dialogs got accessible names; the Edit Bytes offset is decimal or `0x` hex only (it had accepted octal); Convert Revision refuses a file open in another tab; the structural report no longer says "Editing and saving are not available" for an editable world (a line dating from the first slice, with a test that still expected it); the Campaign Overview no longer says doors are not checked just before checking them; `--help` names merge conflicts among the exit codes. Fixed in the wording: unknown values towards the second game, the offered deploy slot, what experimental editing does and does not unlock, stamps copying records of any type, the scope of the accessibility statement, the batch replace preview. Each code change has a test.
 - **Independent documentation audit.** A second reviewer compared `docs/user-guide.md`, `README.md` and `docs/format-notes.md` with the code and reported 23 mismatches (none in the format notes). Six were fixed in the code because the documented behaviour was the better one: second-game tiles 384/385 are now drawn before objects; picking a bigDecor picture while the adaptive tile brush is active switches to the Pencil; music plays from a chosen game directory even when its pictures are unusable (`MainWindow::gameDirectoryFor`); the PNG dialog has a backdrop option recorded in `EggbertSettings`; Save As shows the World Doctor summary like Save; the 1/2 path badges are drawn down to five pixels per cell, so they show when the whole world is in view. The rest were wording corrections in the guide and README. The reviewer could not check statements about the games themselves (it had no access to the research sources); those rest on `docs/research/evidence.md`.
 
-## Next task: none in the code; trying version 0.3.0 by hand is the owner's
+## Next task: none — the promoted roadmap is built; what follows are limits and two decisions of the owner
 
 ### Installation editing and file recovery (2026-11-23)
 

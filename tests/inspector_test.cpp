@@ -2,19 +2,34 @@
 #include "app/inspector_panel.hpp"
 #include "app/main_window.hpp"
 
-#include "base/files.hpp"
-
 #include "check.hpp"
-#include "desk.hpp"
-
-#include "CNAUI/scene/input/Clipboard.hpp"
 #include "fixture.hpp"
+
+#include <QAction>
+#include <QApplication>
+#include <QClipboard>
+#include <QComboBox>
+#include <QDockWidget>
+#include <QFile>
+#include <QLabel>
+#include <QLineEdit>
+#include <QPushButton>
+#include <QScrollBar>
+#include <QSettings>
+#include <QStandardPaths>
+#include <QTemporaryDir>
+#include <QTest>
 
 using namespace eggbert;
 using namespace eggbert::test;
 
-int main() {
-    Desk desk("inspector-test");
+int main(int argc, char **argv) {
+    QStandardPaths::setTestModeEnabled(true);
+    QApplication app(argc, argv);
+    QApplication::setOrganizationName("eggbert-editor-tests");
+    QApplication::setApplicationName("inspector-test");
+    QSettings().clear();
+
     auto bytes = blankLargeWorld(fxRevision13, 6);
     put16(bytes, fxCellOffset(fxForegroundOffset, 3, 70), 0x1234);
     put16(bytes, 222, -3);
@@ -27,35 +42,40 @@ int main() {
     put32(bytes, slot + 32, 20 * 64);
     put16(bytes, slot + 42, 10);
     put16(bytes, slot + 44, 311);
-    const TemporaryDirectory dir;
+    QTemporaryDir dir;
     const auto path = dir.filePath("inspect.blp");
     {
-        CHECK(files::write(path, stringOf(bytes)));
+        QFile file(path);
+        CHECK(file.open(QIODevice::WriteOnly));
+        file.write(reinterpret_cast<const char *>(bytes.data()),
+                   static_cast<qsizetype>(bytes.size()));
     }
     auto cut = bytes;
     cut.resize(1000);
     const auto cutPath = dir.filePath("cut.blp");
     {
-        CHECK(files::write(cutPath, stringOf(cut)));
+        QFile file(cutPath);
+        CHECK(file.open(QIODevice::WriteOnly));
+        file.write(reinterpret_cast<const char *>(cut.data()), static_cast<qsizetype>(cut.size()));
     }
 
-    MainWindow window(desk.stage());
-    window.prompts.error = [](const std::string &, const std::string &) {};
+    MainWindow window;
+    window.prompts.error = [](const QString &, const QString &) {};
     window.prompts.unsavedChanges = [](DocumentTab *) { return UnsavedChoice::discard; };
-    desk.resize(1300, 950);
+    window.resize(1300, 950);
     window.show();
-    desk.settle();
+    CHECK(QTest::qWaitForWindowExposed(&window));
 
     auto *inspector = window.inspector();
-    auto *dock = window.docks()->dock("inspectorDock");
+    auto *dock = window.findChild<QDockWidget *>("inspectorDock");
     CHECK(!dock->isVisible());
     window.action("viewInspector")->trigger();
     CHECK(dock->isVisible());
-    CHECK(inspector->detailsText().empty());
+    CHECK(inspector->detailsText().isEmpty());
 
     auto *tab = window.openPath(path);
     CHECK(tab != nullptr);
-    desk.settle();
+    QApplication::processEvents();
     auto *view = inspector->currentView();
     auto *canvas = tab->canvas();
 
@@ -64,7 +84,7 @@ int main() {
     CHECK_EQ(view->bytesPerRow(), 16);
     CHECK_EQ(view->rowCount(), std::size_t{3155}); // ceil(50474 / 16)
     CHECK(view->visibleRowCount() < 200);
-    CHECK_EQ(static_cast<int>(view->verticalBar()->getMax()),
+    CHECK_EQ(view->verticalScrollBar()->maximum(),
              static_cast<int>(view->rowCount()) - view->visibleRowCount());
 
     // Jump to an offset: details show label, calculation and decoded value.
@@ -107,7 +127,7 @@ int main() {
     CHECK_EQ(inspector->cursorOffset(), std::size_t{50'468});
     CHECK(inspector->detailsText().contains("suffix+0"));
     CHECK(!inspector->goToSection("nothing"));
-    CHECK_EQ(find<ui::ComboBox>(window, "inspectorSectionCombo")->count(), 5);
+    CHECK_EQ(window.findChild<QComboBox *>("inspectorSectionCombo")->count(), 5);
 
     // Signed/unsigned header value.
     CHECK(inspector->goToText("222"));
@@ -126,40 +146,39 @@ int main() {
     CHECK(!inspector->findNext("de ad be ef 01", false));
     CHECK(!inspector->findNext("", true));
     // Through the widgets.
-    find<ui::LineEdit>(window, "inspectorSearchEdit")->setText("ZZZZ");
-    find<ui::ComboBox>(window, "inspectorSearchMode")->setCurrentIndex(1);
-    find<ui::Button>(window, "inspectorFindButton")->click();
-    CHECK_EQ(find<ui::Label>(window, "inspectorMessage")->text(), std::string("Not found."));
+    window.findChild<QLineEdit *>("inspectorSearchEdit")->setText("ZZZZ");
+    window.findChild<QComboBox *>("inspectorSearchMode")->setCurrentIndex(1);
+    window.findChild<QPushButton *>("inspectorFindButton")->click();
+    CHECK_EQ(window.findChild<QLabel *>("inspectorMessage")->text(), QString("Not found."));
 
     // Copy as hex.
     CHECK(inspector->goToText("cell 3,70"));
-    CHECK_EQ(view->selectionAsHex(), std::string("34 12"));
-    find<ui::Button>(window, "inspectorCopyButton")->click();
-    CHECK_EQ(cnaui::scene::input::Clipboard::getSystemClipboard().getString(), std::string("34 12"));
+    CHECK_EQ(view->selectionAsHex(), QString("34 12"));
+    window.findChild<QPushButton *>("inspectorCopyButton")->click();
+    CHECK_EQ(QApplication::clipboard()->text(), QString("34 12"));
 
     // Mouse and keyboard navigation in the hex view.
-    window.docks()->setExtent(ui::Side::bottom, 400);
-    view->verticalBar()->setValue(0);
-    desk.settle();
-    desk.mouseClick(view, middle(view->byteRect(37)));
+    view->verticalScrollBar()->setValue(0);
+    QApplication::processEvents();
+    QTest::mouseClick(view->viewport(), Qt::LeftButton, {}, view->byteRect(37).center());
     CHECK_EQ(inspector->cursorOffset(), std::size_t{37});
     CHECK(inspector->detailsText().contains("header.reserve1[8]"));
-    desk.keyClick(view, Key::RIGHT);
+    QTest::keyClick(view, Qt::Key_Right);
     CHECK_EQ(inspector->cursorOffset(), std::size_t{38});
-    desk.keyClick(view, Key::DOWN);
+    QTest::keyClick(view, Qt::Key_Down);
     CHECK_EQ(inspector->cursorOffset(), std::size_t{54});
-    desk.keyClick(view, Key::HOME);
+    QTest::keyClick(view, Qt::Key_Home);
     CHECK_EQ(inspector->cursorOffset(), std::size_t{48});
-    desk.keyClick(view, Key::END, Desk::shift());
+    QTest::keyClick(view, Qt::Key_End, Qt::ShiftModifier);
     CHECK_EQ(view->selection().size, std::size_t{16});
-    desk.keyClick(view, Key::END, Desk::control());
+    QTest::keyClick(view, Qt::Key_End, Qt::ControlModifier);
     CHECK_EQ(inspector->cursorOffset(), std::size_t{50'473});
-    desk.keyClick(view, Key::RIGHT); // cannot leave the file
+    QTest::keyClick(view, Qt::Key_Right); // cannot leave the file
     CHECK_EQ(inspector->cursorOffset(), std::size_t{50'473});
-    desk.keyClick(view, Key::HOME, Desk::control());
+    QTest::keyClick(view, Qt::Key_Home, Qt::ControlModifier);
     CHECK_EQ(inspector->cursorOffset(), std::size_t{0});
     // Typing never edits: there is no editing path.
-    desk.keyClicks(view, "ff00");
+    QTest::keyClicks(view, "ff00");
     CHECK(!tab->document().isModified());
 
     // Row width.
@@ -175,7 +194,7 @@ int main() {
     inspector->goToOffset(222);
     inspector->toggleBookmark();
     CHECK((inspector->bookmarks() == std::vector<std::size_t>{222, 1608}));
-    auto *bookmarkCombo = find<ui::ComboBox>(window, "inspectorBookmarkCombo");
+    auto *bookmarkCombo = window.findChild<QComboBox *>("inspectorBookmarkCombo");
     CHECK_EQ(bookmarkCombo->count(), 2);
     CHECK(bookmarkCombo->itemText(1).contains("foreground[3][70]"));
     inspector->toggleBookmark(); // removes 222
@@ -220,8 +239,8 @@ int main() {
     // The two views move together.
     inspector->goToOffset(40'000);
     CHECK_EQ(inspector->originalView()->cursorOffset(), std::size_t{40'000});
-    CHECK_EQ(inspector->originalView()->verticalBar()->getValue(),
-             view->verticalBar()->getValue());
+    CHECK_EQ(inspector->originalView()->verticalScrollBar()->value(),
+             view->verticalScrollBar()->value());
     inspector->setCompare(InspectorPanel::Compare::original);
     CHECK(!inspector->originalView()->isVisible());
     CHECK_EQ(std::to_integer<int>(view->bytes()[1608]), 0x34);
@@ -244,9 +263,9 @@ int main() {
     // A truncated file: bytes shown, section list reflects what exists.
     auto *cutTab = window.openPath(cutPath);
     CHECK(cutTab != nullptr);
-    desk.settle();
+    QApplication::processEvents();
     CHECK_EQ(view->bytes().size(), std::size_t{1000});
-    CHECK_EQ(find<ui::ComboBox>(window, "inspectorSectionCombo")->count(), 2);
+    CHECK_EQ(window.findChild<QComboBox *>("inspectorSectionCombo")->count(), 2);
     CHECK(inspector->bookmarks().empty()); // bookmarks belong to a tab
     CHECK(inspector->goToText("999"));
     CHECK(inspector->detailsText().contains("foreground[0][65]"));

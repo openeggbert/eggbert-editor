@@ -1,50 +1,51 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 
+#include <QImage>
+#include <QPointer>
+#include <QWidget>
 
 #include "app/document_tab.hpp"
-#include "app/picture.hpp"
-#include "base/signal.hpp"
-#include "ui/painted.hpp"
-#include "ui/widget.hpp"
 
 namespace eggbert {
 
 // Whole-world overview with the canvas viewport outlined. Clicking or
 // dragging moves the canvas; the document is never touched.
-class MinimapWidget final : public ui::Painted {
+class MinimapWidget final : public QWidget {
+    Q_OBJECT
+
 public:
     enum class Mode { composite, foreground, bigDecor };
 
-    MinimapWidget();
+    explicit MinimapWidget(QWidget *parent = nullptr);
 
     void setTab(DocumentTab *tab);
     [[nodiscard]] Mode mode() const { return mode_; }
     void setMode(Mode mode);
 
     // Area occupied by the current playfield, scaled without stretching.
-    [[nodiscard]] Area worldArea() const;
+    [[nodiscard]] QRectF worldArea() const;
     // The canvas viewport in widget coordinates (may extend past worldArea).
-    [[nodiscard]] Area viewportRect() const;
+    [[nodiscard]] QRectF viewportRect() const;
     // World position under a widget position.
-    [[nodiscard]] std::pair<double, double> worldAt(double x, double y) const;
+    [[nodiscard]] QPointF worldAt(const QPointF &widgetPosition) const;
 
 protected:
-    void paint(GraphicsContext &graphics, double width, double height) override;
-    void resized() override { invalidate(); }
-    [[nodiscard]] double computePrefWidth(double) const override { return 220; }
-    [[nodiscard]] double computePrefHeight(double) const override { return 220; }
+    void paintEvent(QPaintEvent *event) override;
+    void resizeEvent(QResizeEvent *event) override;
+    void mousePressEvent(QMouseEvent *event) override;
+    void mouseMoveEvent(QMouseEvent *event) override;
+    QSize sizeHint() const override { return {220, 220}; }
 
 private:
     void invalidate();
-    void panTo(double x, double y);
+    void panTo(const QPointF &widgetPosition);
     // Takes over the artwork and game the tab's map is drawn with.
     void followCanvas();
 
-    ui::Guarded<DocumentTab> tab_;
-    std::vector<Listening> following_;
+    QPointer<DocumentTab> tab_;
     Mode mode_ = Mode::composite;
-    Picture cache_;
+    QImage cache_;
     bool dirty_ = true;
     // What the map is drawn with, so that the small map looks like it:
     // the game's pictures while drawing with game artwork is on.

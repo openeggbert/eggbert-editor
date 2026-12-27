@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 
-#include "app/picture.hpp"
+#include <QPixmap>
+
 #include "world/layout.hpp"
 
 namespace eggbert {
@@ -19,16 +20,16 @@ class GameAssets;
 // unused, fully transparent entries).
 [[nodiscard]] bool tileHasVisibleArtwork(SectionKind layer, int value, const GameAssets *artwork);
 // Square thumbnail of a tile value; -1 (empty cell) is shown as an empty box.
-[[nodiscard]] Picture tileThumbnail(SectionKind layer, int value, const GameAssets *artwork,
+[[nodiscard]] QPixmap tileThumbnail(SectionKind layer, int value, const GameAssets *artwork,
                                     int size);
 
 // One atlas entry without object-type animation remapping.
-[[nodiscard]] Picture spriteThumbnail(int channel, int icon, const GameAssets *artwork, int size);
+[[nodiscard]] QPixmap spriteThumbnail(int channel, int icon, const GameAssets *artwork, int size);
 
 [[nodiscard]] bool objectHasArtwork(int channel, int icon, const GameAssets *artwork);
 // Square thumbnail of an object's still picture; the placeholder
 // shows the stored type.
-[[nodiscard]] Picture objectThumbnail(int type, int channel, int icon, const GameAssets *artwork,
+[[nodiscard]] QPixmap objectThumbnail(int type, int channel, int icon, const GameAssets *artwork,
                                       int size);
 
 } // namespace eggbert

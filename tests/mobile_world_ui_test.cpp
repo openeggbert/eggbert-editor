@@ -24,35 +24,55 @@
 #include "world/text_world.hpp"
 #include "world/text_world_image.hpp"
 
-#include "base/files.hpp"
-
 #include "check.hpp"
-#include "desk.hpp"
 #include "fixture.hpp"
 #include "generated_port.hpp"
+
+#include <QAction>
+#include <QApplication>
+#include <QComboBox>
+#include <QDir>
+#include <QDockWidget>
+#include <QFile>
+#include <QLabel>
+#include <QListWidget>
+#include <QPushButton>
+#include <QSettings>
+#include <QSpinBox>
+#include <QStandardPaths>
+#include <QStatusBar>
+#include <QTemporaryDir>
 
 using namespace eggbert;
 using namespace eggbert::test;
 
 namespace {
 
-std::string readAll(const std::string &path) {
-    return files::read(path).value_or(std::string());
+QByteArray readAll(const QString &path) {
+    QFile file(path);
+    return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
 }
 
-void writeFile(const std::string &path, const std::string &bytes) {
-    CHECK(files::write(path, bytes));
+void writeFile(const QString &path, const QByteArray &bytes) {
+    QFile file(path);
+    CHECK(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    file.write(bytes);
 }
 
 } // namespace
 
-int main() {
-    Desk desk("mobile-world-ui-test");
-    files::removeTree(RecoveryStore::defaultDirectory());
-    const TemporaryDirectory dir;
+int main(int argc, char **argv) {
+    qputenv("QT_QPA_PLATFORM", "offscreen");
+    QStandardPaths::setTestModeEnabled(true);
+    QApplication app(argc, argv);
+    QCoreApplication::setOrganizationName("eggbert-editor-test");
+    QCoreApplication::setApplicationName("mobile-world-ui");
+    QSettings().clear();
+    QDir(RecoveryStore::defaultDirectory()).removeRecursively();
+    QTemporaryDir dir;
     const auto port = makePort(dir.filePath("port"));
-    auto original = portWorldText();
-    original = text::replaced(original, "icon=0 \n", "icon=0   customTag=kept  \n");
+    auto original = QByteArray::fromStdString(portWorldText());
+    original.replace("icon=0 \n", "icon=0   customTag=kept  \n");
     writeFile(port.worldPath, original);
     const auto mobile = GameProfile::mobileEggbert;
 
@@ -72,7 +92,7 @@ int main() {
         CHECK(detectGameProfile(port.root).profile == mobile);
         CHECK(detectGameProfile(port.content).profile == mobile);
         CHECK_EQ(GameAssets::mobileContentDirectory(port.root), port.content);
-        CHECK(GameAssets::mobileContentDirectory(dir.path()).empty());
+        CHECK(GameAssets::mobileContentDirectory(dir.path()).isEmpty());
         const auto assets = GameAssets::load(port.root, mobile);
         CHECK(assets->usable() && assets->profile() == mobile);
         CHECK_EQ(assets->spriteCount(SpriteSheet::tiles), std::size_t{440});
@@ -81,40 +101,40 @@ int main() {
         const int keyFrames[] = {209, 220, 229};
         for (int i = 0; i < 3; ++i) {
             const auto key = objectThumbnail(49 + i, 10, 125, assets.get(), 48);
-            CHECK(key.pixel(24, 24) == portColor(1, keyFrames[i]));
+            CHECK(key.toImage().pixelColor(24, 24) == portColor(1, keyFrames[i]));
         }
         // Tile 23: column 3 of row 1, each cell preceded by its one-pixel frame.
         const auto tile = assets->sprite(1, 23);
-        CHECK(tile.has_value() && tile->source == Box(1 + 3 * 65, 1 + 65, 64, 64));
-        CHECK(tile.has_value() && tile->offset == (Pixel{0, 0}));
+        CHECK(tile.has_value() && tile->source == QRect(1 + 3 * 65, 1 + 65, 64, 64));
+        CHECK(tile.has_value() && tile->offset == QPoint(0, 0));
         CHECK(tile.has_value() &&
-              middleOf(*tile->sheet, tile->source) == portColor(0, 23));
+              tile->sheet->pixelColor(tile->source.center()) == portColor(0, 23));
         const auto element = assets->sprite(10, 12);
-        CHECK(element.has_value() && element->source == Box(2 * 60, 60, 60, 60));
+        CHECK(element.has_value() && element->source == QRect(2 * 60, 60, 60, 60));
         const auto big = assets->sprite(9, 20);
-        CHECK(big.has_value() && big->source == Box(0, 2 * 144, 144, 144));
+        CHECK(big.has_value() && big->source == QRect(0, 2 * 144, 144, 144));
         // The three further player channels share the second sheet.
         CHECK(assets->sprite(2, 5)->sheet != assets->sprite(11, 5)->sheet);
-        CHECK(middleOf(*assets->sprite(11, 5)->sheet, assets->sprite(11, 5)->source) ==
+        CHECK(assets->sprite(11, 5)->sheet->pixelColor(assets->sprite(11, 5)->source.center()) ==
               portColor(4, 5));
         CHECK(!assets->sprite(1, 440).has_value());
-        CHECK(assets->backdrop(7) != nullptr && sizeOf(*assets->backdrop(7)) == Size(640, 480));
+        CHECK(assets->backdrop(7) != nullptr && assets->backdrop(7)->size() == QSize(640, 480));
         CHECK(assets->backdrop(8) == nullptr);
-        CHECK(assets->musicFile(3).empty());
+        CHECK(assets->musicFile(3).isEmpty());
         CHECK(!GameAssets::load(dir.path(), mobile)->usable());
     }
 
-    MainWindow window(desk.stage());
-    StringList errors;
-    window.prompts.error = [&](const std::string &, const std::string &text) { errors << text; };
+    MainWindow window;
+    QStringList errors;
+    window.prompts.error = [&](const QString &, const QString &text) { errors << text; };
     window.prompts.unsavedChanges = [](DocumentTab *) { return UnsavedChoice::discard; };
     window.prompts.confirmBroadEdit = [](DocumentTab *, const BroadEditPreview &) { return true; };
-    desk.resize(1300, 850);
+    window.resize(1300, 850);
     window.show();
 
     // Opening the text world makes an ordinary tab.
     auto *tab = window.openPath(port.worldPath);
-    CHECK(tab != nullptr && errors.empty());
+    CHECK(tab != nullptr && errors.isEmpty());
     if (tab == nullptr) {
         return test::finish("mobile_world_ui");
     }
@@ -122,9 +142,9 @@ int main() {
     CHECK(tab->file().isTextWorld());
     CHECK(tab->profile() == mobile);
     CHECK(tab->document().isWritable() && !tab->document().isModified());
-    auto *combo = find<ui::ComboBox>(window, "profileCombo");
+    auto *combo = window.findChild<QComboBox *>("profileCombo");
     CHECK(combo != nullptr && !combo->isEnabled());
-    CHECK_EQ(combo->currentText(), std::string("Mobile Eggbert"));
+    CHECK_EQ(combo->currentText(), QString("Mobile Eggbert"));
     // Its pictures were found next to the worlds folder.
     CHECK(window.artworkFor(mobile) != nullptr);
     CHECK(window.gameDirectoryFor(mobile) != nullptr);
@@ -156,11 +176,11 @@ int main() {
     // Nothing of the Windows formats is offered for it.
     for (const auto *name : {"fileConvertRevision", "fileConvertGame", "editBytes",
                              "viewInspector"}) {
-        auto *action = window.action(name);
+        auto *action = window.findChild<QAction *>(name);
         CHECK(action != nullptr && !action->isEnabled());
     }
-    CHECK(!find<ui::SpinBox>(window, "startSpin")->isEnabled());
-    CHECK(all<ui::Label>(*window.statusBar()).size() > 0);
+    CHECK(!window.findChild<QSpinBox *>("startSpin")->isEnabled());
+    CHECK(window.statusBar()->findChildren<QLabel *>().size() > 0);
     CHECK(tab->describeCell({3, 4}).contains("Decor 40"));
     CHECK(!tab->describeCell({3, 4}).contains("offset"));
     CHECK(runDoctor(tab->document().view(), tab->profile()).count(Severity::error) == 0);
@@ -170,7 +190,7 @@ int main() {
     tab->setTileId(41);
     {
         const std::vector<CellPos> cells{{3, 5}};
-        CHECK(tab->paintStroke(cells, 41, "Pencil", 0));
+        CHECK(tab->paintStroke(cells, 41, QStringLiteral("Pencil"), 0));
     }
     CHECK(tab->drawRectangle({20, 20}, {21, 21}));
     CHECK(tab->document().isModified());
@@ -190,13 +210,13 @@ int main() {
 
     // Saving writes text: the changed values and nothing else.
     CHECK(window.saveTab(tab));
-    CHECK(errors.empty());
+    CHECK(errors.isEmpty());
     CHECK(!tab->document().isModified());
     const auto saved = readAll(port.worldPath);
     CHECK(saved != original);
-    CHECK(saved.starts_with("DescFile: posDecor=0;550 dimDecor=100;100 world=0 music=3 region=7 "));
+    CHECK(saved.startsWith("DescFile: posDecor=0;550 dimDecor=100;100 world=0 music=3 region=7 "));
     {
-        const auto world = TextWorld::parse(saved);
+        const auto world = TextWorld::parse(saved.toStdString());
         CHECK(world.problems().empty());
         CHECK_EQ(*world.tile(SectionKind::foreground, 3, 5), 41);
         CHECK_EQ(*world.tile(SectionKind::foreground, 3, 4), 40);
@@ -207,7 +227,7 @@ int main() {
         CHECK_EQ(world.objectCount(), std::size_t{2});
         CHECK(saved.contains(portLift)); // the untouched object line, byte for byte
         // 41 (2 chars), four cells of 41 (8), 258 -> 322 (0), the start (digits may differ)
-        CHECK(std::abs(static_cast<long>(saved.size()) - static_cast<long>(original.size())) < 20);
+        CHECK(qAbs(saved.size() - original.size()) < 20);
     }
     // Undo goes back past the save; saving again restores the first text.
     while (tab->document().canUndo()) {
@@ -221,7 +241,7 @@ int main() {
     CHECK(tab->deleteSelectedObject());
     CHECK(window.saveTab(tab));
     {
-        const auto world = TextWorld::parse(readAll(port.worldPath));
+        const auto world = TextWorld::parse(readAll(port.worldPath).toStdString());
         CHECK_EQ(world.objectCount(), std::size_t{1});
         CHECK_EQ(*world.objectValue(0, "type"), 1);
     }
@@ -233,11 +253,13 @@ int main() {
 
     // Changed on disk by something else: the save is refused like any other.
     {
-        CHECK(files::write(port.worldPath, original + "\n"));
+        QFile file(port.worldPath);
+        CHECK(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        file.write(original + "\n");
     }
     {
         const std::vector<CellPos> cells{{50, 50}};
-        CHECK(tab->paintStroke(cells, 41, "Pencil", 0));
+        CHECK(tab->paintStroke(cells, 41, QStringLiteral("Pencil"), 0));
     }
     bool asked = false;
     window.prompts.saveConflict = [&](DocumentTab *, const SaveResult &) {
@@ -249,42 +271,42 @@ int main() {
     CHECK(readAll(port.worldPath) == original + "\n");
     // Save As writes text elsewhere.
     const auto copyPath = dir.filePath("copy.txt");
-    window.prompts.saveTextWorldAsPath = [&](const std::string &) { return copyPath; };
+    window.prompts.saveTextWorldAsPath = [&](const QString &) { return copyPath; };
     CHECK(window.saveTabAs(tab));
-    CHECK(looksLikeTextWorld(readAll(copyPath)));
-    CHECK_EQ(*TextWorld::parse(readAll(copyPath)).tile(SectionKind::foreground, 50, 50),
+    CHECK(looksLikeTextWorld(readAll(copyPath).toStdString()));
+    CHECK_EQ(*TextWorld::parse(readAll(copyPath).toStdString()).tile(SectionKind::foreground, 50, 50),
              41);
     CHECK(tab->file().isTextWorld());
 
     // Unsaved changes are kept for recovery as text, never as the image.
     {
         writeFile(port.worldPath, original);
-        MainWindow second(desk.stage());
-        second.prompts.error = [&](const std::string &, const std::string &text) { errors << text; };
+        MainWindow second;
+        second.prompts.error = [&](const QString &, const QString &text) { errors << text; };
         second.prompts.unsavedChanges = [](DocumentTab *) { return UnsavedChoice::discard; };
         auto *edited = second.openPath(port.worldPath);
         CHECK(edited != nullptr);
         if (edited != nullptr) {
             const std::vector<CellPos> cells{{60, 61}};
-            CHECK(edited->paintStroke(cells, 41, "Pencil", 0));
+            CHECK(edited->paintStroke(cells, 41, QStringLiteral("Pencil"), 0));
             second.flushAutosave();
             const auto entries = second.recoveryStore().autosaves();
             CHECK_EQ(entries.size(), std::size_t{1});
             const auto kept = *second.recoveryStore().read(entries.at(0));
-            CHECK(looksLikeTextWorld(kept));
-            CHECK_EQ(*TextWorld::parse(kept).tile(SectionKind::foreground, 60, 61),
+            CHECK(looksLikeTextWorld(kept.toStdString()));
+            CHECK_EQ(*TextWorld::parse(kept.toStdString()).tile(SectionKind::foreground, 60, 61),
                      41);
             CHECK(kept.size() == original.size() + 2);
             CHECK_EQ(entries.at(0).baseSize, original.size());
 
             // A snapshot is text as well, and restoring one is one undo step.
             second.prompts.snapshotName = [](DocumentTab *) {
-                return std::optional<std::string>("one tile");
+                return std::optional<QString>(QStringLiteral("one tile"));
             };
             CHECK(second.takeSnapshot(edited));
             const auto snapshots = second.recoveryStore().snapshots(port.worldPath);
             CHECK_EQ(snapshots.size(), std::size_t{1});
-            CHECK(looksLikeTextWorld(second.recoveryStore().read(snapshots.at(0)).value_or("")));
+            CHECK(looksLikeTextWorld(second.recoveryStore().read(snapshots.at(0))->toStdString()));
             const auto atSnapshot = toVector(edited->document().currentBytes());
             edited->setSelectedSlot(1);
             CHECK(edited->deleteSelectedObject());
@@ -307,11 +329,11 @@ int main() {
         CHECK_EQ(second.recoveryStore().autosaves().size(), std::size_t{1});
     }
     {
-        MainWindow third(desk.stage());
-        third.prompts.error = [&](const std::string &, const std::string &text) { errors << text; };
+        MainWindow third;
+        third.prompts.error = [&](const QString &, const QString &text) { errors << text; };
         third.prompts.unsavedChanges = [](DocumentTab *) { return UnsavedChoice::discard; };
         bool offered = false;
-        third.prompts.recover = [&](const RecoveryEntry &, bool canRestore, const std::string &) {
+        third.prompts.recover = [&](const RecoveryEntry &, bool canRestore, const QString &) {
             offered = canRestore;
             return RecoveryChoice::restore;
         };
@@ -323,7 +345,7 @@ int main() {
             CHECK(restored->document().isModified());
             CHECK_EQ(*restored->document().view().foreground()->cell(60, 61), 41);
             CHECK(third.saveTab(restored));
-            CHECK_EQ(*TextWorld::parse(readAll(port.worldPath))
+            CHECK_EQ(*TextWorld::parse(readAll(port.worldPath).toStdString())
                           .tile(SectionKind::foreground, 60, 61),
                      41);
             // A stamp carrying the two unexplained numbers of an object is
@@ -342,28 +364,26 @@ int main() {
             stamp.objects.push_back(record);
             CHECK(restored->placeStampAt(stamp, {70, 70}));
             CHECK(third.saveTab(restored));
-            CHECK_EQ(TextWorld::parse(readAll(port.worldPath)).objectCount(),
+            CHECK_EQ(TextWorld::parse(readAll(port.worldPath).toStdString()).objectCount(),
                      std::size_t{3});
             CHECK(third.closeTab(restored));
         }
         CHECK(third.recoveryStore().autosaves().empty());
-        CHECK(errors.empty());
+        CHECK(errors.isEmpty());
     }
 
     // The small map is drawn like the map: with the port's pictures.
     {
-        auto *minimap = find<MinimapWidget>(window);
+        auto *minimap = window.findChild<MinimapWidget *>();
         CHECK(minimap != nullptr);
         CHECK(tab->drawRectangle({40, 40}, {59, 59}));
         if (minimap != nullptr) {
-            minimap->setPrefSize(300, 300);
             minimap->resize(300, 300);
-            minimap->layout(); // the stage shows the last window
-            const auto picture = minimap->picture();
+            const auto picture = minimap->grab().toImage().convertToFormat(QImage::Format_ARGB32);
             bool found = false;
             for (int y = 0; y < picture.height() && !found; ++y) {
                 for (int x = 0; x < picture.width() && !found; ++x) {
-                    found = picture.pixel(x, y) == portColor(0, tab->tileId());
+                    found = picture.pixelColor(x, y) == portColor(0, tab->tileId());
                 }
             }
             CHECK(found);
@@ -372,8 +392,8 @@ int main() {
     }
     // Without a world the Palette says so instead of listing numbers.
     {
-        MainWindow empty(desk.stage());
-        auto *hint = ui::find<ui::Label>(*empty.palette(), "paletteHint");
+        MainWindow empty;
+        auto *hint = empty.palette()->findChild<QLabel *>("paletteHint");
         CHECK(hint != nullptr && hint->text().contains("Open a world"));
         CHECK(empty.palette()->tabs()->isHidden());
     }
@@ -385,29 +405,30 @@ int main() {
         writeFile(port.worldPath, original);
         writeFile(port.root + "/worlds/world020.txt", original);
         writeFile(port.root + "/worlds/notes.txt", "not a world");
-        MainWindow fourth(desk.stage());
-        fourth.prompts.error = [&](const std::string &, const std::string &text) { errors << text; };
+        MainWindow fourth;
+        fourth.prompts.error = [&](const QString &, const QString &text) { errors << text; };
         fourth.prompts.unsavedChanges = [](DocumentTab *) { return UnsavedChoice::discard; };
         auto *world = fourth.openPath(port.worldPath);
         CHECK(world != nullptr);
         auto *panel = fourth.installation();
         CHECK(panel->profile() == mobile);
-        CHECK_EQ(panel->dataDirectory(), files::absolute(port.root + "/worlds"));
+        CHECK_EQ(panel->dataDirectory(), QDir::cleanPath(port.root + "/worlds"));
         CHECK_EQ(panel->entries().size(), std::size_t{2});
         CHECK_EQ(panel->list()->count(), 2);
         CHECK(panel->entries().at(0).complete && panel->entries().at(0).name.number == 11);
-        CHECK(panel->list()->item(0)->text().starts_with("world011.txt - mission"));
-        CHECK(panel->list()->item(1)->text().starts_with("world020.txt - group hub"));
-        CHECK(!panel->list()->item(0)->picture().empty());
+        CHECK(panel->list()->item(0)->text().startsWith("world011.txt - mission"));
+        CHECK(panel->list()->item(1)->text().startsWith("world020.txt - group hub"));
+        CHECK(!panel->list()->item(0)->icon().isNull());
         // The small pictures start schematic and are then drawn with the
         // port's pictures, one world per turn of the event loop.
         {
-            const auto holds = [&](const Colour &colour) {
+            const auto holds = [&](const QColor &colour) {
                 const auto image =
-                    panel->list()->item(0)->picture();
+                    panel->list()->item(0)->icon().pixmap(64, 64).toImage().convertToFormat(
+                        QImage::Format_ARGB32);
                 for (int y = 0; y < image.height(); ++y) {
                     for (int x = 0; x < image.width(); ++x) {
-                        if (image.pixel(x, y) == colour) {
+                        if (image.pixelColor(x, y) == colour) {
                             return true;
                         }
                     }
@@ -417,7 +438,7 @@ int main() {
             CHECK_EQ(panel->pendingThumbnails(), std::size_t{2});
             CHECK(!holds(portColor(0, 40)));
             for (int turn = 0; turn < 100 && panel->pendingThumbnails() != 0; ++turn) {
-                desk.settle();
+                QCoreApplication::processEvents();
             }
             CHECK_EQ(panel->pendingThumbnails(), std::size_t{0});
             CHECK(holds(portColor(0, 40)));
@@ -426,7 +447,7 @@ int main() {
             CHECK_EQ(panel->pendingThumbnails(), std::size_t{0});
             CHECK(holds(portColor(0, 40)));
             auto other = original;
-            other = eggbert::text::replaced(other, ",,,,40,", ",,,,41,");
+            other.replace(",,,,40,", ",,,,41,");
             writeFile(port.worldPath, other + "\n");
             panel->refresh();
             CHECK_EQ(panel->pendingThumbnails(), std::size_t{1});
@@ -439,7 +460,7 @@ int main() {
         CHECK(panel->summary()->text().contains("2 world(s) of Mobile Eggbert"));
         CHECK(panel->deployButton()->isEnabled());
         for (const auto *name : {"fileExportPack", "fileImportPack", "fileCampaignOverview"}) {
-            CHECK(fourth.action(name)->isEnabled());
+            CHECK(fourth.findChild<QAction *>(name)->isEnabled());
         }
         // A campaign pack of the port's worlds: text files, out and back in.
         {
@@ -459,12 +480,12 @@ int main() {
             CHECK(pack.has_value() && pack->worlds.size() == 2 &&
                   pack->worlds[0].name == "world011.txt" && pack->worlds[0].bytes == original);
             // Importing replaces world020 (not open) but not the open world011.
-            fourth.prompts.confirmImportPack = [](const CampaignPack &, const StringList &) {
+            fourth.prompts.confirmImportPack = [](const CampaignPack &, const QStringList &) {
                 return true;
             };
             CHECK_EQ(fourth.importCampaignPack(packPath), 0);
             CHECK_EQ(errors.size(), 1);
-            CHECK(errors.at(0).contains("world011.txt is open"));
+            CHECK(errors.value(0).contains("world011.txt is open"));
             errors.clear();
             // A pack of the world that is not open goes in, and can be taken
             // out again.
@@ -478,7 +499,7 @@ int main() {
             };
             CHECK(fourth.exportCampaignPack());
             auto changed = original;
-            changed = eggbert::text::replaced(changed, "music=3", "music=9");
+            changed.replace("music=3", "music=9");
             writeFile(port.root + "/worlds/world020.txt", changed);
             CHECK_EQ(fourth.importCampaignPack(onePath), 1);
             CHECK(readAll(port.root + "/worlds/world020.txt") == original);
@@ -487,13 +508,13 @@ int main() {
             CHECK(readAll(port.root + "/worlds/world020.txt") == changed);
             writeFile(port.root + "/worlds/world020.txt", original);
             panel->refresh();
-            CHECK(errors.empty());
+            CHECK(errors.isEmpty());
         }
         {
             // World 20 (a hub) holds door tile 160, which stands for 3: it
             // leads to world 23, which is not there. World 1 is missing too.
             auto hub = original;
-            hub = eggbert::text::replaced(hub, ",,,,40,", ",,,,160,");
+            hub.replace(",,,,40,", ",,,,160,");
             writeFile(port.root + "/worlds/world020.txt", hub);
             panel->refresh();
             const auto overview = fourth.campaignOverview();
@@ -507,13 +528,13 @@ int main() {
             writeFile(port.root + "/worlds/world020.txt", original);
             panel->refresh();
         }
-        CHECK(fourth.action("fileDeploy")->isEnabled());
-        CHECK(fourth.action("fileMerge")->isEnabled());
+        CHECK(fourth.findChild<QAction *>("fileDeploy")->isEnabled());
+        CHECK(fourth.findChild<QAction *>("fileMerge")->isEnabled());
         if (world != nullptr) {
             const std::vector<CellPos> cells{{8, 8}};
-            CHECK(world->paintStroke(cells, 41, "Pencil", 0));
+            CHECK(world->paintStroke(cells, 41, QStringLiteral("Pencil"), 0));
             int suggested = -1;
-            fourth.prompts.deployPortNumber = [&](DocumentTab *, int number, const std::string &) {
+            fourth.prompts.deployPortNumber = [&](DocumentTab *, int number, const QString &) {
                 suggested = number;
                 return std::optional<int>(20);
             };
@@ -521,12 +542,12 @@ int main() {
             CHECK(record.has_value());
             CHECK_EQ(suggested, 11); // the file's own number
             const auto deployed = readAll(port.root + "/worlds/world020.txt");
-            CHECK(looksLikeTextWorld(deployed));
-            CHECK_EQ(*TextWorld::parse(deployed).tile(SectionKind::foreground, 8, 8),
+            CHECK(looksLikeTextWorld(deployed.toStdString()));
+            CHECK_EQ(*TextWorld::parse(deployed.toStdString()).tile(SectionKind::foreground, 8, 8),
                      41);
             CHECK(readAll(port.worldPath) == original); // the tab's own file is not saved by it
             // Deploying onto a world that is open is refused.
-            fourth.prompts.deployPortNumber = [](DocumentTab *, int, const std::string &) {
+            fourth.prompts.deployPortNumber = [](DocumentTab *, int, const QString &) {
                 return std::optional<int>(11);
             };
             CHECK(!fourth.deployWorld(world).has_value());
@@ -537,26 +558,26 @@ int main() {
             CHECK(readAll(port.root + "/worlds/world020.txt") == original);
 
             // The playtest command is this game's own and runs next to Content.
-            std::string startedIn;
-            fourth.prompts.playtestCommand = [](GameProfile, const std::string &) {
-                return std::optional<std::string>("eggbert-port --windowed");
+            QString startedIn;
+            fourth.prompts.playtestCommand = [](GameProfile, const QString &) {
+                return std::optional<QString>(QStringLiteral("eggbert-port --windowed"));
             };
-            fourth.prompts.startProcess = [&](const std::string &program, const StringList &arguments,
-                                              const std::string &directory) {
+            fourth.prompts.startProcess = [&](const QString &program, const QStringList &arguments,
+                                              const QString &directory) {
                 startedIn = directory;
-                return program == "eggbert-port" && arguments == StringList{"--windowed"};
+                return program == "eggbert-port" && arguments == QStringList{"--windowed"};
             };
             CHECK(fourth.playtest());
             CHECK_EQ(startedIn, port.root);
-            CHECK_EQ(settings::text("playtest/command-mobile"),
-                     std::string("eggbert-port --windowed"));
-            CHECK(!settings::contains("playtest/command2"));
+            CHECK_EQ(QSettings().value("playtest/command-mobile").toString(),
+                     QString("eggbert-port --windowed"));
+            CHECK(!QSettings().contains("playtest/command2"));
 
             // Merge Changes: another copy changed a tile and the music; this
             // tab changed (8, 8). Both end up in the tab, as one undo step.
             auto theirs = original;
-            theirs = eggbert::text::replaced(theirs, "music=3", "music=5");
-            theirs = eggbert::text::replaced(theirs, ",,,,40,", ",,,,40,42");
+            theirs.replace("music=3", "music=5");
+            theirs.replace(",,,,40,", ",,,,40,42");
             writeFile(dir.filePath("theirs.txt"), theirs);
             writeFile(dir.filePath("base.txt"), original);
             fourth.prompts.mergeFiles = [&](DocumentTab *) {
@@ -576,13 +597,14 @@ int main() {
             CHECK_EQ(*view.foreground()->cell(3, 5), 42);
             CHECK_EQ(*view.foreground()->cell(8, 8), 41);
             CHECK(fourth.saveTab(world));
-            const auto merged = TextWorld::parse(readAll(port.worldPath));
+            const auto merged = TextWorld::parse(readAll(port.worldPath).toStdString());
             CHECK(merged.problems().empty());
             CHECK_EQ(*merged.headerValue("music"), 5);
             // A .blp file is no copy of a text world.
             const auto blp = blankWorld(fxRevision13);
             writeFile(dir.filePath("other.blp"),
-                      stringOf(blp));
+                      QByteArray(reinterpret_cast<const char *>(blp.data()),
+                                 static_cast<qsizetype>(blp.size())));
             fourth.prompts.mergeFiles = [&](DocumentTab *) {
                 return std::optional(
                     std::make_pair(dir.filePath("base.txt"), dir.filePath("other.blp")));
@@ -599,28 +621,28 @@ int main() {
             offered = suggestedGame;
             return std::optional(mobile);
         };
-        std::string suggestedPath;
-        fourth.prompts.saveTextWorldAsPath = [&](const std::string &suggestion) {
+        QString suggestedPath;
+        fourth.prompts.saveTextWorldAsPath = [&](const QString &suggestion) {
             suggestedPath = suggestion;
             return newPath;
         };
         auto *created = fourth.createWorld();
         CHECK(offered == mobile);
-        CHECK(suggestedPath.ends_with("/worlds/new-world.txt"));
+        CHECK(suggestedPath.endsWith("/worlds/new-world.txt"));
         CHECK(created != nullptr && created->file().isTextWorld() && created->profile() == mobile);
-        CHECK(readAll(newPath) == newTextWorld());
+        CHECK(readAll(newPath) == QByteArray::fromStdString(newTextWorld()));
         if (created != nullptr) {
             CHECK_EQ(created->document().view().objects()->activeCount(), std::size_t{2});
             CHECK(runDoctor(created->document().view(), mobile).count(Severity::error) == 0);
         }
-        CHECK(errors.empty());
+        CHECK(errors.isEmpty());
     }
 
     // A file with Windows line ends opens as a tab too: the carriage returns
     // stay where they are, and the tab says what they may mean for the game.
     {
-        std::string dos = original;
-        dos = text::replaced(dos, "\n", "\r\n");
+        QByteArray dos = original;
+        dos.replace("\n", "\r\n");
         const auto dosPath = dir.filePath("dos.txt");
         writeFile(dosPath, dos);
         auto *dosTab = window.openPath(dosPath);
@@ -628,14 +650,14 @@ int main() {
         if (dosTab != nullptr) {
             CHECK(dosTab->file().hasWindowsLineEnds());
             CHECK(dosTab->document().isWritable());
-            auto *banner = find<ui::Label>(*dosTab, "documentBanner");
+            auto *banner = dosTab->findChild<QLabel *>("documentBanner");
             CHECK(banner != nullptr && !banner->isHidden());
             CHECK(banner != nullptr && banner->text().contains("Windows line ends"));
             const std::vector<CellPos> cells{{0, 99}};
-            CHECK(dosTab->paintStroke(cells, 41, "Pencil", 0));
+            CHECK(dosTab->paintStroke(cells, 41, QStringLiteral("Pencil"), 0));
             CHECK(window.saveTab(dosTab));
             const auto written = readAll(dosPath);
-            CHECK_EQ(occurrences(written, "\n"), occurrences(written, "\r"));
+            CHECK_EQ(written.count('\n'), written.count('\r'));
             CHECK_EQ(written.size(), dos.size() + 2);
             CHECK(written.contains(",41\r\n"));
             CHECK(dosTab->undo());
@@ -643,7 +665,7 @@ int main() {
             CHECK(readAll(dosPath) == dos);
             CHECK(window.closeTab(dosTab));
         }
-        auto *unixBanner = find<ui::Label>(*tab, "documentBanner");
+        auto *unixBanner = tab->findChild<QLabel *>("documentBanner");
         CHECK(unixBanner != nullptr && unixBanner->isHidden());
         CHECK(!tab->file().hasWindowsLineEnds());
     }
@@ -653,13 +675,16 @@ int main() {
         auto odd = portWorldText();
         odd.replace(odd.find(",,,,40"), 6, ",,,,40000");
         const auto oddPath = dir.filePath("odd.txt");
-        CHECK(files::write(oddPath, odd));
+        QFile file(oddPath);
+        CHECK(file.open(QIODevice::WriteOnly));
+        file.write(QByteArray::fromStdString(odd));
+        file.close();
         const auto tabs = window.tabCount();
         CHECK(window.openPath(oddPath) == nullptr);
         CHECK_EQ(window.tabCount(), tabs);
         CHECK_EQ(window.textWorldEditors().size(), std::size_t{1});
         CHECK(window.statusBar()->currentMessage().contains("only be edited as text"));
-        CHECK(errors.empty());
+        CHECK(errors.isEmpty());
         const auto failed = DocumentFile::load(oddPath);
         CHECK(!failed.has_value() && failed.error().error == LoadError::textWorldShape);
     }
@@ -667,14 +692,17 @@ int main() {
     // never as Mobile Eggbert.
     {
         const auto blpPath = dir.filePath("plain.blp");
+        QFile file(blpPath);
+        CHECK(file.open(QIODevice::WriteOnly));
         const auto bytes = blankWorld(fxRevision13);
-        CHECK(files::write(blpPath, stringOf(bytes)));
+        file.write(reinterpret_cast<const char *>(bytes.data()), static_cast<qint64>(bytes.size()));
+        file.close();
         auto *plain = window.openPath(blpPath);
         CHECK(plain != nullptr && !plain->file().isTextWorld());
         CHECK(combo->isEnabled());
         combo->setCurrentIndex(combo->findData(static_cast<int>(mobile)));
         CHECK(plain->profile() != mobile);
-        CHECK(window.action("fileConvertRevision")->isEnabled());
+        CHECK(window.findChild<QAction *>("fileConvertRevision")->isEnabled());
         // Tiles are not carried between the two kinds of world, in either
         // direction; within one text world copy and paste work as usual.
         plain->setProfile(GameProfile::speedyBlupi2);

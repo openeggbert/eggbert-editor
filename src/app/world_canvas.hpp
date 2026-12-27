@@ -1,29 +1,29 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 
+#include <QWidget>
 
-#include <memory>
 #include <optional>
 #include <utility>
 #include <vector>
 
-#include "app/timer.hpp"
+#include "world/animation.hpp"
 #include "app/view_transform.hpp"
 #include "app/world_renderer.hpp"
-#include "base/signal.hpp"
-#include "ui/painted.hpp"
-#include "world/animation.hpp"
 #include "world/tile_tools.hpp"
 #include "world/world_document.hpp"
+
+class QTimer;
 
 namespace eggbert {
 
 // Scrollable, zoomable view of one world. It never edits the document
 // itself: tool gestures are reported as cell-level signals.
-class WorldCanvas final : public ui::Painted {
+class WorldCanvas final : public QWidget {
+    Q_OBJECT
+
 public:
-    explicit WorldCanvas(const WorldDocument *document);
-    ~WorldCanvas() override;
+    explicit WorldCanvas(const WorldDocument *document, QWidget *parent = nullptr);
 
     void setDocument(const WorldDocument *document);
 
@@ -57,7 +57,7 @@ public:
     void fitCells(CellPos topLeft, CellPos bottomRight);
     void centerOnCell(CellPos cell);
     // World rectangle currently visible, in world pixels.
-    [[nodiscard]] Area visibleWorldRect() const;
+    [[nodiscard]] QRectF visibleWorldRect() const;
     void centerOnWorld(double worldX, double worldY);
 
     // Keyboard cursor cell, shown with a focus outline.
@@ -70,7 +70,7 @@ public:
 
     // Cells and object slots marked as search or statistics results.
     void setHighlights(std::vector<CellPos> cells, std::vector<std::size_t> objectSlots);
-    [[nodiscard]] std::vector<WorldHit> hitsAt(Pixel pixel);
+    [[nodiscard]] std::vector<WorldHit> hitsAt(QPoint pixel);
     void clearHighlights() { setHighlights({}, {}); }
     [[nodiscard]] const std::vector<CellPos> &highlightedCells() const { return markedCells_; }
     [[nodiscard]] const std::vector<std::size_t> &highlightedSlots() const { return markedSlots_; }
@@ -86,34 +86,33 @@ public:
     void setPreviewCells(std::vector<CellPos> cells, CellMask conflicts = {});
     [[nodiscard]] const std::vector<CellPos> &previewCells() const { return preview_; }
 
-public:
-    Signal<> hoveredCellChanged;
-    Signal<> cursorCellChanged;
-    Signal<> viewChanged;
+signals:
+    void hoveredCellChanged();
+    void cursorCellChanged();
+    void viewChanged();
     // The options the world is drawn with changed (artwork, visibility,
     // animation frame).
-    Signal<> renderOptionsChanged;
+    void renderOptionsChanged();
     // One tool gesture: pressed, zero or more dragged (only when the cell
     // changes), then released. Keyboard activation sends pressed + released.
-    Signal<CellPos> toolPressed;
-    Signal<CellPos> toolDragged;
-    Signal<> toolReleased;
-    Signal<> releasedOutsideMap;
-    // The menu of a place was asked for.
-    Signal<Pixel> contextMenuRequested;
-    // Whether Shift was held when the tool was pressed.
-    [[nodiscard]] bool isShiftDown() const { return shiftDown_; }
+    void toolPressed(eggbert::CellPos cell);
+    void toolDragged(eggbert::CellPos cell);
+    void toolReleased();
+    void releasedOutsideMap();
 
 protected:
-    void paint(GraphicsContext &graphics, double width, double height) override;
-    void resized() override;
+    void paintEvent(QPaintEvent *event) override;
+    void resizeEvent(QResizeEvent *event) override;
+    void mousePressEvent(QMouseEvent *event) override;
+    void mouseMoveEvent(QMouseEvent *event) override;
+    void mouseReleaseEvent(QMouseEvent *event) override;
+    void leaveEvent(QEvent *event) override;
+    void wheelEvent(QWheelEvent *event) override;
+    void keyPressEvent(QKeyEvent *event) override;
+    void showEvent(QShowEvent *event) override;
+    void hideEvent(QHideEvent *event) override;
 
 private:
-    void pressed(MouseEvent &event);
-    void moved(MouseEvent &event);
-    void released(MouseEvent &event);
-    void scrolled(ScrollEvent &event);
-    void keyPressed(KeyEvent &event);
     RenderOptions currentRenderOptions();
     void applyViewChange();
     void userViewChange();
@@ -135,14 +134,15 @@ private:
     bool toolActive_ = true;
     bool toolGesture_ = false;
     bool panning_ = false;
-    bool shiftDown_ = false;
     bool autoFit_ = true;
-    double lastPanX_ = 0, lastPanY_ = 0;
+    QPointF lastPanPosition_;
     bool animated_ = false;
     GameProfile profile_ = GameProfile::unknown;
     std::uint32_t tick_ = 0;
     ObjectAnimation objects_;
-    std::unique_ptr<Timer> clock_;
+    QTimer *clock_ = nullptr;
 };
 
 } // namespace eggbert
+
+Q_DECLARE_METATYPE(eggbert::CellPos)

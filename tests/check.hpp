@@ -7,8 +7,6 @@
 #include <iostream>
 #include <source_location>
 #include <string_view>
-#include <type_traits>
-#include <utility>
 
 namespace eggbert::test {
 
@@ -23,37 +21,14 @@ inline void report(bool passed, std::string_view expression,
     }
 }
 
-// What std::cmp_equal takes: neither bool nor characters.
-template <typename Type>
-inline constexpr bool isNumber =
-    std::is_integral_v<Type> &&
-    !(std::is_same_v<Type, bool> || std::is_same_v<Type, char> || std::is_same_v<Type, wchar_t> ||
-      std::is_same_v<Type, char8_t> || std::is_same_v<Type, char16_t> ||
-      std::is_same_v<Type, char32_t>);
-
 template <typename Left, typename Right>
 void reportEqual(const Left &left, const Right &right, std::string_view expression,
                  const std::source_location &where = std::source_location::current()) {
-    bool equal = false;
-    if constexpr (isNumber<Left> && isNumber<Right>) {
-        equal = std::cmp_equal(left, right); // whatever their signs
-    } else {
-        equal = left == right;
-    }
-    if (!equal) {
+    if (!(left == right)) {
         ++failureCount;
         std::cerr << where.file_name() << ':' << where.line() << ": check failed: "
                   << expression << '\n';
     }
-}
-
-// How often a text holds another one.
-inline std::size_t occurrences(std::string_view text, std::string_view part) {
-    std::size_t count = 0;
-    for (auto at = text.find(part); at != text.npos; at = text.find(part, at + part.size())) {
-        ++count;
-    }
-    return count;
 }
 
 inline int finish(std::string_view name) {

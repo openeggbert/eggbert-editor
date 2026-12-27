@@ -12,7 +12,7 @@ In the Mobile Eggbert example, selecting the lift shows both ends of its path on
 
 ![Mobile Eggbert workshop with a selected lift, numbered path endpoints and editable object properties](docs/screenshots/mobile-objects.png)
 
-The pictures show version 0.1.0; since then the interface has been moved from Qt to cna-ui and looks slightly different. Both example levels were made for these screenshots. The pictured game artwork is © Daniel Roux and EPSITEC SA, licensed under GPLv3. [Original artwork and license](https://github.com/blupi-games/speedyblupi-data/tree/7f5cbffb925e06951fff65a71b275e8be76ce12b)
+Both example levels were made for these screenshots. The pictured game artwork is © Daniel Roux and EPSITEC SA, licensed under GPLv3. [Original artwork and license](https://github.com/blupi-games/speedyblupi-data/tree/7f5cbffb925e06951fff65a71b275e8be76ce12b)
 
 ## Features
 
@@ -50,7 +50,7 @@ The pictures show version 0.1.0; since then the interface has been moved from Qt
 - **Convert for Other Game** (and the `convert-game` command) writes a copy of a world for the other game and lists every stored value that game does not know or shows differently; unknown values are kept or removed by your choice, never silently.
 - **Convert Revision** (and the `convert` command) writes a copy of a world in revision 1.0, 1.1, 1.2 or 1.3 to a new file; anything the target cannot store is listed and dropped only on request.
 
-Download [Eggbert Editor 0.3.3](https://github.com/openeggbert/eggbert-editor/releases/tag/v0.3.3) for 64-bit Linux (glibc 2.38 or newer), 64-bit Windows 10 or 11, or macOS 14 or newer on Apple's own processors. The packages for Windows and macOS are not signed by a registered publisher, so the system asks before the first start: on Windows choose **More info → Run anyway**, on macOS allow the program in **System Settings → Privacy & Security**.
+Download [Eggbert Editor 0.2.0](https://github.com/openeggbert/eggbert-editor/releases/tag/v0.2.0) for Windows, Linux or macOS.
 
 **Verification status.** The automated tests use only independent synthetic worlds and generated sprite sheets. In addition, on 2026-11-22 the editor was checked against original installations of Speedy Eggbert 1 and Speedy Eggbert 2 (kept outside the repository):
 
@@ -64,22 +64,22 @@ Not checked: other editions (Speedy Blupi I/II, demo and localized releases), wo
 
 The format notes, compatibility matrix and implementation milestones are in [plan.md](plan.md). A fresh implementation session should also read [AGENTS.md](AGENTS.md) and continue from [NEXT.md](NEXT.md).
 
-Claude Code Cloud development is supported. Set up the environment and the optional research-data domain with [the cloud setup guide](docs/claude-code-cloud.md); retail data is never required by the normal build or tests.
+Claude Code Cloud development is supported. Configure Qt and the optional research-data domain using [the cloud setup guide](docs/claude-code-cloud.md); retail data is never required by the normal build or tests.
 
 ## Build and run
 
-Install a C++23-capable compiler, CMake 3.25 or newer and the development packages of FreeType and zlib. The windows are drawn with [cna-ui](https://github.com/libcna/cna-ui), which has to be built first as its README says; on Linux the editor only links the finished build and never compiles cna-ui. It is looked for in `../../libcna/cna-ui`; for another place pass `-DEGGBERT_CNAUI_ROOT=<checkout>` and, unless the build is in its `build` directory, `-DEGGBERT_CNAUI_BUILD=<build>`. From the project directory, using a single-configuration generator on Linux, run
+Install a C++23-capable compiler, CMake 3.21 or newer and the Qt 6 base development package (Widgets and Test), version 6.2 or newer. From the project directory, using a single-configuration generator on Linux, run
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build --parallel 3
+cmake --build build --parallel
 ctest --test-dir build --output-on-failure
 ./build/eggbert-editor
 ```
 
-On Windows and macOS CNA is no shared library, so there the editor compiles cna-ui and CNA along with itself: pass `-DEGGBERT_BUILD_CNAUI=ON` (the presets do) and see the jobs in `.github/workflows/ci.yml` for the packages and options, with GCC of MSYS2 (UCRT64) on Windows and AppleClang on macOS. On macOS, launch the generated application bundle. Linux is where the editor is developed and where the packages have been installed and tried by hand. For Windows and macOS the hosted CI builds the program, runs all tests and starts the packaged program in a window; the Windows version was also tried in a virtual machine with Windows 10; nobody has worked with these versions on a real machine yet. `CMakePresets.json` (CMake 3.25 or newer) has the presets `linux`, `linux-sanitizers`, `windows` and `macos`.
+If CMake cannot find Qt, set `CMAKE_PREFIX_PATH` to your Qt kit directory when configuring. For a multi-configuration generator such as Visual Studio, build with `--config Release` and pass `-C Release` to CTest. On macOS, launch the generated application bundle. Linux is where the editor is developed and where the packages have been installed and tried by hand. Windows (MSVC, Qt 6.5) and macOS (Apple clang, Qt 6.10) are built, tested and packaged by the CI workflow on hosted runners — a ZIP and a disk image that carry Qt along (`cpack`); nobody has yet run those two packages by hand. On macOS use Qt 6.9.2 or newer: older releases link a framework current macOS SDKs no longer have. `CMakePresets.json` (CMake 3.25 or newer) has the presets `linux`, `linux-sanitizers`, `windows-msvc` and `macos`.
 
-The interface is available in English and Czech (**Edit → Preferences → Language**); the Czech catalogue in `translations/` covers the interface's texts, the catalog names and the sentences the checking and converting code composes (World Doctor, conversions, campaign findings, the encyclopedia, text-world problems, packs and deploys), and the user guide exists in Czech (`docs/user-guide.cs.md`, shown by Help in a Czech interface). The Binary Inspector's structural names, citations, the diagnostics file and the command line stay English. Catalogues are read at run time; no tools are needed for them.
+The interface is available in English and Czech (**Edit → Preferences → Language**); the Czech catalogue in `translations/` covers the interface's texts, the catalog names and the sentences the checking and converting code composes (World Doctor, conversions, campaign findings, the encyclopedia, text-world problems, packs and deploys), and the user guide exists in Czech (`docs/user-guide.cs.md`, shown by Help in a Czech interface). The Binary Inspector's structural names, citations, the diagnostics file and the command line stay English. Catalogues are read at run time, so building needs no Qt Linguist tools.
 
 `eggbert-editor world.blp ...` opens files given on the command line. Twelve commands work without a window and never change a world they read: `info FILE`, `validate FILE [--game 1|2]`, `diff FILE OTHER`, `export-png FILE OUT.png [--scale N] [--crop x,y,w,h] ...`, `export-batch OUTDIR FILE...`, `export-svg FILE OUT.svg`, `scenario-record FILE OUT.txt`, `scenario-check FILE SCENARIO.txt`, `convert FILE OUT --to 1.0|1.1|1.2|1.3 [--allow-loss]`, `convert-game FILE OUT --from 1|2 --to 2|1 [--unknown refuse|keep|remove]`, `merge BASE MINE THEIRS OUT [--prefer mine|theirs]` (a three-way merge by header value, cell and object record) and `new OUT --game 1|2` (exit codes 0 success, 1 findings, differences, a refused loss, merge conflicts, pictures that could not be written or failed expectations, 2 usage or file error; see `--help`). `eggbert-editor --version` and `--help` work without a display. `eggbert-editor --smoke-test` runs an end-to-end self check that needs no game data; `--smoke-test --game-data DIR` additionally recognises the game in `DIR` (read only) and draws with its artwork.
 
@@ -92,7 +92,7 @@ cmake --install build --prefix /usr/local     # program, desktop entry, icon, do
 cd build && cpack -G "TGZ;DEB"                # eggbert-editor-<version>-Linux.tar.gz and .deb
 ```
 
-The packages carry CNA and SDL 3 in a directory of their own (`lib/eggbert-editor`) and otherwise use the distribution's libraries. They contain no game data. `NOTICE.md` lists third-party components.
+The packages depend on the distribution's Qt 6 libraries and contain no Qt binaries, fonts or game data. `NOTICE.md` lists third-party components.
 
 ### Checking real world files
 
@@ -109,13 +109,11 @@ For every file it reports size, checksum prefix, revision and whether an untouch
 
 | Location | Contents |
 | --- | --- |
-| `src/world/` | Revision descriptors, bounded little-endian readers, structural probe, read-only decoded views and the lossless document core (transactions, undo, changed ranges); catalogs, World Doctor, conversions, merge, stamps, campaign and installation rules, the Mobile Eggbert text-world reader. Independent of the interface. |
-| `src/base/` | Small helpers on standard C++: files, settings, texts and formatting, translation, hashes, XML, processes. |
-| `src/ui/` | The controls, dialogs, docks, actions and the file dialog of the editor, built on cna-ui, and windows kept in memory for tests. |
-| `src/app/` | The application: file load/save, tabbed main window, document tab, canvas, renderer, palette, game assets, music player, panels and reports; recovery, deploy and pack stores, the command line, the run-time translator. |
+| `src/world/` | Revision descriptors, bounded little-endian readers, structural probe, read-only decoded views and the lossless document core (transactions, undo, changed ranges); catalogs, World Doctor, conversions, merge, stamps, campaign and installation rules, the Mobile Eggbert text-world reader. Independent of Qt. |
+| `src/app/` | Qt application: file load/save, tabbed main window, document tab, canvas, renderer, palette, game assets, music player, panels and reports; recovery, deploy and pack stores, the command line, the run-time translator. |
 | `translations/` | Interface catalogues (Czech), read at run time; see its README. |
 | `CMakePresets.json` | Build presets for Linux, Windows and macOS. |
-| `tests/` | Asset-free tests: headless core tests, UI tests with windows kept in memory, smoke and install tests, and the opt-in local-sample check. |
+| `tests/` | Asset-free tests: headless core tests, offscreen UI tests, smoke and install tests, and the opt-in local-sample check. |
 | `docs/user-guide.md`, `docs/format-notes.md` | User documentation, also embedded in the Help menu. |
 | `resources/` | Desktop entry and the project's own icon. |
 | `NOTICE.md` | Third-party notices. |
@@ -128,4 +126,4 @@ For every file it reports size, checksum prefix, revision and whether an untouch
 
 ## License
 
-Eggbert Editor is licensed under the GNU General Public License version 3 only, SPDX identifier `GPL-3.0-only`, with an [additional permission](COPYING.EXCEPTION) under section 7 to distribute it together with CNA, which is under the Microsoft Public License. Contributions are accepted under the same terms, including that permission. Code under the GPL from elsewhere must not be added, because the permission would not cover it. cna-ui, CNA and the original games have their own licenses. No game assets are required to build or run the editor. [License text](COPYING)
+Eggbert Editor is licensed under the GNU General Public License version 3 only, SPDX identifier `GPL-3.0-only`. Qt and the original games have their own licenses. No game assets are required to build or run the editor. [License text](COPYING)
